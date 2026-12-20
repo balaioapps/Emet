@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Exclude session/device preferences containing Lumina pairing token and clientId -->
+    <exclude domain="file" path="datastore/emet_study_prefs.preferences_pb" />
+</full-backup-content>

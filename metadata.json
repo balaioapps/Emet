@@ -1,0 +1,6 @@
+{
+  "name": "Emet",
+  "description": "Aplicativo 100% offline de estudo bíblico exegético com textos originais em hebraico e grego, léxico Strong, análise morfológica, anotações por versículo, esboços estruturados, Modo Púlpito e exportação em PDF.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

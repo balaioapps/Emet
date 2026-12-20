@@ -1,0 +1,51 @@
+<resources>
+    <string name="app_name">Emet</string>
+    <string name="nav_home">Início</string>
+    <string name="nav_bible">Bíblia</string>
+    <string name="nav_lexicon">Pesquisar</string>
+    <string name="nav_outlines">Esboços</string>
+    <string name="nav_notebook">Caderno</string>
+
+    <string name="mode_reading">Leitura</string>
+    <string name="mode_interlinear">Interlinear</string>
+    <string name="mode_parallel">Paralelo</string>
+
+    <string name="badge_offline_only">Biblioteca</string>
+    <string name="action_select_passage">Selecionar passagem</string>
+    <string name="action_font_size">Tamanho da fonte</string>
+    <string name="action_new_outline">Novo esboço</string>
+    <string name="action_pulpit_mode">Modo Púlpito</string>
+    <string name="action_export_pdf">Exportar PDF</string>
+    <string name="action_share_pdf">Compartilhar PDF</string>
+    <string name="action_import_offline">Importar Base</string>
+    <string name="action_save">Salvar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_delete">Excluir</string>
+    <string name="action_back">Voltar</string>
+    <string name="action_close">Fechar</string>
+
+    <string name="outline_section_intro">Início · Introdução da Mensagem</string>
+    <string name="outline_section_body">Meio · Desenvolvimento de Tópicos</string>
+    <string name="outline_section_conclusion">Fim · Conclusão e Aplicação</string>
+
+    <string name="cd_app_logo">Emblema do Emet</string>
+    <string name="cd_study_banner">Mesa de estudo noturna</string>
+    <string name="cd_prev_chapter">Capítulo anterior</string>
+    <string name="cd_next_chapter">Próximo capítulo</string>
+    <string name="cd_devotional_prev_day">Devocional do dia anterior</string>
+    <string name="cd_devotional_next_day">Devocional do próximo dia</string>
+
+    <string name="lumina_connect_title">Conectar ao Lumina Worship</string>
+    <string name="lumina_test_connection">Testar conexão</string>
+    <string name="lumina_project_verse">Projetar no Lumina</string>
+    <string name="lumina_send_outline">Enviar esboço para o Lumina</string>
+    <string name="lumina_send_and_project_cover">Enviar e projetar capa agora</string>
+    <string name="lumina_project_slide_now">Projetar este slide agora</string>
+    <string name="lumina_status_online">Online</string>
+    <string name="lumina_status_offline">Offline</string>
+    <string name="lumina_awaiting_auth">Aguardando autorização no Lumina...</string>
+    <string name="lumina_pairing_rejected">O operador recusou ou revogou o acesso no Lumina Worship.</string>
+    <string name="lumina_request_again">Solicitar novamente</string>
+    <string name="lumina_device_name_label">Nome deste aparelho no Lumina</string>
+    <string name="cd_lumina_remote">Controle remoto Lumina Worship</string>
+</resources>

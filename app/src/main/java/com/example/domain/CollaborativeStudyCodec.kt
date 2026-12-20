@@ -1,0 +1,1237 @@
+package com.example.domain
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.core.content.FileProvider
+import com.example.data.model.OutlineTopic
+import com.example.data.model.OutlineWithTopics
+import com.example.data.model.SermonOutline
+import com.example.data.model.VerseHighlight
+import com.example.data.model.VerseNote
+import com.example.data.model.makeVerseKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+enum class StudyExportScope(val label: String, val description: String) {
+    SINGLE_OUTLINE(
+        label = "Este Esboço",
+        description = "Exporta o esboço selecionado com seus tópicos e, opcionalmente, notas e destaques dos versículos citados."
+    ),
+    ALL_STUDIES(
+        label = "Tudo (Esboços + Notas + Destaques)",
+        description = "Pacote colaborativo completo com todos os seus esboços, anotações por versículo e marcações."
+    ),
+    OUTLINES_ONLY(
+        label = "Apenas Esboços",
+        description = "Todos os esboços bíblicos com introdução, tópicos, referências e conclusão."
+    ),
+    NOTES_AND_HIGHLIGHTS(
+        label = "Apenas Notas e Destaques",
+        description = "Todas as suas anotações exegéticas e marcações temáticas da Bíblia."
+    )
+}
+
+enum class StudyMergeStrategy(val label: String, val description: String) {
+    MERGE_COLLABORATIVE(
+        label = "Mesclar colaborativamente (Recomendado)",
+        description = "Combina novos tópicos e contribuições nos esboços e notas já existentes sem apagar o que você escreveu."
+    ),
+    KEEP_AS_COPY(
+        label = "Importar como nova cópia",
+        description = "Mantém seus estudos atuais intactos e cria uma cópia separada dos itens recebidos para comparar."
+    ),
+    REPLACE_MATCHING(
+        label = "Substituir correspondentes",
+        description = "Atualiza seus esboços, notas e destaques que tenham o mesmo título/versículo com a versão recebida."
+    )
+}
+
+data class PortableOutlineTopic(
+    val orderIndex: Int,
+    val title: String,
+    val bodyRich: String,
+    val linkedReferences: String = "",
+    val strongRefs: String = ""
+)
+
+data class PortableTrayItem(
+    val bookId: Int,
+    val chapter: Int,
+    val verseStart: Int,
+    val verseEnd: Int = verseStart,
+    val translationId: String = "",
+    val translationShortName: String = "",
+    val referenceLabel: String,
+    val verseText: String,
+    val strongCode: String = "",
+    val isInserted: Boolean = false
+)
+
+data class PortableOutline(
+    val title: String,
+    val subtitle: String = "",
+    val category: String = "Expositivo",
+    val baseReference: String = "",
+    val defaultTranslationId: String = "",
+    val targetDurationMinutes: Int = 35,
+    val introductionRich: String = "",
+    val conclusionRich: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis(),
+    val topics: List<PortableOutlineTopic> = emptyList(),
+    val trayItems: List<PortableTrayItem> = emptyList()
+)
+
+data class PortableNote(
+    val bookId: Int,
+    val chapter: Int,
+    val verse: Int,
+    val title: String,
+    val contentRich: String,
+    val tags: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+data class PortableHighlight(
+    val bookId: Int,
+    val chapter: Int,
+    val verse: Int,
+    val themeId: String,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+data class CollaborativeStudyPackage(
+    val format: String = FORMAT_ID,
+    val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
+    val packageId: String = UUID.randomUUID().toString(),
+    val packageTitle: String,
+    val authorName: String,
+    val revisionNote: String = "",
+    val revisionNumber: Int = 1,
+    val contributors: List<String> = emptyList(),
+    val exportedAt: Long = System.currentTimeMillis(),
+    val outlines: List<PortableOutline> = emptyList(),
+    val notes: List<PortableNote> = emptyList(),
+    val highlights: List<PortableHighlight> = emptyList()
+) {
+    val totalItemCount: Int
+        get() = outlines.size + notes.size + highlights.size
+
+    companion object {
+        const val FORMAT_ID = "EMET_STUDY_PACKAGE"
+        const val CURRENT_SCHEMA_VERSION = 1
+    }
+}
+
+data class StudyImportPreview(
+    val sourceFileName: String,
+    val studyPackage: CollaborativeStudyPackage,
+    val matchingOutlinesCount: Int,
+    val newOutlinesCount: Int,
+    val matchingNotesCount: Int,
+    val newNotesCount: Int,
+    val matchingHighlightsCount: Int,
+    val newHighlightsCount: Int
+)
+
+data class StudyImportResult(
+    val outlinesAdded: Int = 0,
+    val outlinesMergedOrUpdated: Int = 0,
+    val notesAdded: Int = 0,
+    val notesMergedOrUpdated: Int = 0,
+    val highlightsAdded: Int = 0,
+    val highlightsUpdated: Int = 0
+) {
+    fun formatSummaryPt(): String {
+        val parts = mutableListOf<String>()
+        if (outlinesAdded > 0) parts += "$outlinesAdded esboço(s) novo(s)"
+        if (outlinesMergedOrUpdated > 0) parts += "$outlinesMergedOrUpdated esboço(s) atualizado(s)"
+        if (notesAdded > 0) parts += "$notesAdded nota(s) nova(s)"
+        if (notesMergedOrUpdated > 0) parts += "$notesMergedOrUpdated nota(s) mesclada(s)"
+        if (highlightsAdded > 0) parts += "$highlightsAdded destaque(s) novo(s)"
+        if (highlightsUpdated > 0) parts += "$highlightsUpdated destaque(s) atualizado(s)"
+        return if (parts.isEmpty()) {
+            "Nenhum item novo precisou ser alterado."
+        } else {
+            "Estudo importado: ${parts.joinToString(", ")}."
+        }
+    }
+}
+
+data class StudyExportRequest(
+    val scope: StudyExportScope = StudyExportScope.ALL_STUDIES,
+    val singleOutline: OutlineWithTopics? = null
+)
+
+object CollaborativeStudyCodec {
+
+    fun buildPackage(
+        packageTitle: String,
+        authorName: String,
+        revisionNote: String,
+        outlines: List<OutlineWithTopics>,
+        notes: List<VerseNote>,
+        highlights: List<VerseHighlight>,
+        previousContributors: List<String> = emptyList(),
+        revisionNumber: Int = 1
+    ): CollaborativeStudyPackage {
+        val cleanAuthor = authorName.trim().ifBlank { "Estudante Emet" }
+        val contributors = (previousContributors + cleanAuthor)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+
+        return CollaborativeStudyPackage(
+            packageTitle = packageTitle.trim().ifBlank { "Estudo Bíblico Emet" },
+            authorName = cleanAuthor,
+            revisionNote = revisionNote.trim(),
+            revisionNumber = revisionNumber.coerceAtLeast(1),
+            contributors = contributors,
+            exportedAt = System.currentTimeMillis(),
+            outlines = outlines.map { item ->
+                PortableOutline(
+                    title = item.outline.title,
+                    subtitle = item.outline.subtitle,
+                    category = item.outline.category,
+                    baseReference = item.outline.baseReference,
+                    defaultTranslationId = item.outline.defaultTranslationId,
+                    targetDurationMinutes = item.outline.targetDurationMinutes,
+                    introductionRich = item.outline.introductionRich,
+                    conclusionRich = item.outline.conclusionRich,
+                    createdAt = item.outline.createdAt,
+                    updatedAt = item.outline.updatedAt,
+                    topics = item.sortedTopics.mapIndexed { idx, t ->
+                        PortableOutlineTopic(
+                            orderIndex = idx,
+                            title = t.title,
+                            bodyRich = t.bodyRich,
+                            linkedReferences = t.linkedReferences,
+                            strongRefs = t.strongRefs
+                        )
+                    },
+                    trayItems = item.sortedTrayItems.map { tr ->
+                        PortableTrayItem(
+                            bookId = tr.bookId,
+                            chapter = tr.chapter,
+                            verseStart = tr.verseStart,
+                            verseEnd = tr.verseEnd,
+                            translationId = tr.translationId,
+                            translationShortName = tr.translationShortName,
+                            referenceLabel = tr.referenceLabel,
+                            verseText = tr.verseText,
+                            strongCode = tr.strongCode,
+                            isInserted = tr.isInserted
+                        )
+                    }
+                )
+            },
+            notes = notes.map { n ->
+                PortableNote(
+                    bookId = n.bookId,
+                    chapter = n.chapter,
+                    verse = n.verse,
+                    title = n.title,
+                    contentRich = n.contentRich,
+                    tags = n.tags,
+                    createdAt = n.createdAt,
+                    updatedAt = n.updatedAt
+                )
+            },
+            highlights = highlights.map { h ->
+                PortableHighlight(
+                    bookId = h.bookId,
+                    chapter = h.chapter,
+                    verse = h.verse,
+                    themeId = h.themeId,
+                    updatedAt = h.updatedAt
+                )
+            }
+        )
+    }
+
+    /**
+     * Extracts verse coordinates ("bookId:chapter:verse") referenced inside an outline's linkedReferences
+     * so single-outline exports can optionally include related notes and highlights.
+     */
+    fun extractReferencedVerseKeys(outline: OutlineWithTopics): Set<String> {
+        val keys = mutableSetOf<String>()
+        outline.topics.forEach { topic ->
+            topic.linkedReferences
+                .split(";", ",", " ")
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .forEach { ref ->
+                    val parts = ref.split(":")
+                    if (parts.size >= 3) {
+                        val b = parts[0].toIntOrNull()
+                        val c = parts[1].toIntOrNull()
+                        val v = parts[2].toIntOrNull()
+                        if (b != null && c != null && v != null) {
+                            keys.add(makeVerseKey(b, c, v))
+                        }
+                    }
+                }
+        }
+        return keys
+    }
+
+    fun encodeToJson(pkg: CollaborativeStudyPackage): String {
+        val root = JSONObject().apply {
+            put("format", pkg.format)
+            put("schemaVersion", pkg.schemaVersion)
+            put("packageId", pkg.packageId)
+            put("packageTitle", pkg.packageTitle)
+            put("authorName", pkg.authorName)
+            put("revisionNote", pkg.revisionNote)
+            put("revisionNumber", pkg.revisionNumber)
+            put("exportedAt", pkg.exportedAt)
+
+            val contribArr = JSONArray()
+            pkg.contributors.forEach { contribArr.put(it) }
+            put("contributors", contribArr)
+
+            val outlinesArr = JSONArray()
+            pkg.outlines.forEach { o ->
+                val topicsArr = JSONArray()
+                o.topics.sortedBy { it.orderIndex }.forEachIndexed { idx, t ->
+                    topicsArr.put(
+                        JSONObject().apply {
+                            put("orderIndex", idx)
+                            put("title", t.title)
+                            put("bodyRich", t.bodyRich)
+                            put("linkedReferences", t.linkedReferences)
+                            put("strongRefs", t.strongRefs)
+                        }
+                    )
+                }
+                val trayArr = JSONArray()
+                o.trayItems.forEach { tr ->
+                    trayArr.put(
+                        JSONObject().apply {
+                            put("bookId", tr.bookId)
+                            put("chapter", tr.chapter)
+                            put("verseStart", tr.verseStart)
+                            put("verseEnd", tr.verseEnd)
+                            put("translationId", tr.translationId)
+                            put("translationShortName", tr.translationShortName)
+                            put("referenceLabel", tr.referenceLabel)
+                            put("verseText", tr.verseText)
+                            put("strongCode", tr.strongCode)
+                            put("isInserted", tr.isInserted)
+                        }
+                    )
+                }
+                outlinesArr.put(
+                    JSONObject().apply {
+                        put("title", o.title)
+                        put("subtitle", o.subtitle)
+                        put("category", o.category)
+                        put("baseReference", o.baseReference)
+                        put("defaultTranslationId", o.defaultTranslationId)
+                        put("targetDurationMinutes", o.targetDurationMinutes)
+                        put("introductionRich", o.introductionRich)
+                        put("conclusionRich", o.conclusionRich)
+                        put("createdAt", o.createdAt)
+                        put("updatedAt", o.updatedAt)
+                        put("topics", topicsArr)
+                        put("trayItems", trayArr)
+                    }
+                )
+            }
+            put("outlines", outlinesArr)
+
+            val notesArr = JSONArray()
+            pkg.notes.forEach { n ->
+                notesArr.put(
+                    JSONObject().apply {
+                        put("bookId", n.bookId)
+                        put("chapter", n.chapter)
+                        put("verse", n.verse)
+                        put("title", n.title)
+                        put("contentRich", n.contentRich)
+                        put("tags", n.tags)
+                        put("createdAt", n.createdAt)
+                        put("updatedAt", n.updatedAt)
+                    }
+                )
+            }
+            put("notes", notesArr)
+
+            val highlightsArr = JSONArray()
+            pkg.highlights.forEach { h ->
+                highlightsArr.put(
+                    JSONObject().apply {
+                        put("bookId", h.bookId)
+                        put("chapter", h.chapter)
+                        put("verse", h.verse)
+                        put("themeId", h.themeId)
+                        put("updatedAt", h.updatedAt)
+                    }
+                )
+            }
+            put("highlights", highlightsArr)
+        }
+        return root.toString(2)
+    }
+
+    fun decodeFromJson(rawJson: String): Result<CollaborativeStudyPackage> = runCatching {
+        val cleaned = rawJson.trim().removePrefix("\uFEFF")
+        require(cleaned.startsWith("{")) { "O arquivo selecionado não é um pacote de estudo Emet válido." }
+        val root = JSONObject(cleaned)
+        val format = root.optString("format", "")
+        require(format == CollaborativeStudyPackage.FORMAT_ID) {
+            "Formato não reconhecido. Selecione um arquivo PDF colaborativo exportado pelo aplicativo Emet."
+        }
+
+        val contributors = mutableListOf<String>()
+        val contribArr = root.optJSONArray("contributors")
+        if (contribArr != null) {
+            for (i in 0 until contribArr.length()) {
+                val c = contribArr.optString(i).trim()
+                if (c.isNotBlank()) contributors.add(c)
+            }
+        }
+
+        val outlines = mutableListOf<PortableOutline>()
+        val outlinesArr = root.optJSONArray("outlines")
+        if (outlinesArr != null) {
+            for (i in 0 until outlinesArr.length()) {
+                val obj = outlinesArr.optJSONObject(i) ?: continue
+                val topics = mutableListOf<PortableOutlineTopic>()
+                val topicsArr = obj.optJSONArray("topics")
+                if (topicsArr != null) {
+                    for (j in 0 until topicsArr.length()) {
+                        val tObj = topicsArr.optJSONObject(j) ?: continue
+                        topics.add(
+                            PortableOutlineTopic(
+                                orderIndex = tObj.optInt("orderIndex", j),
+                                title = tObj.optString("title", "Tópico ${j + 1}"),
+                                bodyRich = tObj.optString("bodyRich", ""),
+                                linkedReferences = tObj.optString("linkedReferences", ""),
+                                strongRefs = tObj.optString("strongRefs", "")
+                            )
+                        )
+                    }
+                }
+                val trayItems = mutableListOf<PortableTrayItem>()
+                val trayArr = obj.optJSONArray("trayItems")
+                if (trayArr != null) {
+                    for (j in 0 until trayArr.length()) {
+                        val trObj = trayArr.optJSONObject(j) ?: continue
+                        val bId = trObj.optInt("bookId", 0)
+                        val ch = trObj.optInt("chapter", 0)
+                        val vStart = trObj.optInt("verseStart", 0)
+                        if (bId in 1..66 && ch > 0 && vStart > 0) {
+                            trayItems.add(
+                                PortableTrayItem(
+                                    bookId = bId,
+                                    chapter = ch,
+                                    verseStart = vStart,
+                                    verseEnd = trObj.optInt("verseEnd", vStart),
+                                    translationId = trObj.optString("translationId", ""),
+                                    translationShortName = trObj.optString("translationShortName", ""),
+                                    referenceLabel = trObj.optString("referenceLabel", ""),
+                                    verseText = trObj.optString("verseText", ""),
+                                    strongCode = trObj.optString("strongCode", ""),
+                                    isInserted = trObj.optBoolean("isInserted", false)
+                                )
+                            )
+                        }
+                    }
+                }
+                outlines.add(
+                    PortableOutline(
+                        title = obj.optString("title", "Esboço Importado").ifBlank { "Esboço Importado" },
+                        subtitle = obj.optString("subtitle", ""),
+                        category = obj.optString("category", "Expositivo").ifBlank { "Expositivo" },
+                        baseReference = obj.optString("baseReference", ""),
+                        defaultTranslationId = obj.optString("defaultTranslationId", ""),
+                        targetDurationMinutes = obj.optInt("targetDurationMinutes", 35).coerceIn(5, 180),
+                        introductionRich = obj.optString("introductionRich", ""),
+                        conclusionRich = obj.optString("conclusionRich", ""),
+                        createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+                        updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
+                        topics = topics.sortedBy { it.orderIndex },
+                        trayItems = trayItems
+                    )
+                )
+            }
+        }
+
+        val notes = mutableListOf<PortableNote>()
+        val notesArr = root.optJSONArray("notes")
+        if (notesArr != null) {
+            for (i in 0 until notesArr.length()) {
+                val obj = notesArr.optJSONObject(i) ?: continue
+                val bookId = obj.optInt("bookId", 0)
+                val chapter = obj.optInt("chapter", 0)
+                val verse = obj.optInt("verse", 0)
+                if (bookId in 1..66 && chapter > 0 && verse > 0) {
+                    notes.add(
+                        PortableNote(
+                            bookId = bookId,
+                            chapter = chapter,
+                            verse = verse,
+                            title = obj.optString("title", "Anotação").ifBlank { "Anotação" },
+                            contentRich = obj.optString("contentRich", ""),
+                            tags = obj.optString("tags", ""),
+                            createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+                            updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+        }
+
+        val highlights = mutableListOf<PortableHighlight>()
+        val hlArr = root.optJSONArray("highlights")
+        if (hlArr != null) {
+            for (i in 0 until hlArr.length()) {
+                val obj = hlArr.optJSONObject(i) ?: continue
+                val bookId = obj.optInt("bookId", 0)
+                val chapter = obj.optInt("chapter", 0)
+                val verse = obj.optInt("verse", 0)
+                val themeId = obj.optString("themeId", "")
+                if (bookId in 1..66 && chapter > 0 && verse > 0 && themeId.isNotBlank()) {
+                    highlights.add(
+                        PortableHighlight(
+                            bookId = bookId,
+                            chapter = chapter,
+                            verse = verse,
+                            themeId = themeId,
+                            updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+        }
+
+        val author = root.optString("authorName", "Colaborador").ifBlank { "Colaborador" }
+        val resolvedContributors = if (contributors.isEmpty()) listOf(author) else contributors
+
+        val pkg = CollaborativeStudyPackage(
+            format = format,
+            schemaVersion = root.optInt("schemaVersion", 1),
+            packageId = root.optString("packageId", UUID.randomUUID().toString()),
+            packageTitle = root.optString("packageTitle", "Estudo Compartilhado").ifBlank { "Estudo Compartilhado" },
+            authorName = author,
+            revisionNote = root.optString("revisionNote", ""),
+            revisionNumber = root.optInt("revisionNumber", 1).coerceAtLeast(1),
+            contributors = resolvedContributors,
+            exportedAt = root.optLong("exportedAt", System.currentTimeMillis()),
+            outlines = outlines,
+            notes = notes,
+            highlights = highlights
+        )
+        require(pkg.totalItemCount > 0) { "O pacote de estudo não contém esboços, notas ou destaques." }
+        pkg
+    }
+
+    fun analyzeAgainstLocal(
+        sourceFileName: String,
+        pkg: CollaborativeStudyPackage,
+        localOutlines: List<OutlineWithTopics>,
+        localNotes: List<VerseNote>,
+        localHighlights: List<VerseHighlight>
+    ): StudyImportPreview {
+        val localOutlineKeys = localOutlines.map { normalizeKey(it.outline.title) }.toSet()
+        val localNoteKeys = localNotes.map { "${it.bookId}:${it.chapter}:${it.verse}:${normalizeKey(it.title)}" }.toSet()
+        val localHighlightKeys = localHighlights.map { it.verseKey }.toSet()
+
+        val matchingOutlines = pkg.outlines.count { normalizeKey(it.title) in localOutlineKeys }
+        val matchingNotes = pkg.notes.count { "${it.bookId}:${it.chapter}:${it.verse}:${normalizeKey(it.title)}" in localNoteKeys }
+        val matchingHighlights = pkg.highlights.count { makeVerseKey(it.bookId, it.chapter, it.verse) in localHighlightKeys }
+
+        return StudyImportPreview(
+            sourceFileName = sourceFileName,
+            studyPackage = pkg,
+            matchingOutlinesCount = matchingOutlines,
+            newOutlinesCount = pkg.outlines.size - matchingOutlines,
+            matchingNotesCount = matchingNotes,
+            newNotesCount = pkg.notes.size - matchingNotes,
+            matchingHighlightsCount = matchingHighlights,
+            newHighlightsCount = pkg.highlights.size - matchingHighlights
+        )
+    }
+
+    fun normalizeKey(raw: String): String = raw
+        .trim()
+        .lowercase(Locale.ROOT)
+        .replace(Regex("\\s+"), " ")
+
+    private const val PDF_JSON_START_MARKER = "%%EMET_JSON_START%%"
+    private const val PDF_JSON_END_MARKER = "%%EMET_JSON_END%%"
+    private const val PDF_PAGE_WIDTH = 595
+    private const val PDF_PAGE_HEIGHT = 842
+    private const val MAX_VISUAL_JSON_PAGES = 40
+
+    fun suggestSafeFileName(packageTitle: String): String {
+        val slug = packageTitle
+            .lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9]+"), "_")
+            .trim('_')
+            .take(40)
+            .ifBlank { "estudo_emet" }
+        return "${slug}_emet_estudo.pdf"
+    }
+
+    /**
+     * Generates a valid A4 PDF where:
+     * - Page 1 contains clear Portuguese instructions on what the package is and how to import/collaborate in Emet;
+     * - Remaining pages display the full JSON content in readable monospace;
+     * - The exact UTF-8 JSON is also embedded via a standards-compliant PDF incremental update so Emet
+     *   can read the study back losslessly when the user opens or imports the PDF.
+     */
+    fun encodeToPdfBytes(pkg: CollaborativeStudyPackage): ByteArray {
+        val jsonText = encodeToJson(pkg)
+        val marginX = 40f
+        val contentWidth = PDF_PAGE_WIDTH - (marginX * 2)
+
+        val monoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1E293B")
+            textSize = 7.4f
+            typeface = Typeface.MONOSPACE
+        }
+
+        val wrappedJsonLines = wrapMonospaceJson(jsonText, monoPaint, contentWidth)
+        val linesPerJsonPage = 70
+        val totalJsonChunks = ((wrappedJsonLines.size + linesPerJsonPage - 1) / linesPerJsonPage).coerceAtLeast(1)
+        val renderedJsonPages = totalJsonChunks.coerceAtMost(MAX_VISUAL_JSON_PAGES)
+        val isVisuallyTruncated = totalJsonChunks > MAX_VISUAL_JSON_PAGES
+        val totalPages = 1 + renderedJsonPages
+
+        val doc = PdfDocument()
+        try {
+            // Page 1: Instructions & Package Summary
+            val coverInfo = PdfDocument.PageInfo.Builder(PDF_PAGE_WIDTH, PDF_PAGE_HEIGHT, 1).create()
+            val coverPage = doc.startPage(coverInfo)
+            drawInstructionsCoverPage(coverPage.canvas, pkg, totalPages)
+            doc.finishPage(coverPage)
+
+            // Pages 2..N: Structured JSON payload
+            val headerBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#F1F5F9")
+            }
+            val headerBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#CBD5E1")
+                strokeWidth = 0.8f
+            }
+            val headerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#334155")
+                textSize = 8.5f
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            val pageCounterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#64748B")
+                textSize = 8.5f
+                typeface = Typeface.SANS_SERIF
+                textAlign = Paint.Align.RIGHT
+            }
+            val noticePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#92400E")
+                textSize = 8.5f
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+
+            for (chunkIndex in 0 until renderedJsonPages) {
+                val pageNumber = chunkIndex + 2
+                val info = PdfDocument.PageInfo.Builder(PDF_PAGE_WIDTH, PDF_PAGE_HEIGHT, pageNumber).create()
+                val page = doc.startPage(info)
+                val canvas = page.canvas
+
+                // Top header bar
+                canvas.drawRect(0f, 0f, PDF_PAGE_WIDTH.toFloat(), 40f, headerBgPaint)
+                canvas.drawLine(0f, 40f, PDF_PAGE_WIDTH.toFloat(), 40f, headerBorderPaint)
+                canvas.drawText(
+                    "CONTEÚDO JSON DO ESTUDO · LEITURA AUTOMÁTICA PELO EMET",
+                    marginX,
+                    25f,
+                    headerTextPaint
+                )
+                canvas.drawText(
+                    "Página $pageNumber de $totalPages",
+                    PDF_PAGE_WIDTH - marginX,
+                    25f,
+                    pageCounterPaint
+                )
+
+                val startLine = chunkIndex * linesPerJsonPage
+                val endLine = (startLine + linesPerJsonPage).coerceAtMost(wrappedJsonLines.size)
+                var y = 60f
+                val lineHeight = 10.6f
+                for (i in startLine until endLine) {
+                    canvas.drawText(wrappedJsonLines[i], marginX, y, monoPaint)
+                    y += lineHeight
+                }
+
+                if (isVisuallyTruncated && chunkIndex == renderedJsonPages - 1) {
+                    canvas.drawText(
+                        "Nota: visualização limitada a $MAX_VISUAL_JSON_PAGES páginas; o JSON completo está incorporado integralmente neste PDF.",
+                        marginX,
+                        PDF_PAGE_HEIGHT - 22f,
+                        noticePaint
+                    )
+                }
+
+                doc.finishPage(page)
+            }
+
+            val baseOut = ByteArrayOutputStream()
+            doc.writeTo(baseOut)
+            val basePdfBytes = baseOut.toByteArray()
+            return appendEmbeddedJsonPayload(basePdfBytes, jsonText)
+        } finally {
+            doc.close()
+        }
+    }
+
+    private fun drawInstructionsCoverPage(
+        canvas: Canvas,
+        pkg: CollaborativeStudyPackage,
+        totalPages: Int
+    ) {
+        val marginX = 40f
+        val contentWidth = PDF_PAGE_WIDTH - (marginX * 2)
+
+        // Editorial dark header banner
+        val headerBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0F172A") }
+        val goldAccent = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#D4A43A") }
+        canvas.drawRect(0f, 0f, PDF_PAGE_WIDTH.toFloat(), 118f, headerBg)
+        canvas.drawRect(0f, 114f, PDF_PAGE_WIDTH.toFloat(), 118f, goldAccent)
+
+        val eyebrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#EAB308")
+            textSize = 9.5f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 21f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+        }
+        val subtitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#CBD5E1")
+            textSize = 11f
+            typeface = Typeface.SANS_SERIF
+        }
+
+        canvas.drawText("EMET · ESTUDO BÍBLICO COLABORATIVO", marginX, 34f, eyebrowPaint)
+        canvas.drawText("Pacote de Estudos em PDF", marginX, 64f, titlePaint)
+        val wrappedPkgTitle = wrapParagraph(pkg.packageTitle, subtitlePaint, contentWidth).take(2)
+        var headerY = 85f
+        wrappedPkgTitle.forEach { line ->
+            canvas.drawText(line, marginX, headerY, subtitlePaint)
+            headerY += 15f
+        }
+
+        // Metadata summary box
+        var y = 140f
+        val dateStr = SimpleDateFormat("dd/MM/yyyy 'às' HH:mm", Locale("pt", "BR"))
+            .format(Date(pkg.exportedAt))
+        val contributorsText = pkg.contributors.ifEmpty { listOf(pkg.authorName) }.joinToString(", ")
+
+        val metaLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#475569")
+            textSize = 9.5f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val metaValuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0F172A")
+            textSize = 10f
+            typeface = Typeface.SANS_SERIF
+        }
+        val noteWrapped = if (pkg.revisionNote.isNotBlank()) {
+            wrapParagraph("Nota da revisão: \"${pkg.revisionNote}\"", metaValuePaint, contentWidth - 28f).take(3)
+        } else {
+            emptyList()
+        }
+        val contributorsWrapped = wrapParagraph("Colaboradores: $contributorsText", metaValuePaint, contentWidth - 28f).take(2)
+
+        val cardHeight = 84f + (contributorsWrapped.size * 14f) + (noteWrapped.size * 14f)
+        val cardRect = RectF(marginX, y, PDF_PAGE_WIDTH - marginX, y + cardHeight)
+        val cardFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F8FAFC") }
+        val cardStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#CBD5E1")
+            style = Paint.Style.STROKE
+            strokeWidth = 1f
+        }
+        canvas.drawRoundRect(cardRect, 10f, 10f, cardFill)
+        canvas.drawRoundRect(cardRect, 10f, 10f, cardStroke)
+
+        var cardY = y + 22f
+        canvas.drawText("RESUMO DO PACOTE", marginX + 14f, cardY, metaLabelPaint)
+        cardY += 18f
+        canvas.drawText("Enviado por: ${pkg.authorName}   ·   Revisão: v${pkg.revisionNumber}   ·   Data: $dateStr", marginX + 14f, cardY, metaValuePaint)
+        cardY += 17f
+        canvas.drawText(
+            "Conteúdo incluído: ${pkg.outlines.size} esboço(s)   ·   ${pkg.notes.size} nota(s)   ·   ${pkg.highlights.size} destaque(s)",
+            marginX + 14f,
+            cardY,
+            metaValuePaint
+        )
+        cardY += 17f
+        contributorsWrapped.forEach { line ->
+            canvas.drawText(line, marginX + 14f, cardY, metaValuePaint)
+            cardY += 14f
+        }
+        noteWrapped.forEach { line ->
+            canvas.drawText(line, marginX + 14f, cardY, metaValuePaint)
+            cardY += 14f
+        }
+
+        y += cardHeight + 26f
+
+        val sectionHeadingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0F172A")
+            textSize = 13f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#334155")
+            textSize = 10.5f
+            typeface = Typeface.SANS_SERIF
+        }
+        val bodyBoldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#0F172A")
+            textSize = 10.5f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+
+        // Section 1: O que é este arquivo
+        canvas.drawText("O que é este arquivo?", marginX, y, sectionHeadingPaint)
+        y += 18f
+        val introParagraph = "Este documento PDF foi gerado pelo aplicativo Emet para facilitar o compartilhamento e o aprimoramento colaborativo de estudos bíblicos — inclusive pelo WhatsApp. Ele reúne esboços, referências bíblicas, léxicos Strong, notas e destaques em formato estruturado (JSON) a partir da página 2, prontos para serem lidos automaticamente pelo aplicativo."
+        wrapParagraph(introParagraph, bodyPaint, contentWidth).forEach { line ->
+            canvas.drawText(line, marginX, y, bodyPaint)
+            y += 15f
+        }
+
+        y += 16f
+
+        // Section 2: Como proceder
+        canvas.drawText("Como importar e colaborar no Emet", marginX, y, sectionHeadingPaint)
+        y += 22f
+
+        val steps = listOf(
+            "Abra direto pelo WhatsApp ou gerenciador de arquivos" to
+                "Toque neste arquivo PDF e selecione \"Abrir com Emet\". Caso prefira, salve o PDF no aparelho antes de importar.",
+            "Ou importe manualmente dentro do aplicativo" to
+                "No Emet, acesse a aba Esboços (ou o menu de estudos), toque em \"Importar Estudo\" e escolha este arquivo PDF.",
+            "Escolha como combinar o conteúdo" to
+                "Selecione \"Mesclar colaborativamente\" para unir os novos tópicos e observações sem apagar o que você já escreveu, ou importe como nova cópia para comparar.",
+            "Aprimore o estudo e envie uma nova versão" to
+                "Depois de revisar ou acrescentar contribuições, exporte novamente em PDF pelo Emet e encaminhe de volta para continuar o estudo em equipe."
+        )
+
+        val circlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#0F172A") }
+        val circleNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FACC15")
+            textSize = 10.5f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+
+        steps.forEachIndexed { index, (stepTitle, stepDesc) ->
+            val circleRadius = 11f
+            val cx = marginX + circleRadius
+            val cy = y - 3f
+            canvas.drawCircle(cx, cy, circleRadius, circlePaint)
+            canvas.drawText("${index + 1}", cx, cy + 3.8f, circleNumPaint)
+
+            val textStartX = marginX + 32f
+            val stepTextWidth = contentWidth - 32f
+            canvas.drawText(stepTitle, textStartX, y, bodyBoldPaint)
+            y += 15f
+            wrapParagraph(stepDesc, bodyPaint, stepTextWidth).forEach { line ->
+                canvas.drawText(line, textStartX, y, bodyPaint)
+                y += 14.5f
+            }
+            y += 12f
+        }
+
+        // Bottom callout explaining the JSON pages
+        val calloutTop = (y + 6f).coerceAtMost(PDF_PAGE_HEIGHT - 122f)
+        val calloutRect = RectF(marginX, calloutTop, PDF_PAGE_WIDTH - marginX, calloutTop + 72f)
+        val calloutFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FEFCE8") }
+        val calloutStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#D4A43A")
+            style = Paint.Style.STROKE
+            strokeWidth = 1f
+        }
+        canvas.drawRoundRect(calloutRect, 8f, 8f, calloutFill)
+        canvas.drawRoundRect(calloutRect, 8f, 8f, calloutStroke)
+
+        val calloutTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#854D0E")
+            textSize = 10f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+        val calloutBodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#713F12")
+            textSize = 9.5f
+            typeface = Typeface.SANS_SERIF
+        }
+
+        canvas.drawText("Sobre as páginas seguintes (JSON)", marginX + 12f, calloutTop + 19f, calloutTitlePaint)
+        val calloutText = "A partir da página 2 está o conteúdo completo em formato JSON que o Emet lê para importar o estudo sem perda de dados. Mesmo que pareça técnico ou extenso ao abrir no leitor de PDF, basta enviá-lo normalmente pelo WhatsApp e abrir no Emet."
+        var calloutY = calloutTop + 34f
+        wrapParagraph(calloutText, calloutBodyPaint, contentWidth - 24f).take(3).forEach { line ->
+            canvas.drawText(line, marginX + 12f, calloutY, calloutBodyPaint)
+            calloutY += 13f
+        }
+
+        // Footer
+        val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#64748B")
+            textSize = 8.5f
+            typeface = Typeface.SANS_SERIF
+        }
+        val footerRightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#64748B")
+            textSize = 8.5f
+            typeface = Typeface.SANS_SERIF
+            textAlign = Paint.Align.RIGHT
+        }
+        canvas.drawText("Gerado pelo aplicativo Emet · Arquivo compatível com importação automática", marginX, PDF_PAGE_HEIGHT - 24f, footerPaint)
+        canvas.drawText("Página 1 de $totalPages", PDF_PAGE_WIDTH - marginX, PDF_PAGE_HEIGHT - 24f, footerRightPaint)
+    }
+
+    private fun wrapParagraph(text: String, paint: Paint, maxWidth: Float): List<String> {
+        val result = mutableListOf<String>()
+        text.split('\n').forEach { paragraph ->
+            val words = paragraph.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (words.isEmpty()) {
+                result.add("")
+                return@forEach
+            }
+            var current = StringBuilder()
+            for (word in words) {
+                val candidate = if (current.isEmpty()) word else "$current $word"
+                if (paint.measureText(candidate) <= maxWidth) {
+                    current = StringBuilder(candidate)
+                } else {
+                    if (current.isNotEmpty()) result.add(current.toString())
+                    if (paint.measureText(word) <= maxWidth) {
+                        current = StringBuilder(word)
+                    } else {
+                        var rem = word
+                        while (rem.isNotEmpty()) {
+                            val count = paint.breakText(rem, true, maxWidth, null).coerceAtLeast(1)
+                            result.add(rem.substring(0, count))
+                            rem = rem.substring(count)
+                        }
+                        current = StringBuilder()
+                    }
+                }
+            }
+            if (current.isNotEmpty()) result.add(current.toString())
+        }
+        return result
+    }
+
+    private fun wrapMonospaceJson(jsonText: String, paint: Paint, maxWidth: Float): List<String> {
+        val lines = mutableListOf<String>()
+        jsonText.split('\n').forEach { rawLine ->
+            val cleanLine = rawLine.trimEnd('\r')
+            if (cleanLine.isEmpty()) {
+                lines.add("")
+            } else if (paint.measureText(cleanLine) <= maxWidth) {
+                lines.add(cleanLine)
+            } else {
+                var remaining = cleanLine
+                while (remaining.isNotEmpty()) {
+                    val count = paint.breakText(remaining, true, maxWidth, null).coerceAtLeast(1)
+                    lines.add(remaining.substring(0, count))
+                    remaining = remaining.substring(count)
+                }
+            }
+        }
+        return lines
+    }
+
+    /**
+     * Appends an ISO 32000-1 compliant PDF incremental update containing an EmbeddedFile indirect
+     * object with the exact UTF-8 JSON wrapped by markers. Keeps all original xref offsets intact
+     * so every standard PDF viewer (WhatsApp, Drive, Chrome, Adobe, Android PdfRenderer) opens it cleanly.
+     */
+    private fun appendEmbeddedJsonPayload(basePdfBytes: ByteArray, jsonText: String): ByteArray {
+        val tailStart = (basePdfBytes.size - 4096).coerceAtLeast(0)
+        val tail = String(basePdfBytes, tailStart, basePdfBytes.size - tailStart, Charsets.ISO_8859_1)
+
+        val trailerPos = tail.lastIndexOf("trailer")
+        val trailerSection = if (trailerPos >= 0) tail.substring(trailerPos) else tail
+
+        val startXrefMatch = Regex("startxref\\s+(\\d+)").findAll(trailerSection).lastOrNull()
+        val sizeMatch = Regex("/Size\\s+(\\d+)").find(trailerSection)
+        val rootMatch = Regex("/Root\\s+(\\d+\\s+\\d+\\s+R)").find(trailerSection)
+
+        val prevStartXref = startXrefMatch?.groupValues?.get(1)?.toLongOrNull()
+        val prevSize = sizeMatch?.groupValues?.get(1)?.toIntOrNull()
+        val rootRef = rootMatch?.groupValues?.get(1)
+
+        val payloadBytes = "$PDF_JSON_START_MARKER\n$jsonText\n$PDF_JSON_END_MARKER".toByteArray(Charsets.UTF_8)
+
+        val out = ByteArrayOutputStream(basePdfBytes.size + payloadBytes.size + 512)
+        out.write(basePdfBytes)
+        if (basePdfBytes.isEmpty() || basePdfBytes.last() != '\n'.code.toByte()) {
+            out.write('\n'.code)
+        }
+
+        if (trailerPos >= 0 && prevStartXref != null && prevSize != null && rootRef != null) {
+            val objOffset = out.size()
+            val objHeader = "$prevSize 0 obj\n<< /Type /EmbeddedFile /Subtype /application#2Fjson /Length ${payloadBytes.size} >>\nstream\n"
+            out.write(objHeader.toByteArray(Charsets.ISO_8859_1))
+            out.write(payloadBytes)
+            out.write("\nendstream\nendobj\n".toByteArray(Charsets.ISO_8859_1))
+
+            val newXrefOffset = out.size()
+            val xrefBlock = buildString {
+                append("xref\n")
+                append("0 1\n")
+                append("0000000000 65535 f \n")
+                append("$prevSize 1\n")
+                append(String.format(Locale.US, "%010d 00000 n \n", objOffset))
+                append("trailer\n")
+                append("<< /Size ${prevSize + 1} /Root $rootRef /Prev $prevStartXref >>\n")
+                append("startxref\n")
+                append("$newXrefOffset\n")
+                append("%%EOF\n")
+            }
+            out.write(xrefBlock.toByteArray(Charsets.ISO_8859_1))
+        } else {
+            // Fallback if a non-standard PDF writer omits classic trailer syntax
+            out.write("\n% ".toByteArray(Charsets.ISO_8859_1))
+            out.write(payloadBytes)
+            out.write("\n%%EOF\n".toByteArray(Charsets.ISO_8859_1))
+        }
+
+        return out.toByteArray()
+    }
+
+    private fun extractJsonFromBytes(bytes: ByteArray): String? {
+        val startMarker = PDF_JSON_START_MARKER.toByteArray(Charsets.UTF_8)
+        val endMarker = PDF_JSON_END_MARKER.toByteArray(Charsets.UTF_8)
+
+        val startIdx = indexOfBytes(bytes, startMarker, 0)
+        if (startIdx >= 0) {
+            val contentStart = startIdx + startMarker.size
+            val endIdx = indexOfBytes(bytes, endMarker, contentStart)
+            if (endIdx > contentStart) {
+                return String(bytes, contentStart, endIdx - contentStart, Charsets.UTF_8).trim()
+            }
+        }
+
+        // Backwards compatibility: allow importing plain .json / .emet.json files too
+        val asText = String(bytes, Charsets.UTF_8).trim().removePrefix("\uFEFF")
+        if (asText.startsWith("{")) {
+            return asText
+        }
+        return null
+    }
+
+    private fun indexOfBytes(haystack: ByteArray, needle: ByteArray, fromIndex: Int): Int {
+        if (needle.isEmpty() || haystack.size < needle.size) return -1
+        val limit = haystack.size - needle.size
+        var i = fromIndex.coerceAtLeast(0)
+        while (i <= limit) {
+            var matched = true
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) {
+                    matched = false
+                    break
+                }
+            }
+            if (matched) return i
+            i++
+        }
+        return -1
+    }
+
+    private fun resolveDisplayName(context: Context, uri: Uri): String {
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = cursor.getString(idx)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "estudo_emet.pdf" }
+            ?: "estudo_emet.pdf"
+    }
+
+    suspend fun writeToUri(
+        context: Context,
+        uri: Uri,
+        pkg: CollaborativeStudyPackage
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val pdfBytes = encodeToPdfBytes(pkg)
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(pdfBytes)
+                out.flush()
+            } ?: error("Não foi possível abrir o destino do arquivo PDF.")
+        }
+    }
+
+    private const val MAX_STUDY_FILE_BYTES = 16 * 1024 * 1024 // 16 MB safety ceiling
+
+    private fun readBoundedBytes(context: Context, uri: Uri): ByteArray {
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (idx >= 0 && !cursor.isNull(idx)) {
+                        val size = cursor.getLong(idx)
+                        if (size > MAX_STUDY_FILE_BYTES) {
+                            error("O arquivo selecionado excede o limite de segurança de 16 MB.")
+                        }
+                    }
+                }
+            }
+        }.onFailure { err ->
+            if (err.message?.contains("16 MB") == true) throw err
+        }
+
+        val input = context.contentResolver.openInputStream(uri)
+            ?: error("Não foi possível ler o arquivo selecionado.")
+        input.use { stream ->
+            val buffer = ByteArrayOutputStream()
+            val chunk = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = stream.read(chunk)
+                if (read < 0) break
+                total += read
+                if (total > MAX_STUDY_FILE_BYTES) {
+                    error("O arquivo selecionado excede o limite de segurança de 16 MB.")
+                }
+                buffer.write(chunk, 0, read)
+            }
+            return buffer.toByteArray()
+        }
+    }
+
+    suspend fun readFromUri(
+        context: Context,
+        uri: Uri
+    ): Result<Pair<String, CollaborativeStudyPackage>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val bytes = readBoundedBytes(context, uri)
+            val fileName = resolveDisplayName(context, uri)
+            val extractedJson = extractJsonFromBytes(bytes)
+                ?: error("Este arquivo PDF não contém dados de estudo colaborativo do Emet.")
+            val parsed = decodeFromJson(extractedJson).getOrThrow()
+            fileName to parsed
+        }
+    }
+
+    suspend fun createShareableFileUri(
+        context: Context,
+        pkg: CollaborativeStudyPackage
+    ): Result<Uri> = withContext(Dispatchers.IO) {
+        runCatching {
+            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val file = File(exportDir, suggestSafeFileName(pkg.packageTitle))
+            file.writeBytes(encodeToPdfBytes(pkg))
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+        }
+    }
+
+    /**
+     * Pure collaborative merge logic for combining an incoming outline into a local outline
+     * without losing any work from either author.
+     */
+    fun mergeOutlineCollaboratively(
+        existing: OutlineWithTopics,
+        incoming: PortableOutline,
+        authorName: String
+    ): Pair<SermonOutline, List<OutlineTopic>> {
+        val cleanAuthor = authorName.trim().ifBlank { "Colaborador" }
+
+        fun mergeRichSection(localText: String, incomingText: String): String {
+            val l = localText.trim()
+            val inc = incomingText.trim()
+            if (inc.isBlank()) return l
+            if (l.isBlank()) return inc
+            if (normalizeKey(l) == normalizeKey(inc)) return l
+            if (l.contains(inc, ignoreCase = true)) return l
+            if (inc.contains(l, ignoreCase = true)) return inc
+            return "$l\n\n---\n**Contribuição de $cleanAuthor:**\n$inc"
+        }
+
+        val mergedOutline = existing.outline.copy(
+            subtitle = existing.outline.subtitle.ifBlank { incoming.subtitle },
+            baseReference = existing.outline.baseReference.ifBlank { incoming.baseReference },
+            defaultTranslationId = existing.outline.defaultTranslationId.ifBlank { incoming.defaultTranslationId },
+            introductionRich = mergeRichSection(existing.outline.introductionRich, incoming.introductionRich),
+            conclusionRich = mergeRichSection(existing.outline.conclusionRich, incoming.conclusionRich),
+            updatedAt = System.currentTimeMillis()
+        )
+
+        val mergedTopics = existing.sortedTopics.toMutableList()
+        val existingByTitle = mergedTopics.associateBy { normalizeKey(it.title) }.toMutableMap()
+
+        incoming.topics.sortedBy { it.orderIndex }.forEach { incTopic ->
+            val key = normalizeKey(incTopic.title)
+            val match = existingByTitle[key]
+            if (match == null) {
+                val added = OutlineTopic(
+                    outlineId = existing.outline.id,
+                    orderIndex = mergedTopics.size,
+                    title = incTopic.title,
+                    bodyRich = incTopic.bodyRich,
+                    linkedReferences = incTopic.linkedReferences,
+                    strongRefs = incTopic.strongRefs
+                )
+                mergedTopics.add(added)
+                existingByTitle[key] = added
+            } else {
+                val idx = mergedTopics.indexOfFirst { it.id == match.id && it.title == match.title }
+                if (idx >= 0) {
+                    val combinedRefs = (
+                        match.linkedReferences.split(";").filter { it.isNotBlank() } +
+                            incTopic.linkedReferences.split(";").filter { it.isNotBlank() }
+                        ).distinct().joinToString(";")
+                    val combinedStrongs = (
+                        match.strongRefs.split(",").filter { it.isNotBlank() } +
+                            incTopic.strongRefs.split(",").filter { it.isNotBlank() }
+                        ).distinct().joinToString(",")
+                    val updated = match.copy(
+                        bodyRich = mergeRichSection(match.bodyRich, incTopic.bodyRich),
+                        linkedReferences = combinedRefs,
+                        strongRefs = combinedStrongs
+                    )
+                    mergedTopics[idx] = updated
+                    existingByTitle[key] = updated
+                }
+            }
+        }
+
+        val reindexed = mergedTopics.mapIndexed { idx, t -> t.copy(orderIndex = idx) }
+        return mergedOutline to reindexed
+    }
+}
