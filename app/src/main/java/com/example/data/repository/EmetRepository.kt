@@ -604,11 +604,42 @@ class EmetRepository(
         dao.deleteOutlineAndUnlinkSchedule(outlineId)
     }
 
-    suspend fun duplicateOutline(source: OutlineWithTopics): Long {
+    suspend fun duplicateOutline(source: OutlineWithTopics): Long =
+        cloneOutline(
+            source = source,
+            targetTitle = "${source.outline.title.trim()} (Cópia)",
+            targetSeriesId = source.outline.seriesId,
+            targetSeriesOrder = source.outline.seriesOrder
+        )
+
+    suspend fun copyOutlineToStandalone(source: OutlineWithTopics): Long {
+        val baseTitle = source.outline.title.trim().ifBlank { "Esboço" }
+        val standaloneExists = withContext(Dispatchers.IO) {
+            dao.getAllOutlinesOnce().any {
+                it.outline.seriesId == null && it.outline.title.trim().equals(baseTitle, ignoreCase = true)
+            }
+        }
+        val finalTitle = if (standaloneExists) "$baseTitle (Cópia)" else baseTitle
+        return cloneOutline(
+            source = source,
+            targetTitle = finalTitle,
+            targetSeriesId = null,
+            targetSeriesOrder = 0
+        )
+    }
+
+    private suspend fun cloneOutline(
+        source: OutlineWithTopics,
+        targetTitle: String,
+        targetSeriesId: Long?,
+        targetSeriesOrder: Int
+    ): Long {
         val now = System.currentTimeMillis()
         val copiedOutline = source.outline.copy(
             id = 0L,
-            title = "${source.outline.title.trim()} (Cópia)",
+            title = targetTitle,
+            seriesId = targetSeriesId,
+            seriesOrder = targetSeriesOrder,
             createdAt = now,
             updatedAt = now
         )

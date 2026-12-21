@@ -136,16 +136,22 @@ data class OutlineTopicDraft(
     val title: String,
     val bodyRich: String,
     val linkedReferences: String,
-    val strongRefs: String
+    val strongRefs: String,
+    val dayLabel: String = "",
+    val ministerName: String = "",
+    val scheduledDateLabel: String = ""
 ) {
     fun toEntity(outlineId: Long, index: Int): OutlineTopic = OutlineTopic(
         id = 0,
         outlineId = outlineId,
         orderIndex = index,
-        title = title.trim().ifBlank { "Tópico ${index + 1}" },
+        title = title.trim().ifBlank { dayLabel.trim().ifBlank { "Tópico ${index + 1}" } },
         bodyRich = bodyRich.trim(),
         linkedReferences = linkedReferences,
-        strongRefs = strongRefs
+        strongRefs = strongRefs,
+        dayLabel = dayLabel.trim(),
+        ministerName = ministerName.trim(),
+        scheduledDateLabel = scheduledDateLabel.trim()
     )
 }
 
@@ -181,6 +187,7 @@ data class OutlineEditorDraftState(
     val showIntroSection: Boolean = true,
     val showConclusionSection: Boolean = true,
     val showVerseTraySection: Boolean = true,
+    val isCampaignRosterMode: Boolean = false,
     val topics: List<OutlineTopicDraft> = emptyList(),
     val trayItems: List<OutlineVerseTrayItem> = emptyList(),
     val deliveryLogs: List<SermonDeliveryLog> = emptyList(),

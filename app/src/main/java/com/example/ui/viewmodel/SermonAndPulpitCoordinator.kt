@@ -219,7 +219,10 @@ internal class SermonAndPulpitCoordinator(
                     title = t.title,
                     bodyRich = t.bodyRich,
                     linkedReferences = t.linkedReferences,
-                    strongRefs = t.strongRefs
+                    strongRefs = t.strongRefs,
+                    dayLabel = t.dayLabel,
+                    ministerName = t.ministerName,
+                    scheduledDateLabel = t.scheduledDateLabel
                 )
             }
         }
@@ -227,6 +230,10 @@ internal class SermonAndPulpitCoordinator(
         val defaultTransId = initial?.outline?.defaultTranslationId?.ifBlank { primaryTransId } ?: primaryTransId
         val showIntro = initial == null || initial.outline.introductionRich.isNotBlank()
         val showConclusion = initial == null || initial.outline.conclusionRich.isNotBlank()
+        val isCampaignMode = initial != null && com.example.domain.CampaignOutlineHelper.isCampaignOutline(
+            initial.outline,
+            initial.sortedTopics
+        )
         _outlineDraft.value = OutlineEditorDraftState(
             isOpen = true,
             outlineId = initial?.outline?.id ?: 0L,
@@ -242,6 +249,7 @@ internal class SermonAndPulpitCoordinator(
             showIntroSection = showIntro,
             showConclusionSection = showConclusion,
             showVerseTraySection = true,
+            isCampaignRosterMode = isCampaignMode,
             topics = topics,
             trayItems = initial?.sortedTrayItems.orEmpty(),
             deliveryLogs = initial?.sortedDeliveryLogs.orEmpty(),
@@ -253,6 +261,57 @@ internal class SermonAndPulpitCoordinator(
         val (bookId, chapter) = currentLocationProvider()
         loadEditorBibleChapter(
             translationId = defaultTransId,
+            bookId = bookId,
+            chapter = chapter
+        )
+    }
+
+    fun openNewCampaignOutline(
+        title: String,
+        subtitle: String,
+        baseReference: String,
+        introductionRich: String,
+        conclusionRich: String,
+        useAsRoster: Boolean,
+        slots: List<com.example.domain.CampaignDaySlot>
+    ) {
+        val primaryTransId = primaryTranslationIdProvider()
+        val baseKey = System.nanoTime()
+        val generatedTopics = slots.mapIndexed { idx, slot ->
+            OutlineTopicDraft(
+                localKey = baseKey + idx,
+                title = slot.themeTitle.trim(),
+                bodyRich = "",
+                linkedReferences = "",
+                strongRefs = "",
+                dayLabel = slot.dayLabel.trim(),
+                ministerName = if (useAsRoster) slot.ministerName.trim() else "",
+                scheduledDateLabel = if (useAsRoster) slot.scheduledDateLabel.trim() else ""
+            )
+        }
+        _outlineDraft.value = OutlineEditorDraftState(
+            isOpen = true,
+            outlineId = 0L,
+            createdAt = System.currentTimeMillis(),
+            title = title.trim(),
+            subtitle = subtitle.trim(),
+            category = com.example.domain.CampaignOutlineHelper.CATEGORY_CAMPAIGN,
+            baseReference = baseReference.trim(),
+            defaultTranslationId = primaryTransId,
+            targetDurationText = "40",
+            introductionRich = introductionRich.trim(),
+            conclusionRich = conclusionRich.trim(),
+            showIntroSection = true,
+            showConclusionSection = true,
+            showVerseTraySection = true,
+            isCampaignRosterMode = useAsRoster,
+            topics = generatedTopics,
+            insertTarget = OutlineInsertTarget.TOPIC(0)
+        )
+        scheduleOutlineAutoSave()
+        val (bookId, chapter) = currentLocationProvider()
+        loadEditorBibleChapter(
+            translationId = primaryTransId,
             bookId = bookId,
             chapter = chapter
         )
@@ -484,7 +543,10 @@ internal class SermonAndPulpitCoordinator(
                 it.title.isNotBlank() ||
                     it.bodyRich.isNotBlank() ||
                     it.linkedReferences.isNotBlank() ||
-                    it.strongRefs.isNotBlank()
+                    it.strongRefs.isNotBlank() ||
+                    it.dayLabel.isNotBlank() ||
+                    it.ministerName.isNotBlank() ||
+                    it.scheduledDateLabel.isNotBlank()
             }
     }
 

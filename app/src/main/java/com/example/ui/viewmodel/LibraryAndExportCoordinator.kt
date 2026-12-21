@@ -23,6 +23,7 @@ import com.example.domain.GitHubLibraryDownloader
 import com.example.domain.ImportOutcome
 import com.example.domain.NotebookPdfExporter
 import com.example.domain.OfflineDbImporter
+import com.example.domain.AiOutlineExamplePdfExporter
 import com.example.domain.OutlinePdfExporter
 import com.example.domain.StudyExportRequest
 import com.example.domain.StudyExportScope
@@ -46,13 +47,15 @@ internal class LibraryAndExportCoordinator(
     private val commentarySourcesProvider: () -> Set<String>,
     private val databaseStatsProvider: () -> DatabaseStats,
     private val allOutlinesProvider: () -> List<OutlineWithTopics>,
+    private val allSeriesProvider: () -> List<SermonSeries>,
     private val allNotesProvider: () -> List<VerseNote>,
     private val allHighlightsProvider: () -> List<VerseHighlight>,
     private val primaryTranslationIdProvider: () -> String,
     private val collaboratorNameProvider: () -> String,
     private val onShowMessage: (String) -> Unit,
     private val onSetPrimaryTranslation: (String) -> Unit,
-    private val onRefreshLexiconSearch: () -> Unit
+    private val onRefreshLexiconSearch: () -> Unit,
+    private val onSeriesImported: () -> Unit = {}
 ) {
     private val _isImporting = MutableStateFlow(false)
     val isImporting: StateFlow<Boolean> = _isImporting.asStateFlow()
@@ -123,6 +126,35 @@ internal class LibraryAndExportCoordinator(
             )
             result.onSuccess(onReady).onFailure { err ->
                 onShowMessage("Erro ao gerar PDF: ${err.message}")
+            }
+        }
+    }
+
+    fun exportAiExamplePdfToUri(uri: Uri) {
+        scope.launch {
+            val result = AiOutlineExamplePdfExporter.exportToUri(
+                context = application,
+                uri = uri,
+                authorName = collaboratorNameProvider()
+            )
+            onShowMessage(
+                if (result.isSuccess) {
+                    "PDF modelo para IA salvo com sucesso!"
+                } else {
+                    "Erro ao salvar PDF modelo: ${result.exceptionOrNull()?.message}"
+                }
+            )
+        }
+    }
+
+    fun createShareableAiExamplePdf(onReady: (Uri) -> Unit) {
+        scope.launch {
+            val result = AiOutlineExamplePdfExporter.exportToShareableFileUri(
+                context = application,
+                authorName = collaboratorNameProvider()
+            )
+            result.onSuccess(onReady).onFailure { err ->
+                onShowMessage("Erro ao gerar PDF modelo para IA: ${err.message}")
             }
         }
     }
@@ -500,7 +532,8 @@ internal class LibraryAndExportCoordinator(
             revisionNote = revisionNote,
             outlines = selectedOutlines,
             notes = selectedNotes,
-            highlights = selectedHighlights
+            highlights = selectedHighlights,
+            seriesList = allSeriesProvider()
         )
     }
 
@@ -575,6 +608,9 @@ internal class LibraryAndExportCoordinator(
             )
             _isProcessingStudyPackage.value = false
             _pendingStudyImport.value = null
+            if (includeOutlines && (result.seriesAdded > 0 || preview.seriesCount > 0)) {
+                onSeriesImported()
+            }
             onShowMessage(result.formatSummaryPt())
         }
     }

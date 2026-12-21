@@ -136,7 +136,7 @@ private sealed interface PulpitSectionItem {
 
     data class Topic(val index: Int, val topic: OutlineTopic) : PulpitSectionItem {
         override val key: String = "topic_${topic.id}_$index"
-        override val pillLabel: String = "Tópico ${romanNumeral(index + 1)}"
+        override val pillLabel: String = topic.dayLabel.trim().ifBlank { "Tópico ${romanNumeral(index + 1)}" }
     }
 
     data class Conclusion(val rawText: String) : PulpitSectionItem {
@@ -216,9 +216,19 @@ fun PulpitModeScreen(
         val sections = remember(outline, topics, trayItems) {
             buildList {
                 if (hasIntro) add(PulpitSectionItem.Intro(outline.introductionRich))
-                topics.forEachIndexed { idx, topic -> add(PulpitSectionItem.Topic(idx, topic)) }
+                topics.forEachIndexed { idx, topic ->
+                    val hasContent = topic.title.isNotBlank() ||
+                        topic.bodyRich.isNotBlank() ||
+                        topic.dayLabel.isNotBlank() ||
+                        topic.linkedReferences.isNotBlank() ||
+                        topic.strongRefs.isNotBlank()
+                    if (hasContent) {
+                        add(PulpitSectionItem.Topic(idx, topic))
+                    }
+                }
                 if (hasConclusion) add(PulpitSectionItem.Conclusion(outline.conclusionRich))
-                if (trayItems.isNotEmpty()) add(PulpitSectionItem.SupportTray(trayItems))
+                val validTray = trayItems.filter { it.referenceLabel.isNotBlank() || it.verseText.isNotBlank() }
+                if (validTray.isNotEmpty()) add(PulpitSectionItem.SupportTray(validTray))
             }
         }
 
@@ -1166,11 +1176,21 @@ fun PulpitModeScreen(
                                 val outlineTrans = translationsById[outline.defaultTranslationId]
                                     ?: translations.firstOrNull { !it.isOriginal }
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        text = "${outline.category.uppercase()}  ·  ${outline.baseReference.ifBlank { "Estudo Bíblico" }}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                    val headerCategoryAndRef = buildList {
+                                        if (outline.category.isNotBlank() && !outline.category.equals("Geral", ignoreCase = true)) {
+                                            add(outline.category.uppercase())
+                                        }
+                                        if (outline.baseReference.isNotBlank()) {
+                                            add(outline.baseReference)
+                                        }
+                                    }.joinToString("  ·  ")
+                                    if (headerCategoryAndRef.isNotBlank()) {
+                                        Text(
+                                            text = headerCategoryAndRef,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
                                     if (outlineTrans != null) {
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
@@ -1472,14 +1492,72 @@ private fun PulpitSectionCardBody(
         is PulpitSectionItem.Topic -> {
             val topic = section.topic
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "${romanNumeral(section.index + 1)}. ${topic.title}",
-                    fontFamily = fontFamily,
-                    fontSize = (fontSizeSp + 4f).sp,
-                    lineHeight = ((fontSizeSp + 4f) * 1.3f).sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                val hasRosterMeta = topic.dayLabel.isNotBlank() || topic.ministerName.isNotBlank() || topic.scheduledDateLabel.isNotBlank()
+                if (hasRosterMeta) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (topic.dayLabel.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = topic.dayLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        if (topic.scheduledDateLabel.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                Text(
+                                    text = topic.scheduledDateLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        if (topic.ministerName.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Text(
+                                    text = "Ministrante: ${topic.ministerName}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                val topicHeading = when {
+                    topic.dayLabel.isNotBlank() && topic.title.isNotBlank() && !topic.dayLabel.equals(topic.title, ignoreCase = true) ->
+                        "${topic.dayLabel.trim()} — ${topic.title.trim()}"
+                    topic.dayLabel.isNotBlank() -> topic.dayLabel.trim()
+                    topic.title.isNotBlank() -> "${romanNumeral(section.index + 1)}. ${topic.title.trim()}"
+                    else -> ""
+                }
+                if (topicHeading.isNotBlank()) {
+                    Text(
+                        text = topicHeading,
+                        fontFamily = fontFamily,
+                        fontSize = (fontSizeSp + 4f).sp,
+                        lineHeight = ((fontSizeSp + 4f) * 1.3f).sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
 
                 val refCodes = topic.linkedReferences.split(";").map { it.trim() }.filter { it.isNotEmpty() }
                 val strongCodes = topic.strongRefs.split(",").map { it.trim() }.filter { it.isNotEmpty() }
@@ -1596,14 +1674,16 @@ private fun PulpitSectionCardBody(
                     }
                 }
 
-                Text(
-                    text = RichTextEngine.renderAnnotated(
-                        raw = topic.bodyRich,
-                        baseTextColor = MaterialTheme.colorScheme.onBackground
-                    ),
-                    fontSize = fontSizeSp.sp,
-                    lineHeight = (fontSizeSp * lineMultiplier).sp
-                )
+                if (topic.bodyRich.isNotBlank()) {
+                    Text(
+                        text = RichTextEngine.renderAnnotated(
+                            raw = topic.bodyRich,
+                            baseTextColor = MaterialTheme.colorScheme.onBackground
+                        ),
+                        fontSize = fontSizeSp.sp,
+                        lineHeight = (fontSizeSp * lineMultiplier).sp
+                    )
+                }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     FilledTonalButton(
@@ -1814,11 +1894,14 @@ private fun PulpitSectionBlock(
     fontSizeSp: Float,
     lineMultiplier: Float
 ) {
+    if (rawText.isBlank()) return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(badge, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+        if (badge.isNotBlank()) {
+            Text(badge, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+        }
         Text(
             text = RichTextEngine.renderAnnotated(
-                raw = rawText.ifBlank { "—" },
+                raw = rawText,
                 baseTextColor = MaterialTheme.colorScheme.onBackground
             ),
             fontSize = fontSizeSp.sp,

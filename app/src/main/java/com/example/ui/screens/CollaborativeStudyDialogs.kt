@@ -591,15 +591,28 @@ fun StudyImportPreviewSheet(
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (pkg.outlines.isNotEmpty()) {
+                if (pkg.outlines.isNotEmpty() || pkg.series.isNotEmpty()) {
+                    val seriesOutlinesCount = pkg.outlines.count {
+                        it.seriesKey.isNotBlank() || it.seriesTitle.isNotBlank()
+                    }
+                    val standaloneOutlinesCount = pkg.outlines.size - seriesOutlinesCount
                     ImportCategoryRow(
                         checked = includeOutlines,
                         onCheckedChange = { includeOutlines = it },
-                        title = "${pkg.outlines.size} Esboço(s) Bíblico(s)",
+                        title = when {
+                            preview.seriesCount > 0 && standaloneOutlinesCount == 0 ->
+                                "${preview.seriesCount} Série(s) (${seriesOutlinesCount} ministração(ões))"
+                            preview.seriesCount > 0 ->
+                                "${preview.seriesCount} Série(s) · $standaloneOutlinesCount Esboço(s) avulso(s)"
+                            else -> "${pkg.outlines.size} Esboço(s) Bíblico(s)"
+                        },
                         subtitle = buildString {
                             append("${preview.newOutlinesCount} novo(s)")
                             if (preview.matchingOutlinesCount > 0) {
                                 append(" · ${preview.matchingOutlinesCount} já existe(m) no seu aparelho")
+                            }
+                            if (preview.seriesCount > 0) {
+                                append(" · Exclusivo(s) da aba Séries")
                             }
                         }
                     )
@@ -632,53 +645,52 @@ fun StudyImportPreviewSheet(
                 }
             }
 
-            if (hasMatchingItems) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text(
-                    text = "COMO INTEGRAR COM SEUS ESTUDOS EXISTENTES",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary
-                )
-                StudyMergeStrategy.entries.forEach { strategy ->
-                    val selected = selectedStrategy == strategy
-                    Surface(
-                        onClick = { selectedStrategy = strategy },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                        else MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(
-                            width = if (selected) 1.5.dp else 1.dp,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("merge_strategy_${strategy.name.lowercase()}")
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Text(
+                text = "ESTRATÉGIA DE IMPORTAÇÃO (ESCOLHA EXPLÍCITA)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.secondary,
+                fontWeight = FontWeight.Bold
+            )
+            StudyMergeStrategy.entries.forEach { strategy ->
+                val selected = selectedStrategy == strategy
+                Surface(
+                    onClick = { selectedStrategy = strategy },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    else MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(
+                        width = if (selected) 1.5.dp else 1.dp,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("merge_strategy_${strategy.name.lowercase()}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        RadioButton(
+                            selected = selected,
+                            onClick = { selectedStrategy = strategy }
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            RadioButton(
-                                selected = selected,
-                                onClick = { selectedStrategy = strategy }
+                            Text(
+                                text = strategy.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = strategy.label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = strategy.description,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(
+                                text = strategy.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }

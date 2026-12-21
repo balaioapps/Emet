@@ -160,11 +160,18 @@ internal class SeriesAndScheduleCoordinator(
             val seriesTitle = seriesId?.let { id -> allSeriesProvider().firstOrNull { it.id == id }?.title }
             onShowMessage(
                 if (seriesTitle != null) {
-                    "Esboço vinculado à série \"$seriesTitle\"."
+                    "Esboço enviado para a série \"$seriesTitle\"."
                 } else {
-                    "Esboço removido da série."
+                    "Esboço movido para a aba Esboços."
                 }
             )
+        }
+    }
+
+    fun sendSeriesOutlineToOutlines(source: OutlineWithTopics) {
+        scope.launch {
+            repository.copyOutlineToStandalone(source)
+            onShowMessage("\"${source.outline.title}\" enviado para a aba Esboços.")
         }
     }
 

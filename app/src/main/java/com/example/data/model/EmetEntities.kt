@@ -221,7 +221,10 @@ data class OutlineTopic(
     val title: String,
     val bodyRich: String,
     val linkedReferences: String = "",
-    val strongRefs: String = ""
+    val strongRefs: String = "",
+    val dayLabel: String = "",
+    val ministerName: String = "",
+    val scheduledDateLabel: String = ""
 )
 
 @Entity(

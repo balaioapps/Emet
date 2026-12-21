@@ -100,6 +100,7 @@ import com.example.data.model.NotebookExportScope
 import com.example.data.model.OutlineWithTopics
 import com.example.data.model.SermonSeries
 import com.example.data.repository.EmetRepository
+import com.example.domain.AiOutlineExamplePdfExporter
 import com.example.domain.CollaborativeStudyCodec
 import com.example.domain.CollaborativeStudyPackage
 import com.example.domain.DailyReadingReminderScheduler
@@ -109,6 +110,7 @@ import com.example.domain.VerseImageContentMode
 import com.example.domain.VerseImageOutputFormat
 import com.example.domain.VerseShareFormatter
 import com.example.ui.components.AudioSettingsBottomSheet
+import com.example.ui.components.CampaignBuildResult
 import com.example.ui.components.LuminaConnectDialog
 import com.example.ui.components.VerseImageStudioSheet
 import com.example.ui.screens.BibleReaderScreen
@@ -311,6 +313,31 @@ fun EmetApp(
         pendingPdfExportSeries = null
         if (uri != null && target != null) {
             viewModel.exportSeriesPdfToUri(uri, target.first, target.second)
+        }
+    }
+
+    // SAF Launcher for Exporting External AI Outline Example PDF
+    val createAiExamplePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportAiExamplePdfToUri(uri)
+        }
+    }
+
+    fun triggerSaveAiExamplePdf() {
+        createAiExamplePdfLauncher.launch(AiOutlineExamplePdfExporter.SUGGESTED_FILE_NAME)
+    }
+
+    fun triggerShareAiExamplePdf() {
+        viewModel.createShareableAiExamplePdf { fileUri ->
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, fileUri)
+                putExtra(Intent.EXTRA_SUBJECT, "Modelo de Esboço Emet para IA Externa")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(shareIntent, "Compartilhar PDF Modelo para IA Externa"))
         }
     }
 
@@ -610,6 +637,8 @@ fun EmetApp(
                                         onTriggerShareOutlinePdf = ::triggerShareOutlinePdf,
                                         onTriggerSaveSeriesPdf = ::triggerSaveSeriesPdf,
                                         onTriggerShareSeriesPdf = ::triggerShareSeriesPdf,
+                                        onTriggerSaveAiExamplePdf = ::triggerSaveAiExamplePdf,
+                                        onTriggerShareAiExamplePdf = ::triggerShareAiExamplePdf,
                                         onLaunchStudyFilePicker = ::launchStudyFilePicker,
                                         onSetMiniOutlineSeed = { miniOutlineStudioSeed = it }
                                     )
@@ -1379,6 +1408,8 @@ private fun OutlinesRouteSlot(
     onTriggerShareOutlinePdf: (OutlineWithTopics) -> Unit,
     onTriggerSaveSeriesPdf: (SermonSeries, List<OutlineWithTopics>) -> Unit,
     onTriggerShareSeriesPdf: (SermonSeries, List<OutlineWithTopics>) -> Unit,
+    onTriggerSaveAiExamplePdf: () -> Unit,
+    onTriggerShareAiExamplePdf: () -> Unit,
     onLaunchStudyFilePicker: () -> Unit,
     onSetMiniOutlineSeed: (EmetViewModel.MiniOutlineStudioSeed) -> Unit
 ) {
@@ -1407,6 +1438,7 @@ private fun OutlinesRouteSlot(
         },
         onDeleteSeries = viewModel::deleteSermonSeries,
         onAssignOutlineToSeries = viewModel::assignOutlineToSeries,
+        onSendSeriesOutlineToOutlines = viewModel::sendSeriesOutlineToOutlines,
         onMoveOutlineInSeries = viewModel::moveOutlineInSeries,
         onCreateOutlineInSeries = viewModel::openNewOutlineInSeries,
         onCreateOutlineForSchedule = viewModel::openNewOutlineForSchedule,
@@ -1419,6 +1451,19 @@ private fun OutlinesRouteSlot(
         onSaveSeriesPdf = onTriggerSaveSeriesPdf,
         onShareSeriesPdf = onTriggerShareSeriesPdf,
         onCreateNew = { viewModel.openOutlineEditor(null) },
+        onCreateCampaign = { build: CampaignBuildResult ->
+            viewModel.openNewCampaignOutline(
+                title = build.title,
+                subtitle = build.subtitle,
+                baseReference = build.baseReference,
+                introductionRich = build.introductionRich,
+                conclusionRich = build.conclusionRich,
+                useAsRoster = build.useAsRoster,
+                slots = build.slots
+            )
+        },
+        onSaveAiExamplePdf = onTriggerSaveAiExamplePdf,
+        onShareAiExamplePdf = onTriggerShareAiExamplePdf,
         onEditOutline = { item -> viewModel.openOutlineEditor(item) },
         onOpenPulpit = { item -> viewModel.openPulpitMode(item) },
         onDuplicateOutline = viewModel::duplicateOutline,

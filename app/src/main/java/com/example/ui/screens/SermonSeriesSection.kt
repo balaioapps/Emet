@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -365,6 +367,7 @@ fun SermonSeriesListPane(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SermonSeriesDetailOverlay(
     series: SermonSeries,
@@ -375,6 +378,7 @@ fun SermonSeriesDetailOverlay(
     onDeleteSeries: (Long) -> Unit,
     onCreateOutlineInSeries: (SermonSeries) -> Unit,
     onAssignOutlineToSeries: (outlineId: Long, seriesId: Long?) -> Unit,
+    onSendOutlineToOutlines: (OutlineWithTopics) -> Unit = {},
     onMoveOutline: (seriesId: Long, outlineId: Long, moveUp: Boolean) -> Unit,
     onEditOutline: (OutlineWithTopics) -> Unit,
     onOpenPulpit: (OutlineWithTopics) -> Unit,
@@ -390,7 +394,9 @@ fun SermonSeriesDetailOverlay(
             .sortedWith(compareBy<OutlineWithTopics>({ it.outline.seriesOrder }, { it.outline.createdAt }))
     }
     val availableOutlinesToLink = remember(series.id, allOutlines) {
-        allOutlines.filter { it.outline.seriesId != series.id }
+        allOutlines
+            .filter { it.outline.seriesId != series.id }
+            .sortedWith(compareBy<OutlineWithTopics>({ it.outline.seriesId != null }, { it.outline.title.lowercase() }))
     }
     val progress = remember(series.id, allOutlines, scheduleEntries) {
         DeviceCalendarBridge.computeSeriesProgress(series.id, allOutlines, scheduleEntries)
@@ -681,11 +687,12 @@ fun SermonSeriesDetailOverlay(
                                                 Icon(Icons.Rounded.ArrowDownward, contentDescription = "Mover para baixo", modifier = Modifier.size(18.dp))
                                             }
                                             IconButton(
-                                                onClick = { onAssignOutlineToSeries(item.outline.id, null) }
+                                                onClick = { onAssignOutlineToSeries(item.outline.id, null) },
+                                                modifier = Modifier.testTag("series_unlink_outline_${item.outline.id}")
                                             ) {
                                                 Icon(
                                                     Icons.Rounded.LinkOff,
-                                                    contentDescription = "Remover da série",
+                                                    contentDescription = "Mover fora da série",
                                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.size(18.dp)
                                                 )
@@ -707,12 +714,17 @@ fun SermonSeriesDetailOverlay(
                                         )
                                     }
 
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
                                         FilledTonalButton(
                                             onClick = { onOpenPulpit(item) },
                                             shape = RoundedCornerShape(10.dp),
                                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                            modifier = Modifier.heightIn(min = 40.dp)
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("series_pulpit_outline_${item.outline.id}")
                                         ) {
                                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(4.dp))
@@ -722,11 +734,25 @@ fun SermonSeriesDetailOverlay(
                                             onClick = { onScheduleSeriesOutline(item) },
                                             shape = RoundedCornerShape(10.dp),
                                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                            modifier = Modifier.heightIn(min = 40.dp)
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("series_schedule_outline_${item.outline.id}")
                                         ) {
                                             Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(15.dp))
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text("Agendar", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onSendOutlineToOutlines(item) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("series_send_to_outlines_${item.outline.id}")
+                                        ) {
+                                            Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(15.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Para Esboços", style = MaterialTheme.typography.labelMedium)
                                         }
                                     }
                                 }
@@ -750,6 +776,11 @@ fun SermonSeriesDetailOverlay(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Text(
+                        text = "O esboço selecionado passará a ficar exclusivo dentro desta série:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     availableOutlinesToLink.forEach { candidate ->
                         Surface(
                             onClick = {
@@ -758,7 +789,10 @@ fun SermonSeriesDetailOverlay(
                             },
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("series_link_candidate_${candidate.outline.id}")
                         ) {
                             Column(
                                 modifier = Modifier.padding(12.dp),
@@ -771,9 +805,18 @@ fun SermonSeriesDetailOverlay(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (candidate.outline.baseReference.isNotBlank()) {
+                                val subtitleText = buildString {
+                                    if (candidate.outline.baseReference.isNotBlank()) {
+                                        append(candidate.outline.baseReference)
+                                    }
+                                    if (candidate.outline.seriesId != null) {
+                                        if (isNotEmpty()) append(" · ")
+                                        append("Atualmente em outra série")
+                                    }
+                                }
+                                if (subtitleText.isNotBlank()) {
                                     Text(
-                                        text = candidate.outline.baseReference,
+                                        text = subtitleText,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.secondary
                                     )

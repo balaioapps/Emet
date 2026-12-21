@@ -88,8 +88,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -101,8 +107,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
@@ -112,6 +126,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CollectionsBookmark
+import androidx.compose.material.icons.rounded.Person
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.example.data.model.BibleBook
 import com.example.data.model.BibleTranslation
 import com.example.data.model.BibleVerse
@@ -122,11 +141,17 @@ import com.example.data.model.PreachingScheduleEntry
 import com.example.data.model.SermonDeliveryLog
 import com.example.data.model.SermonOutline
 import com.example.data.model.SermonSeries
+import com.example.domain.CampaignDaySlot
+import com.example.domain.CampaignOutlineHelper
 import com.example.domain.DeviceCalendarUiState
 import com.example.domain.LexicalDiffEngine
 import com.example.domain.LuminaCommandAction
 import com.example.domain.RichFormatAction
 import com.example.domain.RichTextEngine
+import com.example.ui.components.AiExamplePdfExportDialog
+import com.example.ui.components.CampaignBuildResult
+import com.example.ui.components.CampaignOutlineBuilderDialog
+import com.example.ui.components.CampaignRosterOverviewCard
 import com.example.ui.components.LuminaLiveControlBar
 import com.example.ui.components.LuminaStatusPill
 import com.example.ui.components.RichTextEditorCard
@@ -144,7 +169,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val OutlineCategories = listOf("Expositivo", "Temático", "Textual", "Estudo Bíblico", "Devocional")
+private val OutlineCategories = listOf("Expositivo", "Temático", "Textual", "Estudo Bíblico", "Devocional", "Campanha")
 
 enum class OutlineQuickTemplate(
     val title: String,
@@ -234,6 +259,7 @@ fun OutlinesListScreen(
     onSaveSeries: (Long, String, String, String, String, String, String) -> Unit = { _, _, _, _, _, _, _ -> },
     onDeleteSeries: (Long) -> Unit = {},
     onAssignOutlineToSeries: (Long, Long?) -> Unit = { _, _ -> },
+    onSendSeriesOutlineToOutlines: (OutlineWithTopics) -> Unit = {},
     onMoveOutlineInSeries: (Long, Long, Boolean) -> Unit = { _, _, _ -> },
     onCreateOutlineInSeries: (SermonSeries) -> Unit = {},
     onCreateOutlineForSchedule: (PreachingScheduleEntry) -> Unit = {},
@@ -244,6 +270,9 @@ fun OutlinesListScreen(
     onSaveSeriesPdf: (SermonSeries, List<OutlineWithTopics>) -> Unit = { _, _ -> },
     onShareSeriesPdf: (SermonSeries, List<OutlineWithTopics>) -> Unit = { _, _ -> },
     onCreateNew: () -> Unit,
+    onCreateCampaign: (CampaignBuildResult) -> Unit = {},
+    onSaveAiExamplePdf: () -> Unit = {},
+    onShareAiExamplePdf: () -> Unit = {},
     onEditOutline: (OutlineWithTopics) -> Unit,
     onOpenPulpit: (OutlineWithTopics) -> Unit,
     onDuplicateOutline: (OutlineWithTopics) -> Unit = {},
@@ -273,6 +302,8 @@ fun OutlinesListScreen(
     var filterMode by remember { mutableStateOf(OutlineListFilterMode.RECENT) }
     var filtersExpanded by remember { mutableStateOf(false) }
     var showHeaderOverflow by remember { mutableStateOf(false) }
+    var showCampaignBuilder by remember { mutableStateOf(false) }
+    var showAiExampleDialog by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<OutlineWithTopics?>(null) }
     var deliveryHistoryOutlineId by remember { mutableStateOf<Long?>(null) }
     var selectedSeriesId by remember { mutableStateOf<Long?>(null) }
@@ -281,6 +312,11 @@ fun OutlinesListScreen(
     var editingScheduleEntry by remember { mutableStateOf<PreachingScheduleEntry?>(null) }
     var preselectedScheduleOutline by remember { mutableStateOf<OutlineWithTopics?>(null) }
     var showScheduleEditor by remember { mutableStateOf(false) }
+    var pendingSendToSeriesOutline by remember { mutableStateOf<OutlineWithTopics?>(null) }
+
+    val standaloneOutlines = remember(outlines) {
+        outlines.filter { it.outline.seriesId == null }
+    }
 
     val upcomingScheduleCount = remember(scheduleEntries) {
         scheduleEntries.count { it.status == "SCHEDULED" }
@@ -307,8 +343,8 @@ fun OutlinesListScreen(
         }
     }
 
-    val filtered = remember(outlines, query, selectedCategory, filterMode) {
-        val base = outlines.filter { item ->
+    val filtered = remember(standaloneOutlines, query, selectedCategory, filterMode) {
+        val base = standaloneOutlines.filter { item ->
             val matchCat = selectedCategory == "Todos" || item.outline.category.equals(selectedCategory, ignoreCase = true)
             val matchStatus = when (filterMode) {
                 OutlineListFilterMode.PREACHED -> item.deliveryLogs.isNotEmpty()
@@ -319,6 +355,11 @@ fun OutlinesListScreen(
                 item.outline.title.contains(query, ignoreCase = true) ||
                 item.outline.baseReference.contains(query, ignoreCase = true) ||
                 item.outline.subtitle.contains(query, ignoreCase = true) ||
+                item.topics.any {
+                    it.ministerName.contains(query, ignoreCase = true) ||
+                        it.dayLabel.contains(query, ignoreCase = true) ||
+                        it.title.contains(query, ignoreCase = true)
+                } ||
                 item.deliveryLogs.any {
                     it.churchOrEvent.contains(query, ignoreCase = true) ||
                         it.cityOrContext.contains(query, ignoreCase = true)
@@ -366,7 +407,7 @@ fun OutlinesListScreen(
                                 )
                                 Text(
                                     text = when (activeHubTab) {
-                                        OutlinesHubTab.OUTLINES -> "${outlines.size} esboço(s) · salvo automaticamente"
+                                        OutlinesHubTab.OUTLINES -> "${standaloneOutlines.size} esboço(s) · salvo automaticamente"
                                         OutlinesHubTab.SERIES -> "${seriesList.size} série(s) de mensagens"
                                         OutlinesHubTab.SCHEDULE -> "$upcomingScheduleCount compromisso(s) agendado(s)"
                                     },
@@ -418,6 +459,16 @@ fun OutlinesListScreen(
                                         onDismissRequest = { showHeaderOverflow = false }
                                     ) {
                                         DropdownMenuItem(
+                                            text = { Text("Nova Campanha / Escala (vários dias)") },
+                                            leadingIcon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                                            onClick = {
+                                                showHeaderOverflow = false
+                                                showCampaignBuilder = true
+                                            },
+                                            modifier = Modifier.testTag("outlines_new_campaign_menu_item")
+                                        )
+                                        HorizontalDivider()
+                                        DropdownMenuItem(
                                             text = { Text("Conectar ao Lumina Worship") },
                                             leadingIcon = { Icon(Icons.Rounded.Cast, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                                             onClick = {
@@ -452,7 +503,7 @@ fun OutlinesListScreen(
 
                         OutlinesHubSegmentBar(
                             activeTab = activeHubTab,
-                            outlinesCount = outlines.size,
+                            outlinesCount = standaloneOutlines.size,
                             seriesCount = seriesList.size,
                             upcomingScheduleCount = upcomingScheduleCount,
                             onSelectTab = onSelectHubTab
@@ -526,6 +577,38 @@ fun OutlinesListScreen(
                                         }
                                     )
                                 }
+                            }
+                        }
+
+                        Surface(
+                            onClick = { showCampaignBuilder = true },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("outlines_quick_campaign_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CalendarMonth,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Campanha / Escala (vários dias)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
 
@@ -654,6 +737,7 @@ fun OutlinesListScreen(
                                             item = item,
                                             translationShortName = trShort,
                                             seriesName = seriesName,
+                                            hasSeries = seriesList.isNotEmpty(),
                                             onEdit = { onEditOutline(item) },
                                             onPulpit = { onOpenPulpit(item) },
                                             onScheduleOutline = {
@@ -661,6 +745,7 @@ fun OutlinesListScreen(
                                                 preselectedScheduleOutline = item
                                                 showScheduleEditor = true
                                             },
+                                            onSendToSeries = { pendingSendToSeriesOutline = item },
                                             onSendToLumina = { projectNow ->
                                                 onSendOutlineToLumina(item, projectNow)
                                             },
@@ -691,22 +776,125 @@ fun OutlinesListScreen(
             )
         }
 
-        ExtendedFloatingActionButton(
-            onClick = {
-                when (activeHubTab) {
-                    OutlinesHubTab.OUTLINES -> onCreateNew()
-                    OutlinesHubTab.SERIES -> {
-                        editingSeries = null
-                        showSeriesEditor = true
-                    }
-                    OutlinesHubTab.SCHEDULE -> {
-                        editingScheduleEntry = null
-                        preselectedScheduleOutline = null
-                        showScheduleEditor = true
+        val haptic = LocalHapticFeedback.current
+        val fabInteractionSource = remember { MutableInteractionSource() }
+        fun triggerPrimaryFabAction() {
+            when (activeHubTab) {
+                OutlinesHubTab.OUTLINES -> onCreateNew()
+                OutlinesHubTab.SERIES -> {
+                    editingSeries = null
+                    showSeriesEditor = true
+                }
+                OutlinesHubTab.SCHEDULE -> {
+                    editingScheduleEntry = null
+                    preselectedScheduleOutline = null
+                    showScheduleEditor = true
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            shadowElevation = 6.dp,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(
+                    end = 18.dp,
+                    bottom = if (luminaState.connectionStatus != LuminaConnectionStatus.DISCONNECTED) 88.dp else 18.dp
+                )
+                .heightIn(min = 56.dp)
+                .indication(fabInteractionSource, ripple())
+                .semantics(mergeDescendants = true) {
+                    role = Role.Button
+                    onClick {
+                        triggerPrimaryFabAction()
+                        true
                     }
                 }
-            },
-            icon = {
+                .pointerInput(activeHubTab) {
+                    coroutineScope {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val downTime = down.uptimeMillis
+                            val press = PressInteraction.Press(down.position)
+                            fabInteractionSource.tryEmit(press)
+
+                            var longHoldTriggered = false
+                            var holdJob: Job? = null
+                            if (activeHubTab == OutlinesHubTab.OUTLINES) {
+                                holdJob = launch {
+                                    delay(5_000L)
+                                    if (!longHoldTriggered) {
+                                        longHoldTriggered = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        showAiExampleDialog = true
+                                    }
+                                }
+                            }
+
+                            var releasedWithinBounds = false
+                            var lastUpTime = downTime
+                            try {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Main)
+                                    if (longHoldTriggered) {
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                    val allUp = event.changes.all { !it.pressed }
+                                    val anyCancelledOrOutside = event.changes.any {
+                                        (it.isConsumed && !longHoldTriggered) ||
+                                            it.position.x < 0f || it.position.y < 0f ||
+                                            it.position.x > size.width || it.position.y > size.height
+                                    }
+                                    if (allUp) {
+                                        lastUpTime = event.changes.maxOfOrNull { it.uptimeMillis } ?: downTime
+                                        releasedWithinBounds = !anyCancelledOrOutside
+                                        break
+                                    }
+                                    if (anyCancelledOrOutside && !longHoldTriggered) {
+                                        break
+                                    }
+                                }
+                            } finally {
+                                holdJob?.cancel()
+                                holdJob = null
+                            }
+
+                            if (!longHoldTriggered &&
+                                releasedWithinBounds &&
+                                activeHubTab == OutlinesHubTab.OUTLINES &&
+                                lastUpTime - downTime >= 5_000L
+                            ) {
+                                longHoldTriggered = true
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                showAiExampleDialog = true
+                            }
+
+                            if (releasedWithinBounds && !longHoldTriggered) {
+                                fabInteractionSource.tryEmit(PressInteraction.Release(press))
+                                triggerPrimaryFabAction()
+                            } else {
+                                fabInteractionSource.tryEmit(PressInteraction.Cancel(press))
+                            }
+                        }
+                    }
+                }
+                .testTag(
+                    when (activeHubTab) {
+                        OutlinesHubTab.OUTLINES -> "new_outline_fab"
+                        OutlinesHubTab.SERIES -> "new_series_fab"
+                        OutlinesHubTab.SCHEDULE -> "new_schedule_fab"
+                    }
+                )
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Icon(
                     imageVector = when (activeHubTab) {
                         OutlinesHubTab.OUTLINES -> Icons.Rounded.Add
@@ -715,32 +903,17 @@ fun OutlinesListScreen(
                     },
                     contentDescription = null
                 )
-            },
-            text = {
                 Text(
-                    when (activeHubTab) {
+                    text = when (activeHubTab) {
                         OutlinesHubTab.OUTLINES -> "Novo Esboço"
                         OutlinesHubTab.SERIES -> "Nova Série"
                         OutlinesHubTab.SCHEDULE -> "Novo Compromisso"
-                    }
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
                 )
-            },
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(
-                    end = 18.dp,
-                    bottom = if (luminaState.connectionStatus != LuminaConnectionStatus.DISCONNECTED) 88.dp else 18.dp
-                )
-                .testTag(
-                    when (activeHubTab) {
-                        OutlinesHubTab.OUTLINES -> "new_outline_fab"
-                        OutlinesHubTab.SERIES -> "new_series_fab"
-                        OutlinesHubTab.SCHEDULE -> "new_schedule_fab"
-                    }
-                )
-        )
+            }
+        }
 
         selectedSeriesId?.let { activeSeriesId ->
             val targetSeries = seriesList.firstOrNull { it.id == activeSeriesId }
@@ -757,6 +930,7 @@ fun OutlinesListScreen(
                     onDeleteSeries = onDeleteSeries,
                     onCreateOutlineInSeries = onCreateOutlineInSeries,
                     onAssignOutlineToSeries = onAssignOutlineToSeries,
+                    onSendOutlineToOutlines = onSendSeriesOutlineToOutlines,
                     onMoveOutline = onMoveOutlineInSeries,
                     onEditOutline = onEditOutline,
                     onOpenPulpit = onOpenPulpit,
@@ -831,6 +1005,86 @@ fun OutlinesListScreen(
             deliveryHistoryOutlineId = null
         }
     }
+
+    if (showCampaignBuilder) {
+        CampaignOutlineBuilderDialog(
+            onDismiss = { showCampaignBuilder = false },
+            onConfirm = { build ->
+                showCampaignBuilder = false
+                onCreateCampaign(build)
+            }
+        )
+    }
+
+    if (showAiExampleDialog) {
+        AiExamplePdfExportDialog(
+            onSavePdf = onSaveAiExamplePdf,
+            onSharePdf = onShareAiExamplePdf,
+            onDismiss = { showAiExampleDialog = false }
+        )
+    }
+
+    pendingSendToSeriesOutline?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingSendToSeriesOutline = null },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.testTag("send_outline_to_series_dialog"),
+            title = { Text("Enviar esboço para Série") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "\"${target.outline.title}\" passará a ficar exclusivo dentro da série escolhida:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    seriesList.forEach { series ->
+                        Surface(
+                            onClick = {
+                                onAssignOutlineToSeries(target.outline.id, series.id)
+                                pendingSendToSeriesOutline = null
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("send_outline_to_series_choice_${series.id}")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = series.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (series.basePassage.isNotBlank()) {
+                                    Text(
+                                        text = series.basePassage,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pendingSendToSeriesOutline = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -838,9 +1092,11 @@ private fun OutlineSummaryCard(
     item: OutlineWithTopics,
     translationShortName: String? = null,
     seriesName: String? = null,
+    hasSeries: Boolean = false,
     onEdit: () -> Unit,
     onPulpit: () -> Unit,
     onScheduleOutline: () -> Unit = {},
+    onSendToSeries: () -> Unit = {},
     onSendToLumina: (Boolean) -> Unit = {},
     onCreateMiniOutlineImage: () -> Unit,
     onDuplicate: () -> Unit,
@@ -907,6 +1163,49 @@ private fun OutlineSummaryCard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     Icon(Icons.Rounded.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
                     Text("${outline.targetDurationMinutes}m", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            val isCampaignCard = remember(outline, item.topics) {
+                CampaignOutlineHelper.isCampaignOutline(outline, item.sortedTopics)
+            }
+            val rosterSummary = remember(item.topics) {
+                CampaignOutlineHelper.buildRosterSummary(item.sortedTopics)
+            }
+
+            if (isCampaignCard) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Groups,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = buildString {
+                                append("Campanha · ${rosterSummary.totalDays} dia(s)")
+                                if (rosterSummary.assignedMinistersCount > 0) {
+                                    append(" · ${rosterSummary.assignedMinistersCount}/${rosterSummary.totalDays} na escala")
+                                    if (rosterSummary.uniqueMinisters.isNotEmpty()) {
+                                        append(" (${rosterSummary.uniqueMinisters.size} ministrante(s))")
+                                    }
+                                }
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
@@ -1097,6 +1396,17 @@ private fun OutlineSummaryCard(
                                 onScheduleOutline()
                             }
                         )
+                        if (hasSeries) {
+                            DropdownMenuItem(
+                                text = { Text("Enviar para Série") },
+                                leadingIcon = { Icon(Icons.Rounded.CollectionsBookmark, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onSendToSeries()
+                                },
+                                modifier = Modifier.testTag("outline_send_to_series_${outline.id}")
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Enviar no WhatsApp (Texto)") },
                             leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
@@ -1757,7 +2067,18 @@ private fun OutlineEditorFormPane(
     var trayItemToInsert by remember { mutableStateOf<OutlineVerseTrayItem?>(null) }
     var trayInsertTarget by remember(draft.topics.size) { mutableStateOf<OutlineInsertTarget>(draft.insertTarget) }
     var showTemplatesDialog by remember { mutableStateOf(false) }
+    var showCampaignBuilderDialog by remember { mutableStateOf(false) }
     var showExtraMetadataFields by remember { mutableStateOf(false) }
+
+    val isCampaignMode = draft.isCampaignRosterMode ||
+        draft.category.equals(CampaignOutlineHelper.CATEGORY_CAMPAIGN, ignoreCase = true) ||
+        draft.topics.any { it.dayLabel.isNotBlank() || it.ministerName.isNotBlank() || it.scheduledDateLabel.isNotBlank() }
+
+    val knownMinisters = remember(draft.topics) {
+        draft.topics.map { it.ministerName.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+    }
 
     var activeSection by remember(draft.createdAt) {
         mutableStateOf(
@@ -1802,6 +2123,7 @@ private fun OutlineEditorFormPane(
                 targetDurationText = template.durationMinutes,
                 showIntroSection = true,
                 showConclusionSection = true,
+                isCampaignRosterMode = false,
                 topics = generatedTopics,
                 insertTarget = OutlineInsertTarget.TOPIC(0)
             )
@@ -1811,18 +2133,120 @@ private fun OutlineEditorFormPane(
         showTemplatesDialog = false
     }
 
+    fun applyCampaignBuildToDraft(build: CampaignBuildResult) {
+        val baseKey = System.nanoTime()
+        onUpdateDraft { current ->
+            val updatedTopics = build.slots.mapIndexed { idx, slot ->
+                val existing = current.topics.getOrNull(idx)
+                OutlineTopicDraft(
+                    localKey = existing?.localKey ?: (baseKey + idx),
+                    title = slot.themeTitle.trim(),
+                    bodyRich = existing?.bodyRich.orEmpty(),
+                    linkedReferences = existing?.linkedReferences.orEmpty(),
+                    strongRefs = existing?.strongRefs.orEmpty(),
+                    dayLabel = slot.dayLabel.trim(),
+                    ministerName = if (build.useAsRoster) slot.ministerName.trim() else "",
+                    scheduledDateLabel = if (build.useAsRoster) slot.scheduledDateLabel.trim() else ""
+                )
+            }
+            current.copy(
+                title = build.title.ifBlank { current.title },
+                subtitle = build.subtitle.ifBlank { current.subtitle },
+                category = CampaignOutlineHelper.CATEGORY_CAMPAIGN,
+                baseReference = build.baseReference.ifBlank { current.baseReference },
+                introductionRich = current.introductionRich.ifBlank { build.introductionRich },
+                conclusionRich = current.conclusionRich.ifBlank { build.conclusionRich },
+                showIntroSection = true,
+                showConclusionSection = true,
+                isCampaignRosterMode = build.useAsRoster,
+                topics = updatedTopics,
+                insertTarget = OutlineInsertTarget.TOPIC(0)
+            )
+        }
+        activeTopicIndex = 0
+        activeSection = EditorAccordionSection.TOPICS
+        showCampaignBuilderDialog = false
+    }
+
+    if (showCampaignBuilderDialog) {
+        val prefilledSlots = if (isCampaignMode && draft.topics.isNotEmpty()) {
+            draft.topics.mapIndexed { idx, t ->
+                CampaignDaySlot(
+                    dayNumber = idx + 1,
+                    dayLabel = t.dayLabel.ifBlank { "Dia ${idx + 1}" },
+                    scheduledDateLabel = t.scheduledDateLabel,
+                    ministerName = t.ministerName,
+                    themeTitle = t.title
+                )
+            }
+        } else {
+            emptyList()
+        }
+        CampaignOutlineBuilderDialog(
+            initialTitle = draft.title,
+            initialBaseReference = draft.baseReference,
+            initialSlots = prefilledSlots,
+            initialUseAsRoster = draft.isCampaignRosterMode || prefilledSlots.isEmpty(),
+            onDismiss = { showCampaignBuilderDialog = false },
+            onConfirm = ::applyCampaignBuildToDraft
+        )
+    }
+
     if (showTemplatesDialog) {
         AlertDialog(
             onDismissRequest = { showTemplatesDialog = false },
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text("Escolher Modelo de Esboço") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
-                        text = "Selecione uma estrutura pronta para preencher automaticamente os tópicos:",
+                        text = "Selecione uma estrutura pronta ou monte uma campanha de vários dias com escala de ministrantes:",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Surface(
+                        onClick = {
+                            showTemplatesDialog = false
+                            showCampaignBuilderDialog = true
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                        border = BorderStroke(1.25.dp, MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("outline_template_campaign_builder")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CalendarMonth,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Campanha / Vários Dias com Escala",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = "7 Sextas-feiras, 12 Dias de Plantio, Congresso, Jejum ou personalizado + nome de quem ministra em cada dia",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f)
+                                )
+                            }
+                        }
+                    }
+
                     OutlineQuickTemplate.entries.forEach { template ->
                         Surface(
                             onClick = { applyQuickTemplate(template) },
@@ -1854,7 +2278,10 @@ private fun OutlineEditorFormPane(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showTemplatesDialog = false }) {
+                TextButton(
+                    onClick = { showTemplatesDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text("Fechar")
                 }
             }
@@ -1869,69 +2296,113 @@ private fun OutlineEditorFormPane(
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Ultra-Compact Action Strip (Single 32.dp row instead of a huge template banner)
-            Row(
+            // Compact Action Strip with Wrap Support
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    onClick = { showTemplatesDialog = true },
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("open_templates_dialog_button")
                 ) {
-                    Surface(
-                        onClick = { showTemplatesDialog = true },
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f),
-                        modifier = Modifier
-                            .heightIn(min = 38.dp)
-                            .testTag("open_templates_dialog_button")
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "Modelos Prontos",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Modelos Prontos",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
                     }
+                }
 
-                    Surface(
-                        onClick = onOpenDeliveryHistory,
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier
-                            .heightIn(min = 38.dp)
-                            .testTag("open_delivery_history_chip")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                Icons.Rounded.LocationOn,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = if (draft.deliveryLogs.isEmpty()) "Onde preguei" else "Pregado (${draft.deliveryLogs.size})",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                Surface(
+                    onClick = {
+                        if (isCampaignMode) {
+                            showCampaignBuilderDialog = true
+                        } else {
+                            onUpdateDraft { st ->
+                                val seededTopics = st.topics.mapIndexed { idx, t ->
+                                    if (t.dayLabel.isBlank()) t.copy(dayLabel = "Dia ${idx + 1}") else t
+                                }
+                                st.copy(
+                                    category = CampaignOutlineHelper.CATEGORY_CAMPAIGN,
+                                    isCampaignRosterMode = true,
+                                    topics = seededTopics
+                                )
+                            }
+                            activeSection = EditorAccordionSection.TOPICS
                         }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isCampaignMode) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    border = if (isCampaignMode) BorderStroke(1.dp, MaterialTheme.colorScheme.secondary) else null,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("toggle_campaign_roster_mode_chip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Groups,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (isCampaignMode) "Escala (${draft.topics.size}d)" else "Campanha / Escala",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isCampaignMode) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isCampaignMode) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onOpenDeliveryHistory,
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("open_delivery_history_chip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.LocationOn,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (draft.deliveryLogs.isEmpty()) "Onde preguei" else "Pregado (${draft.deliveryLogs.size})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
 
@@ -1940,7 +2411,7 @@ private fun OutlineEditorFormPane(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier
-                        .heightIn(min = 38.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("toggle_expand_all_outline_sections")
                 ) {
                     Row(
@@ -2531,14 +3002,63 @@ private fun OutlineEditorFormPane(
                 }
             }
 
-            // CARD 3: TÓPICOS DO DESENVOLVIMENTO (Collapsible + Per-Topic Accordion + Deletable)
+            // CAMPAIGN ROSTER OVERVIEW CARD (when multi-day campaign / roster mode is active)
+            if (isCampaignMode && draft.topics.isNotEmpty()) {
+                CampaignRosterOverviewCard(
+                    topics = draft.topics,
+                    onJumpToDay = { dayIdx ->
+                        activeTopicIndex = dayIdx
+                        activeSection = EditorAccordionSection.TOPICS
+                        onUpdateDraft { it.copy(insertTarget = OutlineInsertTarget.TOPIC(dayIdx)) }
+                    },
+                    onEditFullRoster = { showCampaignBuilderDialog = true },
+                    onAddNextDay = {
+                        val newIdx = draft.topics.size
+                        onUpdateDraft { st ->
+                            val nextKey = (st.topics.maxOfOrNull { it.localKey } ?: 0L) + 1L
+                            val suggestedDayLabel = CampaignOutlineHelper.suggestNextDayLabel(
+                                existingLabels = st.topics.map { it.dayLabel },
+                                nextIndexOneBased = st.topics.size + 1
+                            )
+                            val newList = st.topics + OutlineTopicDraft(
+                                localKey = nextKey,
+                                title = "",
+                                bodyRich = "",
+                                linkedReferences = "",
+                                strongRefs = "",
+                                dayLabel = suggestedDayLabel
+                            )
+                            st.copy(
+                                isCampaignRosterMode = true,
+                                topics = newList,
+                                insertTarget = OutlineInsertTarget.TOPIC(newList.lastIndex)
+                            )
+                        }
+                        activeTopicIndex = newIdx
+                        activeSection = EditorAccordionSection.TOPICS
+                    }
+                )
+            }
+
+            // CARD 3: TÓPICOS DO DESENVOLVIMENTO / DIAS DA CAMPANHA (Collapsible + Per-Topic Accordion + Deletable)
             if (draft.topics.isNotEmpty()) {
                 val isTopicsOpen = expandAllSections || activeSection == EditorAccordionSection.TOPICS
-                val filledTopicsCount = draft.topics.count { it.title.isNotBlank() || it.bodyRich.isNotBlank() }
-                val topicsSummary = "${draft.topics.size} tópico(s) · $filledTopicsCount preenchido(s)"
+                val filledTopicsCount = draft.topics.count {
+                    it.title.isNotBlank() || it.bodyRich.isNotBlank() || it.ministerName.isNotBlank()
+                }
+                val assignedRosterCount = draft.topics.count { it.ministerName.isNotBlank() }
+                val topicsSummary = if (isCampaignMode) {
+                    "${draft.topics.size} dia(s) · $assignedRosterCount na escala · $filledTopicsCount preenchido(s)"
+                } else {
+                    "${draft.topics.size} tópico(s) · $filledTopicsCount preenchido(s)"
+                }
                 CollapsibleOutlineSectionCard(
-                    stepBadge = "PASSO 3 · MEIO",
-                    title = "Tópicos da Mensagem (${draft.topics.size})",
+                    stepBadge = if (isCampaignMode) "PASSO 3 · ESCALA & DIAS" else "PASSO 3 · MEIO",
+                    title = if (isCampaignMode) {
+                        "Dias da Campanha (${draft.topics.size})"
+                    } else {
+                        "Tópicos da Mensagem (${draft.topics.size})"
+                    },
                     collapsedSummary = topicsSummary,
                     isExpanded = isTopicsOpen,
                     isFilled = filledTopicsCount > 0,
@@ -2572,6 +3092,8 @@ private fun OutlineEditorFormPane(
                                 isSplitScreen = isSplitScreen,
                                 isCitationTarget = draft.insertTarget == OutlineInsertTarget.TOPIC(index),
                                 externalPreviewMode = unifiedPreviewMode,
+                                isCampaignRosterMode = isCampaignMode,
+                                knownMinisters = knownMinisters,
                                 onExpandTopic = {
                                     activeTopicIndex = index
                                     activeSection = EditorAccordionSection.TOPICS
@@ -2636,14 +3158,24 @@ private fun OutlineEditorFormPane(
                                     }
                                 },
                                 onProjectSlide = {
-                                    val nextTitle = draft.topics.getOrNull(index + 1)?.title
-                                        ?: if (draft.showConclusionSection) "Conclusão" else ""
+                                    val nextTopic = draft.topics.getOrNull(index + 1)
+                                    val nextTitle = nextTopic?.let { nt ->
+                                        listOf(nt.dayLabel.trim(), nt.title.trim()).filter { it.isNotBlank() }.joinToString(" · ")
+                                    } ?: if (draft.showConclusionSection) "Conclusão" else ""
+                                    val slideLabel = topic.dayLabel.trim().ifBlank {
+                                        "Ponto ${String.format(Locale.ROOT, "%02d", index + 1)}"
+                                    }
+                                    val stageInfo = buildList {
+                                        if (topic.scheduledDateLabel.isNotBlank()) add("Data: ${topic.scheduledDateLabel.trim()}")
+                                        if (topic.ministerName.isNotBlank()) add("Ministrante: ${topic.ministerName.trim()}")
+                                        if (nextTitle.isNotBlank()) add("Próximo: $nextTitle")
+                                    }.joinToString(" | ")
                                     onProjectSlideToLumina(
                                         "point",
-                                        "Ponto ${String.format(Locale.ROOT, "%02d", index + 1)}",
-                                        topic.title.ifBlank { "Tópico ${index + 1}" },
+                                        slideLabel,
+                                        topic.title.ifBlank { slideLabel },
                                         topic.bodyRich,
-                                        nextTitle
+                                        stageInfo
                                     )
                                 },
                                 onProjectReference = onProjectReferenceToLumina
@@ -2659,12 +3191,21 @@ private fun OutlineEditorFormPane(
                                     val newIdx = draft.topics.size
                                     onUpdateDraft { st ->
                                         val nextKey = (st.topics.maxOfOrNull { it.localKey } ?: 0L) + 1L
+                                        val suggestedDayLabel = if (isCampaignMode) {
+                                            CampaignOutlineHelper.suggestNextDayLabel(
+                                                existingLabels = st.topics.map { it.dayLabel },
+                                                nextIndexOneBased = st.topics.size + 1
+                                            )
+                                        } else {
+                                            ""
+                                        }
                                         val newList = st.topics + OutlineTopicDraft(
                                             localKey = nextKey,
                                             title = "",
                                             bodyRich = "",
                                             linkedReferences = "",
-                                            strongRefs = ""
+                                            strongRefs = "",
+                                            dayLabel = suggestedDayLabel
                                         )
                                         st.copy(topics = newList, insertTarget = OutlineInsertTarget.TOPIC(newList.lastIndex))
                                     }
@@ -2672,18 +3213,20 @@ private fun OutlineEditorFormPane(
                                 },
                                 modifier = Modifier
                                     .weight(1f)
+                                    .heightIn(min = 48.dp)
                                     .testTag("add_topic_button"),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Novo Tópico")
+                                Text(if (isCampaignMode) "Novo Dia" else "Novo Tópico")
                             }
 
                             if (draft.showConclusionSection) {
                                 Button(
                                     onClick = { openSection(EditorAccordionSection.CONCLUSION) },
-                                    shape = RoundedCornerShape(10.dp)
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Text("Ir para Conclusão →", style = MaterialTheme.typography.labelMedium)
                                 }
@@ -3142,6 +3685,8 @@ private fun EditableTopicCard(
     isSplitScreen: Boolean,
     isCitationTarget: Boolean,
     externalPreviewMode: Boolean,
+    isCampaignRosterMode: Boolean = false,
+    knownMinisters: List<String> = emptyList(),
     onExpandTopic: () -> Unit,
     onFocusedBody: (TextFieldValue) -> Unit,
     onBodyFieldChanged: (TextFieldValue) -> Unit,
@@ -3229,16 +3774,55 @@ private fun EditableTopicCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        val showRosterFields = isCampaignRosterMode ||
+                            topic.dayLabel.isNotBlank() ||
+                            topic.ministerName.isNotBlank() ||
+                            topic.scheduledDateLabel.isNotBlank()
+                        val headerTitle = if (showRosterFields) {
+                            topic.dayLabel.trim().ifBlank { "Dia ${index + 1}" }
+                        } else {
+                            "Tópico ${index + 1}"
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "Tópico ${index + 1}",
+                                text = headerTitle,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.secondary,
                                 fontWeight = FontWeight.Bold
                             )
+                            if (topic.scheduledDateLabel.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                ) {
+                                    Text(
+                                        text = topic.scheduledDateLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = ScholarMonoFamily,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            if (topic.ministerName.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                                ) {
+                                    Text(
+                                        text = topic.ministerName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                             if (referenceCodes.isNotEmpty() || strongCodes.isNotEmpty()) {
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
@@ -3255,7 +3839,9 @@ private fun EditableTopicCard(
                         }
                         if (!isExpanded) {
                             val summaryText = topic.title.ifBlank {
-                                RichTextEngine.stripMarkupForPlainText(topic.bodyRich).ifBlank { "Toque para escrever este tópico..." }
+                                RichTextEngine.stripMarkupForPlainText(topic.bodyRich).ifBlank {
+                                    if (showRosterFields) "Toque para editar escala e tema deste dia..." else "Toque para escrever este tópico..."
+                                }
                             }
                             Text(
                                 text = summaryText,
@@ -3318,17 +3904,98 @@ private fun EditableTopicCard(
             }
 
             AnimatedVisibility(visible = isExpanded) {
+                val showRosterFields = isCampaignRosterMode ||
+                    topic.dayLabel.isNotBlank() ||
+                    topic.ministerName.isNotBlank() ||
+                    topic.scheduledDateLabel.isNotBlank()
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (showRosterFields) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = topic.dayLabel,
+                                        onValueChange = { onChangeTopic(topic.copy(dayLabel = it)) },
+                                        label = { Text("Dia / Rótulo") },
+                                        placeholder = { Text("Ex: 1ª Sexta-feira / Dia 01") },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .weight(1.1f)
+                                            .testTag("topic_day_label_$index")
+                                    )
+                                    OutlinedTextField(
+                                        value = topic.scheduledDateLabel,
+                                        onValueChange = { onChangeTopic(topic.copy(scheduledDateLabel = it)) },
+                                        label = { Text("Data / Horário") },
+                                        placeholder = { Text("Sex 05/06 · 19h30") },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .weight(0.9f)
+                                            .testTag("topic_date_label_$index")
+                                    )
+                                }
+                                OutlinedTextField(
+                                    value = topic.ministerName,
+                                    onValueChange = { onChangeTopic(topic.copy(ministerName = it)) },
+                                    label = { Text("Quem vai ministrar") },
+                                    placeholder = { Text("Nome do pregador / ministrante deste dia") },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Rounded.Person,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("topic_minister_input_$index")
+                                )
+                                if (knownMinisters.isNotEmpty()) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        knownMinisters.forEach { preacher ->
+                                            FilterChip(
+                                                selected = topic.ministerName.trim().equals(preacher, ignoreCase = true),
+                                                onClick = { onChangeTopic(topic.copy(ministerName = preacher)) },
+                                                label = { Text(preacher, style = MaterialTheme.typography.labelSmall) },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
                         value = topic.title,
                         onValueChange = { onChangeTopic(topic.copy(title = it)) },
-                        label = { Text("Título do Tópico ${index + 1}") },
-                        placeholder = { Text("Ex: O Sentido Original da Palavra...") },
+                        label = {
+                            Text(if (showRosterFields) "Tema do Dia ${index + 1}" else "Título do Tópico ${index + 1}")
+                        },
+                        placeholder = {
+                            Text(if (showRosterFields) "Ex: A Fé que Move Montanhas" else "Ex: O Sentido Original da Palavra...")
+                        },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )

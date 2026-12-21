@@ -613,6 +613,9 @@ interface EmetDao {
     @Query("SELECT * FROM sermon_series WHERE id = :seriesId LIMIT 1")
     suspend fun getSermonSeriesByIdOnce(seriesId: Long): com.example.data.model.SermonSeries?
 
+    @Query("SELECT * FROM sermon_series ORDER BY CASE status WHEN 'ACTIVE' THEN 0 WHEN 'COMPLETED' THEN 1 ELSE 2 END, updatedAt DESC")
+    suspend fun getAllSermonSeriesOnce(): List<com.example.data.model.SermonSeries>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSermonSeries(series: com.example.data.model.SermonSeries): Long
 

@@ -240,12 +240,44 @@ object VerseShareFormatter {
                 append(introPlain).append("\n")
             }
 
+            val isCampaign = CampaignOutlineHelper.isCampaignOutline(outline, topics)
+            if (isCampaign && topics.isNotEmpty()) {
+                append("\n*Escala da Campanha*\n")
+                topics.forEachIndexed { idx, topic ->
+                    val dayTag = topic.dayLabel.trim().ifBlank { "Dia ${idx + 1}" }
+                    val datePart = topic.scheduledDateLabel.trim().takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                    val ministerPart = topic.ministerName.trim().ifBlank { "A definir" }
+                    append("• *").append(dayTag).append(datePart).append(":* ").append(ministerPart)
+                    val cleanTitle = topic.title.trim()
+                    if (cleanTitle.isNotBlank() && !cleanTitle.equals(dayTag, ignoreCase = true)) {
+                        append(" — ").append(cleanTitle)
+                    }
+                    append("\n")
+                }
+            }
+
             if (topics.isNotEmpty()) {
                 topics.forEachIndexed { idx, topic ->
                     val topicTitle = topic.title.trim().ifBlank { "Tópico ${idx + 1}" }
                     val topicBody = RichTextEngine.stripMarkupForPlainText(topic.bodyRich).trim()
                     val refs = resolveTopicRefLabels(topic.linkedReferences, booksById, translationsById)
-                    append("\n*").append(romanNumeralForOutline(idx + 1)).append(". ").append(topicTitle).append("*\n")
+                    val heading = if (topic.dayLabel.isNotBlank()) {
+                        if (!topicTitle.equals(topic.dayLabel.trim(), ignoreCase = true)) {
+                            "${topic.dayLabel.trim()} — $topicTitle"
+                        } else {
+                            topic.dayLabel.trim()
+                        }
+                    } else {
+                        "${romanNumeralForOutline(idx + 1)}. $topicTitle"
+                    }
+                    append("\n*").append(heading).append("*\n")
+                    val rosterMeta = listOfNotNull(
+                        topic.scheduledDateLabel.trim().takeIf { it.isNotBlank() },
+                        topic.ministerName.trim().takeIf { it.isNotBlank() }?.let { "Ministrante: $it" }
+                    ).joinToString(" · ")
+                    if (rosterMeta.isNotBlank()) {
+                        append("_").append(rosterMeta).append("_\n")
+                    }
                     if (refs.isNotBlank()) {
                         append("_Referências: ").append(refs).append("_\n")
                     }
@@ -293,12 +325,44 @@ object VerseShareFormatter {
                 append(introPlain).append("\n")
             }
 
+            val isCampaign = CampaignOutlineHelper.isCampaignOutline(outline, topics)
+            if (isCampaign && topics.isNotEmpty()) {
+                append("\nESCALA DA CAMPANHA\n")
+                topics.forEachIndexed { idx, topic ->
+                    val dayTag = topic.dayLabel.trim().ifBlank { "Dia ${idx + 1}" }
+                    val datePart = topic.scheduledDateLabel.trim().takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                    val ministerPart = topic.ministerName.trim().ifBlank { "A definir" }
+                    append("- ").append(dayTag).append(datePart).append(": ").append(ministerPart)
+                    val cleanTitle = topic.title.trim()
+                    if (cleanTitle.isNotBlank() && !cleanTitle.equals(dayTag, ignoreCase = true)) {
+                        append(" — ").append(cleanTitle)
+                    }
+                    append("\n")
+                }
+            }
+
             if (topics.isNotEmpty()) {
                 topics.forEachIndexed { idx, topic ->
                     val topicTitle = topic.title.trim().ifBlank { "Tópico ${idx + 1}" }
                     val topicBody = RichTextEngine.stripMarkupForPlainText(topic.bodyRich).trim()
                     val refs = resolveTopicRefLabels(topic.linkedReferences, booksById, translationsById)
-                    append("\n").append(romanNumeralForOutline(idx + 1)).append(". ").append(topicTitle).append("\n")
+                    val heading = if (topic.dayLabel.isNotBlank()) {
+                        if (!topicTitle.equals(topic.dayLabel.trim(), ignoreCase = true)) {
+                            "${topic.dayLabel.trim()} — $topicTitle"
+                        } else {
+                            topic.dayLabel.trim()
+                        }
+                    } else {
+                        "${romanNumeralForOutline(idx + 1)}. $topicTitle"
+                    }
+                    append("\n").append(heading).append("\n")
+                    val rosterMeta = listOfNotNull(
+                        topic.scheduledDateLabel.trim().takeIf { it.isNotBlank() },
+                        topic.ministerName.trim().takeIf { it.isNotBlank() }?.let { "Ministrante: $it" }
+                    ).joinToString(" · ")
+                    if (rosterMeta.isNotBlank()) {
+                        append(rosterMeta).append("\n")
+                    }
                     if (refs.isNotBlank()) {
                         append("Referências: ").append(refs).append("\n")
                     }

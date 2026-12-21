@@ -299,13 +299,17 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         commentarySourcesProvider = { commentarySources.value },
         databaseStatsProvider = { databaseStats.value },
         allOutlinesProvider = { allOutlines.value },
+        allSeriesProvider = { allSeries.value },
         allNotesProvider = { allNotes.value },
         allHighlightsProvider = { allHighlights.value },
         primaryTranslationIdProvider = { readerPrefs.value.primaryTranslationId },
         collaboratorNameProvider = { readerPrefs.value.collaboratorName },
         onShowMessage = ::showMessage,
         onSetPrimaryTranslation = ::setPrimaryTranslation,
-        onRefreshLexiconSearch = { lexiconCoordinator.refreshLexiconSearch() }
+        onRefreshLexiconSearch = { lexiconCoordinator.refreshLexiconSearch() },
+        onSeriesImported = {
+            seriesAndScheduleCoordinator.selectOutlinesHubTab(OutlinesHubTab.SERIES)
+        }
     )
 
     private val seriesAndScheduleCoordinator = SeriesAndScheduleCoordinator(
@@ -1215,6 +1219,23 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     fun pausePulpitTeleprompter() = sermonCoordinator.pausePulpitTeleprompter()
     fun setPulpitTeleprompterSpeed(level: Int) = sermonCoordinator.setPulpitTeleprompterSpeed(level)
     fun openOutlineEditor(initial: OutlineWithTopics?) = sermonCoordinator.openOutlineEditor(initial)
+    fun openNewCampaignOutline(
+        title: String,
+        subtitle: String,
+        baseReference: String,
+        introductionRich: String,
+        conclusionRich: String,
+        useAsRoster: Boolean,
+        slots: List<com.example.domain.CampaignDaySlot>
+    ) = sermonCoordinator.openNewCampaignOutline(
+        title = title,
+        subtitle = subtitle,
+        baseReference = baseReference,
+        introductionRich = introductionRich,
+        conclusionRich = conclusionRich,
+        useAsRoster = useAsRoster,
+        slots = slots
+    )
     fun saveSermonDeliveryLog(
         outlineId: Long,
         churchOrEvent: String,
@@ -1370,6 +1391,8 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteSermonSeries(seriesId: Long) = seriesAndScheduleCoordinator.deleteSermonSeries(seriesId)
     fun assignOutlineToSeries(outlineId: Long, seriesId: Long?) =
         seriesAndScheduleCoordinator.assignOutlineToSeries(outlineId, seriesId)
+    fun sendSeriesOutlineToOutlines(source: OutlineWithTopics) =
+        seriesAndScheduleCoordinator.sendSeriesOutlineToOutlines(source)
     fun moveOutlineInSeries(seriesId: Long, outlineId: Long, moveUp: Boolean) =
         seriesAndScheduleCoordinator.moveOutlineInSeries(seriesId, outlineId, moveUp)
     fun openNewOutlineInSeries(series: SermonSeries) = sermonCoordinator.openNewOutlineInSeries(series)
@@ -1714,6 +1737,12 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
 
     fun createShareablePdf(outlineWithTopics: OutlineWithTopics, onReady: (Uri) -> Unit) =
         libraryCoordinator.createShareablePdf(outlineWithTopics, onReady)
+
+    fun exportAiExamplePdfToUri(uri: Uri) =
+        libraryCoordinator.exportAiExamplePdfToUri(uri)
+
+    fun createShareableAiExamplePdf(onReady: (Uri) -> Unit) =
+        libraryCoordinator.createShareableAiExamplePdf(onReady)
 
     fun exportSeriesPdfToUri(uri: Uri, series: SermonSeries, outlines: List<OutlineWithTopics>) =
         libraryCoordinator.exportSeriesPdfToUri(uri, series, outlines)

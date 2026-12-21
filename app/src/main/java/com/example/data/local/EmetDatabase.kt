@@ -48,7 +48,7 @@ import com.example.data.model.VerseNote
         PassageHistoryEntry::class,
         VerseBookmark::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class EmetDatabase : RoomDatabase() {
@@ -347,6 +347,20 @@ abstract class EmetDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                if (!hasColumn(db, "outline_topics", "dayLabel")) {
+                    db.execSQL("ALTER TABLE `outline_topics` ADD COLUMN `dayLabel` TEXT NOT NULL DEFAULT ''")
+                }
+                if (!hasColumn(db, "outline_topics", "ministerName")) {
+                    db.execSQL("ALTER TABLE `outline_topics` ADD COLUMN `ministerName` TEXT NOT NULL DEFAULT ''")
+                }
+                if (!hasColumn(db, "outline_topics", "scheduledDateLabel")) {
+                    db.execSQL("ALTER TABLE `outline_topics` ADD COLUMN `scheduledDateLabel` TEXT NOT NULL DEFAULT ''")
+                }
+            }
+        }
+
         fun getInstance(context: Context): EmetDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -360,7 +374,8 @@ abstract class EmetDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
-                        MIGRATION_6_7
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
                     )
                     .build()
                     .also { INSTANCE = it }

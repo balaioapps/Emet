@@ -136,36 +136,33 @@ object NotebookPdfExporter {
                 subtitle = subtitle
             )
 
-            if (includeNotes) {
+            if (includeNotes && sortedNotes.isNotEmpty()) {
                 writer.drawSectionHeading("ANOTAÇÕES EXEGÉTICAS POR PASSAGEM (${sortedNotes.size})")
-                if (sortedNotes.isEmpty()) {
-                    writer.drawRichBlock("Nenhuma anotação registrada até o momento.")
-                } else {
-                    sortedNotes.forEach { note ->
-                        val bookName = booksById[note.bookId]?.name ?: "Livro ${note.bookId}"
-                        val refLabel = "$bookName ${note.chapter}:${note.verse}"
-                        val verseKey = makeVerseKey(note.bookId, note.chapter, note.verse)
-                        val verseText = verseTextsByKey[verseKey]
-                        writer.drawEntryHeading(
-                            refLabel = refLabel,
-                            title = note.title.ifBlank { "Nota de Estudo" },
-                            tags = note.tags
-                        )
-                        if (!verseText.isNullOrBlank()) {
-                            writer.drawScriptureQuote("“$verseText”")
-                        }
-                        writer.drawRichBlock(note.contentRich)
-                        writer.drawEntryDivider()
+                sortedNotes.forEach { note ->
+                    val bookName = booksById[note.bookId]?.name ?: "Livro ${note.bookId}"
+                    val refLabel = "$bookName ${note.chapter}:${note.verse}"
+                    val verseKey = makeVerseKey(note.bookId, note.chapter, note.verse)
+                    val verseText = verseTextsByKey[verseKey]
+                    writer.drawEntryHeading(
+                        refLabel = refLabel,
+                        title = note.title,
+                        tags = note.tags
+                    )
+                    if (!verseText.isNullOrBlank()) {
+                        writer.drawScriptureQuote("“$verseText”")
                     }
+                    if (note.contentRich.isNotBlank()) {
+                        writer.drawRichBlock(note.contentRich)
+                    }
+                    writer.drawEntryDivider()
                 }
             }
 
-            if (includeHighlights) {
-                writer.drawSectionHeading("DESTAQUES TEMÁTICOS (${sortedHighlights.size})")
-                if (sortedHighlights.isEmpty()) {
-                    writer.drawRichBlock("Nenhum destaque temático salvo até o momento.")
-                } else {
-                    val grouped = sortedHighlights.groupBy { HighlightTheme.fromId(it.themeId) ?: HighlightTheme.PROMESSA }
+            if (includeHighlights && sortedHighlights.isNotEmpty()) {
+                val grouped = sortedHighlights.groupBy { HighlightTheme.fromId(it.themeId) ?: HighlightTheme.PROMESSA }
+                val hasAnyHighlights = HighlightTheme.entries.any { grouped[it].orEmpty().isNotEmpty() }
+                if (hasAnyHighlights) {
+                    writer.drawSectionHeading("DESTAQUES TEMÁTICOS (${sortedHighlights.size})")
                     HighlightTheme.entries.forEach { theme ->
                         val items = grouped[theme].orEmpty()
                         if (items.isNotEmpty()) {
@@ -391,76 +388,35 @@ object NotebookPdfExporter {
                 when {
                     trimmed.startsWith("### ") -> {
                         val content = trimmed.removePrefix("### ")
-                        val layout = staticLayout(parseSpannable(content), entryTitlePaint, CONTENT_WIDTH)
+                        val layout = staticLayout(RichTextEngine.parseSpannable(content), entryTitlePaint, CONTENT_WIDTH)
                         ensureSpace(layout.height + 8f)
                         drawLayout(layout, MARGIN_H, cursorY)
                         cursorY += layout.height + 5f
                     }
                     trimmed.startsWith("> ") -> {
                         val content = trimmed.removePrefix("> ")
-                        val layout = staticLayout(parseSpannable(content), quotePaint, CONTENT_WIDTH - 20)
+                        val layout = staticLayout(RichTextEngine.parseSpannable(content), quotePaint, CONTENT_WIDTH - 20)
                         ensureSpace(layout.height + 10f)
                         requireCanvas().drawLine(MARGIN_H + 5f, cursorY, MARGIN_H + 5f, cursorY + layout.height, quoteBarPaint)
                         drawLayout(layout, MARGIN_H + 16f, cursorY)
                         cursorY += layout.height + 6f
                     }
-                    trimmed.startsWith("- ") || trimmed.startsWith("• ") -> {
+                    trimmed.startsWith("- ") || trimmed.startsWith("• ") || (trimmed.startsWith("* ") && !trimmed.startsWith("**")) -> {
                         val content = trimmed.drop(2)
-                        val spanned = SpannableStringBuilder("•  ").append(parseSpannable(content))
+                        val spanned = SpannableStringBuilder("•  ").append(RichTextEngine.parseSpannable(content))
                         val layout = staticLayout(spanned, bodyPaint, CONTENT_WIDTH - 12)
                         ensureSpace(layout.height + 6f)
                         drawLayout(layout, MARGIN_H + 10f, cursorY)
                         cursorY += layout.height + 4f
                     }
                     else -> {
-                        val layout = staticLayout(parseSpannable(trimmed), bodyPaint, CONTENT_WIDTH)
+                        val layout = staticLayout(RichTextEngine.parseSpannable(trimmed), bodyPaint, CONTENT_WIDTH)
                         ensureSpace(layout.height + 6f)
                         drawLayout(layout, MARGIN_H, cursorY)
                         cursorY += layout.height + 5f
                     }
                 }
             }
-        }
-
-        private fun parseSpannable(line: String): CharSequence {
-            val builder = SpannableStringBuilder()
-            val pattern = Regex("""(\*\*.*?\*\*|__.*?__|==.*?==|`.*?`|\*[^*\n]+?\*)""")
-            var cursor = 0
-            for (match in pattern.findAll(line)) {
-                if (match.range.first > cursor) {
-                    builder.append(line.substring(cursor, match.range.first))
-                }
-                val token = match.value
-                val start = builder.length
-                when {
-                    token.startsWith("**") && token.endsWith("**") -> {
-                        builder.append(token.substring(2, token.length - 2))
-                        builder.setSpan(StyleSpan(Typeface.BOLD), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                    token.startsWith("__") && token.endsWith("__") -> {
-                        builder.append(token.substring(2, token.length - 2))
-                        builder.setSpan(UnderlineSpan(), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                    token.startsWith("==") && token.endsWith("==") -> {
-                        builder.append(token.substring(2, token.length - 2))
-                        builder.setSpan(BackgroundColorSpan(Color.parseColor("#FFF0C2")), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        builder.setSpan(StyleSpan(Typeface.BOLD), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                    token.startsWith("`") && token.endsWith("`") -> {
-                        builder.append(token.substring(1, token.length - 1))
-                        builder.setSpan(TypefaceSpan("monospace"), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        builder.setSpan(StyleSpan(Typeface.BOLD), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                    token.startsWith("*") && token.endsWith("*") -> {
-                        builder.append(token.substring(1, token.length - 1))
-                        builder.setSpan(StyleSpan(Typeface.ITALIC), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                    else -> builder.append(token)
-                }
-                cursor = match.range.last + 1
-            }
-            if (cursor < line.length) builder.append(line.substring(cursor))
-            return builder
         }
 
         private fun staticLayout(text: CharSequence, paint: TextPaint, width: Int): StaticLayout {

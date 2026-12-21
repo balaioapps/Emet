@@ -20,6 +20,7 @@ import android.text.style.UnderlineSpan
 import androidx.core.content.FileProvider
 import com.example.data.model.BibleBook
 import com.example.data.model.BibleTranslation
+import com.example.data.model.OutlineTopic
 import com.example.data.model.OutlineWithTopics
 import com.example.data.model.SermonSeries
 import kotlinx.coroutines.Dispatchers
@@ -172,14 +173,12 @@ object OutlinePdfExporter {
                 writer.addSpacing(10f)
             }
 
-            writer.drawSectionHeading("SUMÁRIO DA SÉRIE (${ordered.size} ${if (ordered.size == 1) "PARTE" else "PARTES"})")
-            if (ordered.isEmpty()) {
-                writer.drawRichBlock("Nenhum esboço vinculado a esta série ainda.")
-            } else {
+            if (ordered.isNotEmpty()) {
+                writer.drawSectionHeading("SUMÁRIO DA SÉRIE (${ordered.size} ${if (ordered.size == 1) "PARTE" else "PARTES"})")
                 ordered.forEachIndexed { idx, item ->
                     val refPart = item.outline.baseReference.takeIf { it.isNotBlank() }?.let { " — $it" }.orEmpty()
-                    val durPart = " (${item.outline.targetDurationMinutes} min)"
-                    writer.drawRichBlock("- **Parte ${idx + 1}:** ${item.outline.title.ifBlank { "Sem título" }}$refPart$durPart")
+                    val durPart = item.outline.targetDurationMinutes.takeIf { it > 0 }?.let { " ($it min)" }.orEmpty()
+                    writer.drawRichBlock("- **Parte ${idx + 1}:** ${item.outline.title.ifBlank { "Parte ${idx + 1}" }}$refPart$durPart")
                 }
             }
 
@@ -203,7 +202,7 @@ object OutlinePdfExporter {
         }
     }
 
-    private fun writePdf(
+    internal fun writePdf(
         data: OutlineWithTopics,
         booksById: Map<Int, BibleBook>,
         translationsById: Map<String, BibleTranslation>,
@@ -248,22 +247,23 @@ object OutlinePdfExporter {
             fallbackTranslationLabel.isNotBlank() -> fallbackTranslationLabel
             else -> ""
         }
-        val defaultShort = outlineTrans?.shortName
-            ?: outline.defaultTranslationId.takeIf { it.isNotBlank() }
-            ?: fallbackTranslationLabel.substringBefore(" ").takeIf { it.isNotBlank() }
 
         val categoryLabel = if (!categoryPrefix.isNullOrBlank()) {
-            "$categoryPrefix · ${outline.category}"
+            if (outline.category.isNotBlank() && !outline.category.equals("Geral", ignoreCase = true)) {
+                "$categoryPrefix · ${outline.category}"
+            } else {
+                categoryPrefix
+            }
         } else {
-            outline.category
+            outline.category.takeIf { it.isNotBlank() && !it.equals("Geral", ignoreCase = true) }.orEmpty()
         }
 
         val outlineDateFormatted = SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR"))
             .format(Date(outline.updatedAt.takeIf { it > 0L } ?: System.currentTimeMillis()))
 
-        // Editorial Header Block (real selectable vector text with Lumina-compatible metadata lines)
+        // Editorial Header Block (selectable vector text with Lumina-compatible metadata lines)
         writer.drawHeaderCard(
-            title = outline.title.ifBlank { "Esboço Bíblico" },
+            title = outline.title,
             subtitle = outline.subtitle,
             category = categoryLabel,
             baseReference = cleanBaseReference(outline.baseReference, booksById),
@@ -273,18 +273,68 @@ object OutlinePdfExporter {
             dateLabel = outlineDateFormatted
         )
 
-        // 1. INÍCIO — INTRODUÇÃO
-        writer.drawSectionHeading("1. INÍCIO · INTRODUÇÃO DA MENSAGEM")
-        writer.drawRichBlock(outline.introductionRich.ifBlank { "Sem introdução registrada." })
+        // 1. INÍCIO — INTRODUÇÃO (Strictly optional: omit entire section if blank)
+        if (outline.introductionRich.isNotBlank()) {
+            writer.drawSectionHeading("1. INÍCIO · INTRODUÇÃO DA MENSAGEM")
+            writer.drawRichBlock(outline.introductionRich)
+            writer.addSpacing(6f)
+        }
 
-        // 2. MEIO — DESENVOLVIMENTO DE TÓPICOS
-        writer.drawSectionHeading("2. MEIO · DESENVOLVIMENTO DE TÓPICOS")
         val topics = data.sortedTopics
-        if (topics.isEmpty()) {
-            writer.drawRichBlock("Nenhum tópico adicionado.")
-        } else {
+        val isCampaign = CampaignOutlineHelper.isCampaignOutline(outline, topics)
+        // Rule: Only draw Escala de Ministração if there is a real roster filled (has at least one assigned minister)
+        val hasRealRoster = shouldDrawRosterSection(isCampaign, topics)
+        if (hasRealRoster) {
+            val roster = CampaignOutlineHelper.buildRosterSummary(topics)
+            writer.addSpacing(6f)
+            writer.drawSectionHeading(
+                "ESCALA DE MINISTRAÇÃO (${roster.totalDays} DIAS · ${roster.assignedMinistersCount} MINISTRANTE(S))"
+            )
             topics.forEachIndexed { idx, topic ->
-                writer.drawTopicTitle("${idx + 1}. ${topic.title.ifBlank { "Tópico ${idx + 1}" }}")
+                if (topic.ministerName.isNotBlank() || topic.scheduledDateLabel.isNotBlank()) {
+                    val dayTag = topic.dayLabel.trim().ifBlank { "Dia ${String.format(Locale.ROOT, "%02d", idx + 1)}" }
+                    val datePart = topic.scheduledDateLabel.trim().takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                    val ministerPart = topic.ministerName.trim().takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()
+                    val themePart = topic.title.trim().takeIf { it.isNotBlank() && !it.equals(dayTag, ignoreCase = true) }
+                        ?.let { " — $it" }
+                        .orEmpty()
+                    writer.drawRichBlock("- **$dayTag$datePart**$ministerPart$themePart")
+                }
+            }
+            writer.addSpacing(8f)
+        }
+
+        // 2. MEIO — DESENVOLVIMENTO DE TÓPICOS / DIAS DA CAMPANHA (Strictly optional)
+        val validTopics = filterValidTopics(topics)
+        if (validTopics.isNotEmpty()) {
+            writer.drawSectionHeading(
+                if (isCampaign) "2. MEIO · DESENVOLVIMENTO DOS DIAS DA CAMPANHA"
+                else "2. MEIO · DESENVOLVIMENTO DE TÓPICOS"
+            )
+            validTopics.forEachIndexed { idx, topic ->
+                val headingTitle = if (topic.dayLabel.isNotBlank()) {
+                    val cleanTitle = topic.title.trim()
+                    if (cleanTitle.isNotBlank() && !cleanTitle.equals(topic.dayLabel.trim(), ignoreCase = true)) {
+                        "${topic.dayLabel.trim()} — $cleanTitle"
+                    } else {
+                        topic.dayLabel.trim()
+                    }
+                } else if (topic.title.isNotBlank()) {
+                    "${idx + 1}. ${topic.title.trim()}"
+                } else {
+                    ""
+                }
+                if (headingTitle.isNotBlank()) {
+                    writer.drawTopicTitle(headingTitle)
+                }
+
+                val rosterBadge = listOfNotNull(
+                    topic.scheduledDateLabel.trim().takeIf { it.isNotBlank() }?.let { "Data: $it" },
+                    topic.ministerName.trim().takeIf { it.isNotBlank() }?.let { "Ministrante: $it" }
+                ).joinToString("   |   ")
+                if (rosterBadge.isNotBlank()) {
+                    writer.drawMetaRibbon(rosterBadge)
+                }
 
                 val refLabels = topic.linkedReferences.split(";")
                     .mapNotNull { formatRefCode(it, booksById) }
@@ -297,24 +347,35 @@ object OutlinePdfExporter {
                     }
                     writer.drawMetaRibbon(meta)
                 }
-                writer.drawRichBlock(topic.bodyRich)
+                if (topic.bodyRich.isNotBlank()) {
+                    writer.drawRichBlock(topic.bodyRich)
+                }
                 writer.addSpacing(10f)
             }
         }
 
-        // 3. FIM — CONCLUSÃO
-        writer.drawSectionHeading("3. FIM · CONCLUSÃO E APLICAÇÃO")
-        writer.drawRichBlock(outline.conclusionRich.ifBlank { "Sem conclusão registrada." })
+        // 3. FIM — CONCLUSÃO (Strictly optional: omit entire section if blank)
+        if (outline.conclusionRich.isNotBlank()) {
+            writer.drawSectionHeading("3. FIM · CONCLUSÃO E APLICAÇÃO")
+            writer.drawRichBlock(outline.conclusionRich)
+            writer.addSpacing(6f)
+        }
 
-        // 4. VERSÍCULOS DE APOIO (CAIXINHA DO ESBOÇO)
-        val trayItems = data.sortedTrayItems
+        // 4. VERSÍCULOS DE APOIO (CAIXINHA DO ESBOÇO) (Strictly optional)
+        val trayItems = data.sortedTrayItems.filter { it.referenceLabel.isNotBlank() || it.verseText.isNotBlank() }
         if (trayItems.isNotEmpty()) {
             writer.addSpacing(8f)
             writer.drawSectionHeading("4. CAIXINHA DE VERSÍCULOS DE APOIO")
             trayItems.forEach { item ->
                 val readableRef = LuminaOutlineMapper.formatReadableReference(item.referenceLabel, booksById)?.first
                     ?: item.referenceLabel
-                writer.drawRichBlock("$readableRef — \"${item.verseText.trim()}\"")
+                if (readableRef.isNotBlank() && item.verseText.isNotBlank()) {
+                    writer.drawRichBlock("$readableRef — “${item.verseText.trim()}”")
+                } else if (item.verseText.isNotBlank()) {
+                    writer.drawRichBlock("“${item.verseText.trim()}”")
+                } else if (readableRef.isNotBlank()) {
+                    writer.drawRichBlock(readableRef)
+                }
             }
         }
     }
@@ -442,7 +503,7 @@ object OutlinePdfExporter {
             authorName: String = "",
             dateLabel: String = SimpleDateFormat("dd/MM/yyyy", Locale("pt", "BR")).format(Date())
         ) {
-            val titleLayout = staticLayout(title, titlePaint, CONTENT_WIDTH - 24)
+            val titleLayout = if (title.isNotBlank()) staticLayout(title, titlePaint, CONTENT_WIDTH - 24) else null
             val subLayout = if (subtitle.isNotBlank()) staticLayout(subtitle, subtitlePaint, CONTENT_WIDTH - 24) else null
 
             // Standalone metadata lines for clean visual scan & 100% Lumina offline PDF parsing
@@ -458,23 +519,38 @@ object OutlinePdfExporter {
                 staticLayout(metaBlockText, metaPaint, CONTENT_WIDTH - 24)
             } else null
 
-            val metaLine = "EMET · ${category.uppercase(Locale.ROOT)}  •  ${durationMinutes} min"
-            val boxHeight = 36f +
-                titleLayout.height +
+            val metaLine = buildString {
+                val hasCat = category.isNotBlank() && !category.equals("Geral", ignoreCase = true)
+                if (hasCat) append("EMET · ${category.uppercase(Locale.ROOT)}")
+                if (hasCat && durationMinutes > 0) append("  •  ")
+                if (durationMinutes > 0) append("${durationMinutes} min")
+            }
+
+            if (titleLayout == null && subLayout == null && transLayout == null && metaLine.isBlank()) {
+                return
+            }
+
+            val boxHeight = 28f +
+                (if (metaLine.isNotBlank()) 14f else 0f) +
+                (titleLayout?.height?.plus(6f) ?: 0f) +
                 (subLayout?.height?.plus(6f) ?: 0f) +
-                (transLayout?.height?.plus(8f) ?: 0f) +
-                18f
+                (transLayout?.height?.plus(6f) ?: 0f) +
+                8f
             ensureSpace(boxHeight + 16f)
             val c = requireCanvas()
             val rect = RectF(MARGIN_H, cursorY, PAGE_WIDTH - MARGIN_H, cursorY + boxHeight)
             c.drawRoundRect(rect, 8f, 8f, headerBgPaint)
             c.drawLine(MARGIN_H, cursorY, MARGIN_H, cursorY + boxHeight, quoteBarPaint)
 
-            var innerY = cursorY + 18f
-            c.drawText(metaLine, MARGIN_H + 14f, innerY, sectionPaint)
-            innerY += 10f
-            drawLayout(titleLayout, MARGIN_H + 14f, innerY)
-            innerY += titleLayout.height + 6f
+            var innerY = cursorY + 16f
+            if (metaLine.isNotBlank()) {
+                c.drawText(metaLine, MARGIN_H + 14f, innerY, sectionPaint)
+                innerY += 14f
+            }
+            if (titleLayout != null) {
+                drawLayout(titleLayout, MARGIN_H + 14f, innerY)
+                innerY += titleLayout.height + 6f
+            }
             if (subLayout != null) {
                 drawLayout(subLayout, MARGIN_H + 14f, innerY)
                 innerY += subLayout.height + 6f
@@ -482,7 +558,7 @@ object OutlinePdfExporter {
             if (transLayout != null) {
                 drawLayout(transLayout, MARGIN_H + 14f, innerY)
             }
-            cursorY += boxHeight + 18f
+            cursorY += boxHeight + 16f
         }
 
         fun drawSectionHeading(heading: String) {
@@ -520,14 +596,14 @@ object OutlinePdfExporter {
                     isStageNoteLine(trimmed) -> {
                         val noteBody = stripStageNotePrefix(trimmed)
                         val emittedLine = "Notas do Pregador: $noteBody"
-                        val layout = staticLayout(parseSpannable(emittedLine), stageNotePaint, CONTENT_WIDTH - 18)
+                        val layout = staticLayout(RichTextEngine.parseSpannable(emittedLine), stageNotePaint, CONTENT_WIDTH - 18)
                         ensureSpace(layout.height + 10f)
                         drawLayout(layout, MARGIN_H + 12f, cursorY)
                         cursorY += layout.height + 7f
                     }
                     trimmed.startsWith("### ") -> {
                         val content = trimmed.removePrefix("### ")
-                        val layout = staticLayout(parseSpannable(content), topicPaint, CONTENT_WIDTH)
+                        val layout = staticLayout(RichTextEngine.parseSpannable(content), topicPaint, CONTENT_WIDTH)
                         ensureSpace(layout.height + 10f)
                         drawLayout(layout, MARGIN_H, cursorY)
                         cursorY += layout.height + 6f
@@ -535,69 +611,28 @@ object OutlinePdfExporter {
                     trimmed.startsWith("> ") -> {
                         val rawQuote = trimmed.removePrefix("> ").trim().trim('"', '“', '”')
                         val quotedContent = "\"$rawQuote\""
-                        val layout = staticLayout(parseSpannable(quotedContent), quotePaint, CONTENT_WIDTH - 22)
+                        val layout = staticLayout(RichTextEngine.parseSpannable(quotedContent), quotePaint, CONTENT_WIDTH - 22)
                         ensureSpace(layout.height + 12f)
                         requireCanvas().drawLine(MARGIN_H + 6f, cursorY, MARGIN_H + 6f, cursorY + layout.height, quoteBarPaint)
                         drawLayout(layout, MARGIN_H + 18f, cursorY)
                         cursorY += layout.height + 8f
                     }
-                    trimmed.startsWith("- ") || trimmed.startsWith("• ") -> {
+                    trimmed.startsWith("- ") || trimmed.startsWith("• ") || (trimmed.startsWith("* ") && !trimmed.startsWith("**")) -> {
                         val content = trimmed.drop(2)
-                        val spanned = SpannableStringBuilder("•  ").append(parseSpannable(content))
+                        val spanned = SpannableStringBuilder("•  ").append(RichTextEngine.parseSpannable(content))
                         val layout = staticLayout(spanned, bodyPaint, CONTENT_WIDTH - 14)
                         ensureSpace(layout.height + 6f)
                         drawLayout(layout, MARGIN_H + 12f, cursorY)
                         cursorY += layout.height + 5f
                     }
                     else -> {
-                        val layout = staticLayout(parseSpannable(trimmed), bodyPaint, CONTENT_WIDTH)
+                        val layout = staticLayout(RichTextEngine.parseSpannable(trimmed), bodyPaint, CONTENT_WIDTH)
                         ensureSpace(layout.height + 6f)
                         drawLayout(layout, MARGIN_H, cursorY)
                         cursorY += layout.height + 6f
                     }
                 }
             }
-        }
-
-        private fun parseSpannable(line: String): CharSequence {
-            val builder = SpannableStringBuilder()
-            val pattern = Regex("""(\*\*.*?\*\*|__.*?__|==.*?==|`.*?`|\*[^*\n]+?\*)""")
-            var cursor = 0
-            for (match in pattern.findAll(line)) {
-                if (match.range.first > cursor) {
-                    builder.append(line.substring(cursor, match.range.first))
-                }
-                val token = match.value
-                val start = builder.length
-                when {
-                    token.startsWith("**") && token.endsWith("**") -> {
-                        builder.append(token.substring(2, token.length - 2))
-                        builder.setSpan(StyleSpan(Typeface.BOLD), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                    token.startsWith("__") && token.endsWith("__") -> {
-                        builder.append(token.substring(2, token.length - 2))
-                        builder.setSpan(UnderlineSpan(), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                    token.startsWith("==") && token.endsWith("==") -> {
-                        builder.append(token.substring(2, token.length - 2))
-                        builder.setSpan(BackgroundColorSpan(Color.parseColor("#FFF0C2")), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        builder.setSpan(StyleSpan(Typeface.BOLD), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                    token.startsWith("`") && token.endsWith("`") -> {
-                        builder.append(token.substring(1, token.length - 1))
-                        builder.setSpan(TypefaceSpan("monospace"), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        builder.setSpan(StyleSpan(Typeface.BOLD), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                    token.startsWith("*") && token.endsWith("*") -> {
-                        builder.append(token.substring(1, token.length - 1))
-                        builder.setSpan(StyleSpan(Typeface.ITALIC), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                    else -> builder.append(token)
-                }
-                cursor = match.range.last + 1
-            }
-            if (cursor < line.length) builder.append(line.substring(cursor))
-            return builder
         }
 
         private fun staticLayout(text: CharSequence, paint: TextPaint, width: Int): StaticLayout {
@@ -657,5 +692,16 @@ object OutlinePdfExporter {
                 ""
             )
             .trim()
+    }
+
+    internal fun shouldDrawRosterSection(isCampaign: Boolean, topics: List<OutlineTopic>): Boolean {
+        return isCampaign && topics.any { it.ministerName.isNotBlank() }
+    }
+
+    internal fun filterValidTopics(topics: List<OutlineTopic>): List<OutlineTopic> {
+        return topics.filter {
+            it.title.isNotBlank() || it.bodyRich.isNotBlank() || it.dayLabel.isNotBlank() ||
+                it.linkedReferences.isNotBlank() || it.strongRefs.isNotBlank()
+        }
     }
 }

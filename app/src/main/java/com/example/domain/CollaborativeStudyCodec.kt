@@ -13,6 +13,7 @@ import androidx.core.content.FileProvider
 import com.example.data.model.OutlineTopic
 import com.example.data.model.OutlineWithTopics
 import com.example.data.model.SermonOutline
+import com.example.data.model.SermonSeries
 import com.example.data.model.VerseHighlight
 import com.example.data.model.VerseNote
 import com.example.data.model.makeVerseKey
@@ -66,7 +67,10 @@ data class PortableOutlineTopic(
     val title: String,
     val bodyRich: String,
     val linkedReferences: String = "",
-    val strongRefs: String = ""
+    val strongRefs: String = "",
+    val dayLabel: String = "",
+    val ministerName: String = "",
+    val scheduledDateLabel: String = ""
 )
 
 data class PortableTrayItem(
@@ -82,6 +86,16 @@ data class PortableTrayItem(
     val isInserted: Boolean = false
 )
 
+data class PortableSeries(
+    val key: String = "",
+    val title: String,
+    val subtitle: String = "",
+    val description: String = "",
+    val basePassage: String = "",
+    val status: String = "ACTIVE", // ACTIVE, COMPLETED, ARCHIVED
+    val accentTone: String = "PRIMARY" // PRIMARY, SECONDARY, TERTIARY
+)
+
 data class PortableOutline(
     val title: String,
     val subtitle: String = "",
@@ -89,6 +103,9 @@ data class PortableOutline(
     val baseReference: String = "",
     val defaultTranslationId: String = "",
     val targetDurationMinutes: Int = 35,
+    val seriesKey: String = "",
+    val seriesTitle: String = "",
+    val seriesOrder: Int = 0,
     val introductionRich: String = "",
     val conclusionRich: String = "",
     val createdAt: Long = System.currentTimeMillis(),
@@ -126,12 +143,13 @@ data class CollaborativeStudyPackage(
     val revisionNumber: Int = 1,
     val contributors: List<String> = emptyList(),
     val exportedAt: Long = System.currentTimeMillis(),
+    val series: List<PortableSeries> = emptyList(),
     val outlines: List<PortableOutline> = emptyList(),
     val notes: List<PortableNote> = emptyList(),
     val highlights: List<PortableHighlight> = emptyList()
 ) {
     val totalItemCount: Int
-        get() = outlines.size + notes.size + highlights.size
+        get() = series.size + outlines.size + notes.size + highlights.size
 
     companion object {
         const val FORMAT_ID = "EMET_STUDY_PACKAGE"
@@ -142,6 +160,7 @@ data class CollaborativeStudyPackage(
 data class StudyImportPreview(
     val sourceFileName: String,
     val studyPackage: CollaborativeStudyPackage,
+    val seriesCount: Int = 0,
     val matchingOutlinesCount: Int,
     val newOutlinesCount: Int,
     val matchingNotesCount: Int,
@@ -151,6 +170,7 @@ data class StudyImportPreview(
 )
 
 data class StudyImportResult(
+    val seriesAdded: Int = 0,
     val outlinesAdded: Int = 0,
     val outlinesMergedOrUpdated: Int = 0,
     val notesAdded: Int = 0,
@@ -160,6 +180,7 @@ data class StudyImportResult(
 ) {
     fun formatSummaryPt(): String {
         val parts = mutableListOf<String>()
+        if (seriesAdded > 0) parts += "$seriesAdded série(s) (aba Séries)"
         if (outlinesAdded > 0) parts += "$outlinesAdded esboço(s) novo(s)"
         if (outlinesMergedOrUpdated > 0) parts += "$outlinesMergedOrUpdated esboço(s) atualizado(s)"
         if (notesAdded > 0) parts += "$notesAdded nota(s) nova(s)"
@@ -189,13 +210,30 @@ object CollaborativeStudyCodec {
         notes: List<VerseNote>,
         highlights: List<VerseHighlight>,
         previousContributors: List<String> = emptyList(),
-        revisionNumber: Int = 1
+        revisionNumber: Int = 1,
+        seriesList: List<SermonSeries> = emptyList()
     ): CollaborativeStudyPackage {
         val cleanAuthor = authorName.trim().ifBlank { "Estudante Emet" }
         val contributors = (previousContributors + cleanAuthor)
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .distinct()
+
+        val seriesById = seriesList.associateBy { it.id }
+        val referencedSeriesIds = outlines.mapNotNull { it.outline.seriesId }.toSet()
+        val portableSeries = seriesList
+            .filter { it.id in referencedSeriesIds }
+            .map { s ->
+                PortableSeries(
+                    key = "series_${s.id}",
+                    title = s.title,
+                    subtitle = s.subtitle,
+                    description = s.description,
+                    basePassage = s.basePassage,
+                    status = s.status,
+                    accentTone = s.accentTone
+                )
+            }
 
         return CollaborativeStudyPackage(
             packageTitle = packageTitle.trim().ifBlank { "Estudo Bíblico Emet" },
@@ -204,7 +242,9 @@ object CollaborativeStudyCodec {
             revisionNumber = revisionNumber.coerceAtLeast(1),
             contributors = contributors,
             exportedAt = System.currentTimeMillis(),
+            series = portableSeries,
             outlines = outlines.map { item ->
+                val linkedSeries = item.outline.seriesId?.let { seriesById[it] }
                 PortableOutline(
                     title = item.outline.title,
                     subtitle = item.outline.subtitle,
@@ -212,6 +252,9 @@ object CollaborativeStudyCodec {
                     baseReference = item.outline.baseReference,
                     defaultTranslationId = item.outline.defaultTranslationId,
                     targetDurationMinutes = item.outline.targetDurationMinutes,
+                    seriesKey = linkedSeries?.let { "series_${it.id}" }.orEmpty(),
+                    seriesTitle = linkedSeries?.title.orEmpty(),
+                    seriesOrder = item.outline.seriesOrder,
                     introductionRich = item.outline.introductionRich,
                     conclusionRich = item.outline.conclusionRich,
                     createdAt = item.outline.createdAt,
@@ -222,7 +265,10 @@ object CollaborativeStudyCodec {
                             title = t.title,
                             bodyRich = t.bodyRich,
                             linkedReferences = t.linkedReferences,
-                            strongRefs = t.strongRefs
+                            strongRefs = t.strongRefs,
+                            dayLabel = t.dayLabel,
+                            ministerName = t.ministerName,
+                            scheduledDateLabel = t.scheduledDateLabel
                         )
                     },
                     trayItems = item.sortedTrayItems.map { tr ->
@@ -306,6 +352,24 @@ object CollaborativeStudyCodec {
             pkg.contributors.forEach { contribArr.put(it) }
             put("contributors", contribArr)
 
+            if (pkg.series.isNotEmpty()) {
+                val seriesArr = JSONArray()
+                pkg.series.forEach { s ->
+                    seriesArr.put(
+                        JSONObject().apply {
+                            if (s.key.isNotBlank()) put("key", s.key)
+                            put("title", s.title)
+                            put("subtitle", s.subtitle)
+                            put("description", s.description)
+                            put("basePassage", s.basePassage)
+                            put("status", s.status)
+                            put("accentTone", s.accentTone)
+                        }
+                    )
+                }
+                put("series", seriesArr)
+            }
+
             val outlinesArr = JSONArray()
             pkg.outlines.forEach { o ->
                 val topicsArr = JSONArray()
@@ -317,6 +381,9 @@ object CollaborativeStudyCodec {
                             put("bodyRich", t.bodyRich)
                             put("linkedReferences", t.linkedReferences)
                             put("strongRefs", t.strongRefs)
+                            if (t.dayLabel.isNotBlank()) put("dayLabel", t.dayLabel)
+                            if (t.ministerName.isNotBlank()) put("ministerName", t.ministerName)
+                            if (t.scheduledDateLabel.isNotBlank()) put("scheduledDateLabel", t.scheduledDateLabel)
                         }
                     )
                 }
@@ -345,6 +412,9 @@ object CollaborativeStudyCodec {
                         put("baseReference", o.baseReference)
                         put("defaultTranslationId", o.defaultTranslationId)
                         put("targetDurationMinutes", o.targetDurationMinutes)
+                        if (o.seriesKey.isNotBlank()) put("seriesKey", o.seriesKey)
+                        if (o.seriesTitle.isNotBlank()) put("seriesTitle", o.seriesTitle)
+                        if (o.seriesOrder > 0) put("seriesOrder", o.seriesOrder)
                         put("introductionRich", o.introductionRich)
                         put("conclusionRich", o.conclusionRich)
                         put("createdAt", o.createdAt)
@@ -408,6 +478,31 @@ object CollaborativeStudyCodec {
             }
         }
 
+        val seriesList = mutableListOf<PortableSeries>()
+        val seriesArr = root.optJSONArray("series")
+        if (seriesArr != null) {
+            for (i in 0 until seriesArr.length()) {
+                val sObj = seriesArr.optJSONObject(i) ?: continue
+                val sTitle = sObj.optString("title", "").trim()
+                if (sTitle.isBlank()) continue
+                val rawStatus = sObj.optString("status", "ACTIVE").trim().uppercase(Locale.ROOT)
+                val validStatus = if (rawStatus in setOf("ACTIVE", "COMPLETED", "ARCHIVED")) rawStatus else "ACTIVE"
+                val rawTone = sObj.optString("accentTone", "PRIMARY").trim().uppercase(Locale.ROOT)
+                val validTone = if (rawTone in setOf("PRIMARY", "SECONDARY", "TERTIARY")) rawTone else "PRIMARY"
+                seriesList.add(
+                    PortableSeries(
+                        key = sObj.optString("key", "").trim(),
+                        title = sTitle,
+                        subtitle = sObj.optString("subtitle", ""),
+                        description = sObj.optString("description", ""),
+                        basePassage = sObj.optString("basePassage", ""),
+                        status = validStatus,
+                        accentTone = validTone
+                    )
+                )
+            }
+        }
+
         val outlines = mutableListOf<PortableOutline>()
         val outlinesArr = root.optJSONArray("outlines")
         if (outlinesArr != null) {
@@ -421,10 +516,13 @@ object CollaborativeStudyCodec {
                         topics.add(
                             PortableOutlineTopic(
                                 orderIndex = tObj.optInt("orderIndex", j),
-                                title = tObj.optString("title", "Tópico ${j + 1}"),
+                                title = tObj.optString("title", ""),
                                 bodyRich = tObj.optString("bodyRich", ""),
                                 linkedReferences = tObj.optString("linkedReferences", ""),
-                                strongRefs = tObj.optString("strongRefs", "")
+                                strongRefs = tObj.optString("strongRefs", ""),
+                                dayLabel = tObj.optString("dayLabel", ""),
+                                ministerName = tObj.optString("ministerName", ""),
+                                scheduledDateLabel = tObj.optString("scheduledDateLabel", "")
                             )
                         )
                     }
@@ -457,12 +555,15 @@ object CollaborativeStudyCodec {
                 }
                 outlines.add(
                     PortableOutline(
-                        title = obj.optString("title", "Esboço Importado").ifBlank { "Esboço Importado" },
+                        title = obj.optString("title", ""),
                         subtitle = obj.optString("subtitle", ""),
-                        category = obj.optString("category", "Expositivo").ifBlank { "Expositivo" },
+                        category = obj.optString("category", ""),
                         baseReference = obj.optString("baseReference", ""),
                         defaultTranslationId = obj.optString("defaultTranslationId", ""),
                         targetDurationMinutes = obj.optInt("targetDurationMinutes", 35).coerceIn(5, 180),
+                        seriesKey = obj.optString("seriesKey", "").trim(),
+                        seriesTitle = obj.optString("seriesTitle", "").trim(),
+                        seriesOrder = obj.optInt("seriesOrder", 0).coerceAtLeast(0),
                         introductionRich = obj.optString("introductionRich", ""),
                         conclusionRich = obj.optString("conclusionRich", ""),
                         createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
@@ -488,7 +589,7 @@ object CollaborativeStudyCodec {
                             bookId = bookId,
                             chapter = chapter,
                             verse = verse,
-                            title = obj.optString("title", "Anotação").ifBlank { "Anotação" },
+                            title = obj.optString("title", ""),
                             contentRich = obj.optString("contentRich", ""),
                             tags = obj.optString("tags", ""),
                             createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
@@ -535,6 +636,7 @@ object CollaborativeStudyCodec {
             revisionNumber = root.optInt("revisionNumber", 1).coerceAtLeast(1),
             contributors = resolvedContributors,
             exportedAt = root.optLong("exportedAt", System.currentTimeMillis()),
+            series = seriesList,
             outlines = outlines,
             notes = notes,
             highlights = highlights
@@ -557,10 +659,15 @@ object CollaborativeStudyCodec {
         val matchingOutlines = pkg.outlines.count { normalizeKey(it.title) in localOutlineKeys }
         val matchingNotes = pkg.notes.count { "${it.bookId}:${it.chapter}:${it.verse}:${normalizeKey(it.title)}" in localNoteKeys }
         val matchingHighlights = pkg.highlights.count { makeVerseKey(it.bookId, it.chapter, it.verse) in localHighlightKeys }
+        val detectedSeriesCount = buildSet {
+            pkg.series.forEach { if (it.title.isNotBlank()) add(normalizeKey(it.title)) }
+            pkg.outlines.forEach { if (it.seriesTitle.isNotBlank()) add(normalizeKey(it.seriesTitle)) }
+        }.size
 
         return StudyImportPreview(
             sourceFileName = sourceFileName,
             studyPackage = pkg,
+            seriesCount = detectedSeriesCount,
             matchingOutlinesCount = matchingOutlines,
             newOutlinesCount = pkg.outlines.size - matchingOutlines,
             matchingNotesCount = matchingNotes,
@@ -970,7 +1077,7 @@ object CollaborativeStudyCodec {
      * object with the exact UTF-8 JSON wrapped by markers. Keeps all original xref offsets intact
      * so every standard PDF viewer (WhatsApp, Drive, Chrome, Adobe, Android PdfRenderer) opens it cleanly.
      */
-    private fun appendEmbeddedJsonPayload(basePdfBytes: ByteArray, jsonText: String): ByteArray {
+    internal fun appendEmbeddedJsonPayload(basePdfBytes: ByteArray, jsonText: String): ByteArray {
         val tailStart = (basePdfBytes.size - 4096).coerceAtLeast(0)
         val tail = String(basePdfBytes, tailStart, basePdfBytes.size - tailStart, Charsets.ISO_8859_1)
 
@@ -1024,7 +1131,7 @@ object CollaborativeStudyCodec {
         return out.toByteArray()
     }
 
-    private fun extractJsonFromBytes(bytes: ByteArray): String? {
+    internal fun extractJsonFromBytes(bytes: ByteArray): String? {
         val startMarker = PDF_JSON_START_MARKER.toByteArray(Charsets.UTF_8)
         val endMarker = PDF_JSON_END_MARKER.toByteArray(Charsets.UTF_8)
 
@@ -1037,12 +1144,23 @@ object CollaborativeStudyCodec {
             }
         }
 
-        // Backwards compatibility: allow importing plain .json / .emet.json files too
+        // Backwards compatibility + external AI exports: allow importing plain .json / .emet.json / fenced markdown JSON
         val asText = String(bytes, Charsets.UTF_8).trim().removePrefix("\uFEFF")
-        if (asText.startsWith("{")) {
-            return asText
+        val unwrapped = stripOptionalJsonCodeFence(asText)
+        if (unwrapped.startsWith("{")) {
+            return unwrapped
         }
         return null
+    }
+
+    internal fun stripOptionalJsonCodeFence(raw: String): String {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("```")) return trimmed
+        val firstNewline = trimmed.indexOf('\n')
+        if (firstNewline < 0) return trimmed
+        val body = trimmed.substring(firstNewline + 1)
+        val closingFence = body.lastIndexOf("```")
+        return if (closingFence >= 0) body.substring(0, closingFence).trim() else body.trim()
     }
 
     private fun indexOfBytes(haystack: ByteArray, needle: ByteArray, fromIndex: Int): Int {
@@ -1180,6 +1298,10 @@ object CollaborativeStudyCodec {
             if (normalizeKey(l) == normalizeKey(inc)) return l
             if (l.contains(inc, ignoreCase = true)) return l
             if (inc.contains(l, ignoreCase = true)) return inc
+            val lClean = RichTextEngine.stripMarkupForPlainText(l).trim()
+            val incClean = RichTextEngine.stripMarkupForPlainText(inc).trim()
+            if (lClean.contains(incClean, ignoreCase = true)) return l
+            if (incClean.contains(lClean, ignoreCase = true)) return inc
             return "$l\n\n---\n**Contribuição de $cleanAuthor:**\n$inc"
         }
 
@@ -1193,41 +1315,50 @@ object CollaborativeStudyCodec {
         )
 
         val mergedTopics = existing.sortedTopics.toMutableList()
-        val existingByTitle = mergedTopics.associateBy { normalizeKey(it.title) }.toMutableMap()
 
         incoming.topics.sortedBy { it.orderIndex }.forEach { incTopic ->
-            val key = normalizeKey(incTopic.title)
-            val match = existingByTitle[key]
-            if (match == null) {
+            val matchIndex = when {
+                incTopic.dayLabel.isNotBlank() ->
+                    mergedTopics.indexOfFirst { it.dayLabel.isNotBlank() && normalizeKey(it.dayLabel) == normalizeKey(incTopic.dayLabel) }
+                incTopic.title.isNotBlank() ->
+                    mergedTopics.indexOfFirst { it.title.isNotBlank() && normalizeKey(it.title) == normalizeKey(incTopic.title) }
+                else ->
+                    mergedTopics.indices.firstOrNull { it == incTopic.orderIndex } ?: -1
+            }
+
+            if (matchIndex < 0) {
                 val added = OutlineTopic(
                     outlineId = existing.outline.id,
                     orderIndex = mergedTopics.size,
                     title = incTopic.title,
                     bodyRich = incTopic.bodyRich,
                     linkedReferences = incTopic.linkedReferences,
-                    strongRefs = incTopic.strongRefs
+                    strongRefs = incTopic.strongRefs,
+                    dayLabel = incTopic.dayLabel,
+                    ministerName = incTopic.ministerName,
+                    scheduledDateLabel = incTopic.scheduledDateLabel
                 )
                 mergedTopics.add(added)
-                existingByTitle[key] = added
             } else {
-                val idx = mergedTopics.indexOfFirst { it.id == match.id && it.title == match.title }
-                if (idx >= 0) {
-                    val combinedRefs = (
-                        match.linkedReferences.split(";").filter { it.isNotBlank() } +
-                            incTopic.linkedReferences.split(";").filter { it.isNotBlank() }
-                        ).distinct().joinToString(";")
-                    val combinedStrongs = (
-                        match.strongRefs.split(",").filter { it.isNotBlank() } +
-                            incTopic.strongRefs.split(",").filter { it.isNotBlank() }
-                        ).distinct().joinToString(",")
-                    val updated = match.copy(
-                        bodyRich = mergeRichSection(match.bodyRich, incTopic.bodyRich),
-                        linkedReferences = combinedRefs,
-                        strongRefs = combinedStrongs
-                    )
-                    mergedTopics[idx] = updated
-                    existingByTitle[key] = updated
-                }
+                val match = mergedTopics[matchIndex]
+                val combinedRefs = (
+                    match.linkedReferences.split(";").filter { it.isNotBlank() } +
+                        incTopic.linkedReferences.split(";").filter { it.isNotBlank() }
+                ).distinct().joinToString(";")
+                val combinedStrongs = (
+                    match.strongRefs.split(",").filter { it.isNotBlank() } +
+                        incTopic.strongRefs.split(",").filter { it.isNotBlank() }
+                ).distinct().joinToString(",")
+                val updated = match.copy(
+                    title = match.title.ifBlank { incTopic.title },
+                    bodyRich = mergeRichSection(match.bodyRich, incTopic.bodyRich),
+                    linkedReferences = combinedRefs,
+                    strongRefs = combinedStrongs,
+                    dayLabel = match.dayLabel.ifBlank { incTopic.dayLabel },
+                    ministerName = match.ministerName.ifBlank { incTopic.ministerName },
+                    scheduledDateLabel = match.scheduledDateLabel.ifBlank { incTopic.scheduledDateLabel }
+                )
+                mergedTopics[matchIndex] = updated
             }
         }
 

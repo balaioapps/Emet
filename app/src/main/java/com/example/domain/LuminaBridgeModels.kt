@@ -826,20 +826,27 @@ object LuminaOutlineMapper {
             }
         }
 
-        // 4. Development Topics
+        // 4. Development Topics / Campaign Days
         val sortedTopics = outlineWithTopics.sortedTopics
         sortedTopics.forEachIndexed { idx, topic ->
             val pointNum = String.format(Locale.ROOT, "%02d", idx + 1)
-            val pointLabel = "Ponto $pointNum"
+            val pointLabel = topic.dayLabel.trim().ifBlank { "Ponto $pointNum" }
             val topicHeadline = topic.title.trim().ifBlank { "Tópico ${idx + 1}" }
             val parsedTopic = extractStageAndQuotes(topic.bodyRich)
+            val rosterStageLine = listOfNotNull(
+                topic.scheduledDateLabel.trim().takeIf { it.isNotBlank() },
+                topic.ministerName.trim().takeIf { it.isNotBlank() }?.let { "Ministrante: $it" }
+            ).joinToString(" · ")
+            val combinedStageNotes = listOf(rosterStageLine, parsedTopic.stageNotes)
+                .filter { it.isNotBlank() }
+                .joinToString("\n")
 
             blocks.add(
                 LuminaOutlineBlock.Point(
                     label = pointLabel,
                     headline = topicHeadline,
                     body = parsedTopic.publicBody,
-                    stageNotes = parsedTopic.stageNotes
+                    stageNotes = combinedStageNotes
                 )
             )
 
