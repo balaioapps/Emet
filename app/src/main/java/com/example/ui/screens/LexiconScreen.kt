@@ -75,6 +75,8 @@ import com.example.data.model.BibleVerse
 import com.example.data.model.OutlineWithTopics
 import com.example.data.model.StrongEntry
 import com.example.data.repository.EmetRepository
+import com.example.domain.StrongFilterEngine
+import com.example.domain.StrongPosFilter
 import com.example.domain.TheologicalAndTskCatalog
 import com.example.domain.TheologicalDictionaryEntry
 import com.example.ui.theme.EditorialSerifFamily
@@ -102,6 +104,11 @@ fun LexiconScreen(
     onToggleIgnorePunctuation: () -> Unit,
     onLanguageFilterChange: (String) -> Unit,
     onToggleOnlyFavoriteStrongs: () -> Unit = {},
+    onPosFilterChange: (String) -> Unit = {},
+    onToggleOnlyTheologicalStrongs: () -> Unit = {},
+    onToggleOnlyDetailedStrongs: () -> Unit = {},
+    onToggleDeduplicateStrongCodes: () -> Unit = {},
+    onClearStrongFilters: () -> Unit = {},
     onToggleFavoriteStrong: (String) -> Unit = {},
     onTheologicalCategoryChange: (String) -> Unit = {},
     onSelectStrong: (String) -> Unit,
@@ -132,22 +139,33 @@ fun LexiconScreen(
         searchState.strongResults,
         searchState.languageFilter,
         searchState.onlyFavoriteStrongs,
+        searchState.posFilter,
+        searchState.onlyTheological,
+        searchState.onlyDetailed,
+        searchState.deduplicateCodes,
         allEntriesFallback,
         favoriteStrongCodes
     ) {
-        val base = if (searchState.query.isBlank() && searchState.strongResults.isEmpty()) {
-            when (searchState.languageFilter) {
-                "HEBREW" -> allEntriesFallback.filter { it.language == "HEBREW" }
-                "GREEK" -> allEntriesFallback.filter { it.language == "GREEK" }
-                else -> allEntriesFallback
-            }
+        val hasStrongConstraint = searchState.query.isNotBlank() ||
+            searchState.onlyFavoriteStrongs ||
+            searchState.posFilter != StrongPosFilter.ALL.id ||
+            searchState.onlyTheological ||
+            searchState.onlyDetailed ||
+            !searchState.deduplicateCodes
+        if (!hasStrongConstraint && searchState.strongResults.isEmpty()) {
+            StrongFilterEngine.applyFilters(
+                entries = allEntriesFallback,
+                query = "",
+                languageFilter = searchState.languageFilter,
+                onlyFavorites = false,
+                favoriteCodes = favoriteStrongCodes,
+                posFilter = StrongPosFilter.ALL.id,
+                onlyTheological = false,
+                onlyDetailed = false,
+                deduplicateCodes = true
+            )
         } else {
             searchState.strongResults
-        }
-        if (searchState.onlyFavoriteStrongs) {
-            base.filter { EmetRepository.canonicalStrongCode(it.code) in favoriteStrongCodes }
-        } else {
-            base
         }
     }
 
@@ -282,6 +300,12 @@ fun LexiconScreen(
                         if (searchState.languageFilter == "HEBREW") add("Hebraico (H)")
                         if (searchState.languageFilter == "GREEK") add("Grego (G)")
                         if (searchState.onlyFavoriteStrongs) add("Favoritos")
+                        if (searchState.posFilter != StrongPosFilter.ALL.id) {
+                            StrongPosFilter.entries.firstOrNull { it.id == searchState.posFilter }?.let { add(it.label) }
+                        }
+                        if (searchState.onlyTheological) add("Sentido teológico")
+                        if (searchState.onlyDetailed) add("Detalhado")
+                        if (!searchState.deduplicateCodes) add("Com duplicatas")
                     }
                     ReferenceTab.THEOLOGICAL_DICTIONARY -> buildList {
                         if (searchState.theologicalCategoryFilter != "Todos") add(searchState.theologicalCategoryFilter)
@@ -369,49 +393,138 @@ fun LexiconScreen(
                 AnimatedVisibility(visible = filtersExpanded) {
                     when (searchState.activeTab) {
                         ReferenceTab.LEXICONS -> {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(
-                                    items = listOf(
-                                        "ALL" to "Todos",
-                                        "HEBREW" to "Hebraico (H)",
-                                        "GREEK" to "Grego (G)"
-                                    ),
-                                    key = { (id, _) -> id }
-                                ) { (id, label) ->
-                                    FilterChip(
-                                        selected = searchState.languageFilter == id,
-                                        onClick = { onLanguageFilterChange(id) },
-                                        label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-                                        modifier = Modifier.testTag("lexicon_lang_${id.lowercase()}")
-                                    )
-                                }
-                                item(key = "strong_favorites_filter") {
-                                    FilterChip(
-                                        selected = searchState.onlyFavoriteStrongs,
-                                        onClick = onToggleOnlyFavoriteStrongs,
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = if (searchState.onlyFavoriteStrongs) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = if (favoriteStrongCodes.isNotEmpty()) {
-                                                    "Favoritos (${favoriteStrongCodes.size})"
-                                                } else {
-                                                    "Favoritos"
-                                                },
-                                                style = MaterialTheme.typography.labelSmall
-                                            )
-                                        },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(
+                                        items = listOf(
+                                            "ALL" to "Todos",
+                                            "HEBREW" to "Hebraico (H)",
+                                            "GREEK" to "Grego (G)"
                                         ),
-                                        modifier = Modifier.testTag("lexicon_favorites_filter_chip")
-                                    )
+                                        key = { (id, _) -> id }
+                                    ) { (id, label) ->
+                                        FilterChip(
+                                            selected = searchState.languageFilter == id,
+                                            onClick = { onLanguageFilterChange(id) },
+                                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                            modifier = Modifier.testTag("lexicon_lang_${id.lowercase()}")
+                                        )
+                                    }
+                                    item(key = "strong_favorites_filter") {
+                                        FilterChip(
+                                            selected = searchState.onlyFavoriteStrongs,
+                                            onClick = onToggleOnlyFavoriteStrongs,
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = if (searchState.onlyFavoriteStrongs) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = if (favoriteStrongCodes.isNotEmpty()) {
+                                                        "Favoritos (${favoriteStrongCodes.size})"
+                                                    } else {
+                                                        "Favoritos"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                            ),
+                                            modifier = Modifier.testTag("lexicon_favorites_filter_chip")
+                                        )
+                                    }
+                                }
+
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(StrongPosFilter.entries, key = { "pos_${it.id}" }) { pos ->
+                                        FilterChip(
+                                            selected = searchState.posFilter == pos.id,
+                                            onClick = { onPosFilterChange(pos.id) },
+                                            label = { Text(pos.label, style = MaterialTheme.typography.labelSmall) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                            ),
+                                            modifier = Modifier.testTag("lexicon_pos_${pos.id.lowercase()}")
+                                        )
+                                    }
+                                }
+
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    item(key = "strong_theological_filter") {
+                                        FilterChip(
+                                            selected = searchState.onlyTheological,
+                                            onClick = onToggleOnlyTheologicalStrongs,
+                                            leadingIcon = if (searchState.onlyTheological) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                            label = { Text("Sentido teológico", style = MaterialTheme.typography.labelSmall) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                            ),
+                                            modifier = Modifier.testTag("lexicon_theological_filter_chip")
+                                        )
+                                    }
+                                    item(key = "strong_detailed_filter") {
+                                        FilterChip(
+                                            selected = searchState.onlyDetailed,
+                                            onClick = onToggleOnlyDetailedStrongs,
+                                            leadingIcon = if (searchState.onlyDetailed) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                            label = { Text("Definição detalhada", style = MaterialTheme.typography.labelSmall) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                            ),
+                                            modifier = Modifier.testTag("lexicon_detailed_filter_chip")
+                                        )
+                                    }
+                                    item(key = "strong_dedupe_filter") {
+                                        FilterChip(
+                                            selected = searchState.deduplicateCodes,
+                                            onClick = onToggleDeduplicateStrongCodes,
+                                            leadingIcon = if (searchState.deduplicateCodes) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Check,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                            label = { Text("Ocultar duplicatas", style = MaterialTheme.typography.labelSmall) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                            ),
+                                            modifier = Modifier.testTag("lexicon_deduplicate_filter_chip")
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -687,11 +800,35 @@ fun LexiconScreen(
                                         text = if (searchState.onlyFavoriteStrongs) {
                                             "Toque na estrela (★) em qualquer verbete ou ficha Strong para montar sua biblioteca exegética pessoal."
                                         } else {
-                                            "Experimente buscar pelo código (ex.: H2617, G3056), transliteração ou termo em português."
+                                            "Experimente buscar pelo código (ex.: H2617, G3056), transliteração ou termo em português, ou limpar os filtros ativos."
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    val hasAnyStrongFilter = searchState.query.isNotBlank() ||
+                                        searchState.languageFilter != "ALL" ||
+                                        searchState.onlyFavoriteStrongs ||
+                                        searchState.posFilter != StrongPosFilter.ALL.id ||
+                                        searchState.onlyTheological ||
+                                        searchState.onlyDetailed ||
+                                        !searchState.deduplicateCodes
+                                    if (hasAnyStrongFilter) {
+                                        OutlinedButton(
+                                            onClick = onClearStrongFilters,
+                                            modifier = Modifier
+                                                .padding(top = 4.dp)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("lexicon_clear_filters_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Clear,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Limpar filtros")
+                                        }
+                                    }
                                 }
                             }
                         }

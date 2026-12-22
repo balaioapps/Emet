@@ -17,6 +17,7 @@ import com.example.domain.StrongComparisonCatalog
 import com.example.domain.StrongComparisonTermSnapshot
 import com.example.domain.StrongComparisonUiState
 import com.example.domain.StrongCooccurrenceDisplayItem
+import com.example.domain.StrongFilterEngine
 import com.example.domain.StrongImageInfo
 import com.example.domain.TheologicalAndTskCatalog
 import kotlinx.coroutines.CoroutineScope
@@ -653,6 +654,41 @@ internal class LexiconAndStrongCoordinator(
         refreshLexiconSearch()
     }
 
+    fun updateStrongPosFilter(pos: String) {
+        _lexiconState.update { it.copy(posFilter = pos) }
+        refreshLexiconSearch()
+    }
+
+    fun toggleOnlyTheologicalStrongs() {
+        _lexiconState.update { it.copy(onlyTheological = !it.onlyTheological) }
+        refreshLexiconSearch()
+    }
+
+    fun toggleOnlyDetailedStrongs() {
+        _lexiconState.update { it.copy(onlyDetailed = !it.onlyDetailed) }
+        refreshLexiconSearch()
+    }
+
+    fun toggleDeduplicateStrongCodes() {
+        _lexiconState.update { it.copy(deduplicateCodes = !it.deduplicateCodes) }
+        refreshLexiconSearch()
+    }
+
+    fun clearStrongFilters() {
+        _lexiconState.update {
+            it.copy(
+                query = "",
+                languageFilter = "ALL",
+                onlyFavoriteStrongs = false,
+                posFilter = "ALL",
+                onlyTheological = false,
+                onlyDetailed = false,
+                deduplicateCodes = true
+            )
+        }
+        refreshLexiconSearch()
+    }
+
     fun updateTheologicalCategoryFilter(category: String) {
         _lexiconState.update { it.copy(theologicalCategoryFilter = category) }
         refreshLexiconSearch()
@@ -695,18 +731,19 @@ internal class LexiconAndStrongCoordinator(
                     } else {
                         emptyList()
                     }
-                    val raw = (showcaseBonus + dbResults).distinctBy { EmetRepository.canonicalStrongCode(it.code) }
-                    val byLang = when (st.languageFilter) {
-                        "HEBREW" -> raw.filter { it.language == "HEBREW" }
-                        "GREEK" -> raw.filter { it.language == "GREEK" }
-                        else -> raw
-                    }
+                    val raw = (showcaseBonus + dbResults)
                     val favCodes = favoriteStrongCodesProvider()
-                    val filtered = if (st.onlyFavoriteStrongs) {
-                        byLang.filter { EmetRepository.canonicalStrongCode(it.code) in favCodes }
-                    } else {
-                        byLang
-                    }
+                    val filtered = StrongFilterEngine.applyFilters(
+                        entries = raw,
+                        query = trimmedQuery,
+                        languageFilter = st.languageFilter,
+                        onlyFavorites = st.onlyFavoriteStrongs,
+                        favoriteCodes = favCodes,
+                        posFilter = st.posFilter,
+                        onlyTheological = st.onlyTheological,
+                        onlyDetailed = st.onlyDetailed,
+                        deduplicateCodes = st.deduplicateCodes
+                    )
                     _lexiconState.value = _lexiconState.value.copy(strongResults = filtered)
 
                     val englishBatch = filtered

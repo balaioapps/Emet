@@ -1363,6 +1363,11 @@ private fun LexiconRouteSlot(
         onToggleIgnorePunctuation = viewModel::toggleIgnorePunctuation,
         onLanguageFilterChange = viewModel::updateLexiconLanguageFilter,
         onToggleOnlyFavoriteStrongs = viewModel::toggleOnlyFavoriteStrongs,
+        onPosFilterChange = viewModel::updateStrongPosFilter,
+        onToggleOnlyTheologicalStrongs = viewModel::toggleOnlyTheologicalStrongs,
+        onToggleOnlyDetailedStrongs = viewModel::toggleOnlyDetailedStrongs,
+        onToggleDeduplicateStrongCodes = viewModel::toggleDeduplicateStrongCodes,
+        onClearStrongFilters = viewModel::clearStrongFilters,
         onToggleFavoriteStrong = viewModel::toggleFavoriteStrong,
         onTheologicalCategoryChange = viewModel::updateTheologicalCategoryFilter,
         onSelectStrong = { code -> viewModel.inspectStrongCode(code, pushToTrail = false) },
@@ -1747,6 +1752,7 @@ private fun ChapterComparatorOverlay(
         booksById = booksById,
         outlines = allOutlines,
         onToggleTranslation = viewModel::toggleComparatorTranslation,
+        onApplyPreset = viewModel::applyComparatorPreset,
         onToggleHighlightDiffs = viewModel::toggleComparatorDiffHighlight,
         onShareVerseWhatsApp = { verse, transName ->
             val msg = VerseShareFormatter.formatForWhatsApp(

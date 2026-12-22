@@ -799,6 +799,25 @@ interface EmetDao {
     @Query("DELETE FROM cross_references")
     suspend fun deleteAllCrossReferences()
 
+    @Query(
+        """
+        DELETE FROM verse_commentaries
+        WHERE source IN ('Guia Devocional de Capítulo', 'Guia Exegético de Capítulo')
+           OR content LIKE '1. Contexto e Tema Central (%'
+           OR content LIKE '1. Exegese Histórico-Gramatical (%'
+        """
+    )
+    suspend fun deleteBundledTemplateCommentaries()
+
+    @Query(
+        """
+        DELETE FROM cross_references
+        WHERE category LIKE 'Referência Temática · %'
+           OR category LIKE 'TSK · %'
+        """
+    )
+    suspend fun deleteBundledTemplateCrossReferences()
+
     @Query("DELETE FROM interlinear_words")
     suspend fun deleteAllInterlinearWords()
 

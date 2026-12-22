@@ -421,7 +421,9 @@ object TheologicalAndTskCatalog {
     )
 
     val dictionaryEntries: List<TheologicalDictionaryEntry> =
-        coreDictionaryEntries + ExpandedTheologicalCatalog.extraDictionaryEntries
+        coreDictionaryEntries +
+            ExpandedTheologicalCatalog.extraDictionaryEntries +
+            SupplementaryTheologicalCatalog.entries
 
     fun searchDictionary(query: String, categoryFilter: String = "Todos"): List<TheologicalDictionaryEntry> {
         val base = if (categoryFilter == "Todos") {
@@ -454,10 +456,23 @@ object TheologicalAndTskCatalog {
         dbCrossRefs: List<CrossReference>
     ): List<CrossReference> {
         val combined = mutableListOf<CrossReference>()
-        combined.addAll(dbCrossRefs)
+        val existingTargets = mutableSetOf("$bookId:$chapter:$verse")
 
-        val existingTargets = combined.map { "${it.toBookId}:${it.toChapter}:${it.toVerse}" }.toMutableSet()
-        existingTargets.add("$bookId:$chapter:$verse")
+        // 1. Citações diretas AT ↔ NT e paralelos sinóticos reais (prioridade máxima)
+        for (cit in BiblicalCitationsCatalog.findCitationsForVerse(bookId, chapter, verse)) {
+            val key = "${cit.toBookId}:${cit.toChapter}:${cit.toVerse}"
+            if (existingTargets.add(key)) {
+                combined.add(cit)
+            }
+        }
+
+        // 2. Referências cruzadas reais vindas do banco local / módulos baixados
+        for (ref in dbCrossRefs) {
+            val key = "${ref.toBookId}:${ref.toChapter}:${ref.toVerse}"
+            if (existingTargets.add(key)) {
+                combined.add(ref)
+            }
+        }
 
         fun addCandidate(toBook: Int, toCh: Int, toV: Int, category: String, note: String) {
             val key = "$toBook:$toCh:$toV"
@@ -524,7 +539,7 @@ object TheologicalAndTskCatalog {
                     addCandidate(42, 24, 27, "TSK • Hermenêutica Cristocêntrica", "E, começando por Moisés, discorrendo por todos os Profetas, expunha-lhes o que a seu respeito constava em todas as Escrituras.")
                 }
                 in 6..17 -> {
-                    addCandidate(7, 1, 8, "TSK • Meditação na Lei", "Não cesses de falar deste Livro da Lei; antes, medita nele dia e noite, para que tenhas cuidado de fazer segundo tudo quanto nele está escrito.")
+                    addCandidate(6, 1, 8, "TSK • Meditação na Lei", "Não cesses de falar deste Livro da Lei; antes, medita nele dia e noite, para que tenhas cuidado de fazer segundo tudo quanto nele está escrito.")
                     addCandidate(10, 7, 16, "TSK • Aliança Davídica", "Porém a tua casa e o teu reino serão firmados para sempre diante de ti; o teu trono será estabelecido para sempre.")
                     addCandidate(45, 15, 4, "TSK • Ensino Pedagógico do AT", "Pois tudo quanto, outrora, foi escrito para o nosso ensino foi escrito, a fim de que, pela paciência e pela consolação das Escrituras, tenhamos esperança.")
                 }

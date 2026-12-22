@@ -4,9 +4,13 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import com.example.data.model.InterlinearWord
 import com.example.data.model.StrongEntry
+import com.example.data.repository.EmetRepository
+import com.example.domain.BiblicalCitationsCatalog
 import com.example.domain.GrammarCategory
 import com.example.domain.InterlinearGrammarColors
 import com.example.domain.MorphologyDecoder
+import com.example.domain.StrongFilterEngine
+import com.example.domain.StrongPosFilter
 import com.example.domain.TheologicalAndTskCatalog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -390,7 +394,7 @@ class InterlinearEnhancementsUnitTest {
         assertEquals("e por suas pisaduras", spotChecks["23:53:5:9"])
         assertEquals("rugirá", spotChecks["30:1:2:4"])
         assertEquals("sua voz", spotChecks["30:1:2:7"])
-        assertEquals("e murchar", spotChecks["30:1:2:11"])
+        assertEquals("e murchará", spotChecks["30:1:2:11"])
         assertEquals("acaso andarão?", spotChecks["30:3:3:1"])
         assertEquals("combinem", spotChecks["30:3:3:6"])
         assertEquals("rugirá", spotChecks["30:3:4:1"])
@@ -511,27 +515,208 @@ class InterlinearEnhancementsUnitTest {
         assertTrue(strongLines.none { val c = it.split('\t'); '`' in c[4] || '`' in c[5] })
         assertTrue(strongLines.none { it.startsWith("H9014\t") && it.split('\t')[3].isBlank() })
 
-        // 8. Commentaries & CrossRefs honestly relabeled
-        val commLines = readGzipLines("commentaries_ptbr.tsv.gz")
-        assertEquals(2378, commLines.size)
-        assertTrue(commLines.none { it.contains("Matthew Henry (Versículo a Versículo)") })
-        assertTrue(commLines.none { it.contains("Jamieson-Fausset-Brown (Versículo a Versículo)") })
-        val refLines = readGzipLines("tsk_crossrefs_ptbr.tsv.gz")
-        assertEquals(3567, refLines.size)
-        assertTrue(refLines.none { it.contains("\tTSK · ") })
-        assertTrue(refLines.all { it.contains("\tReferência Temática · ") })
+        // 8. Template study files removed; real Aquifer / Tyndale notes preserved
+        assertFalse(java.io.File(baseDir, "commentaries_ptbr.tsv.gz").exists())
+        assertFalse(java.io.File(baseDir, "tsk_crossrefs_ptbr.tsv.gz").exists())
+        val aquiferLines = readGzipLines("aquifer_study_notes_ptbr.tsv.gz")
+        assertEquals(16921, aquiferLines.size)
 
-        // 9. Interlinear: 0 backticks, 0 underneath, 0 colon, 0 que o qual, 0 o rainha
+        // 9. Strong: 0 bare generic POS shortDefs and classic entries enriched
+        val barePos = setOf(
+            "adjetivo", "substantivo feminino", "substantivo masculino",
+            "substantivo neutro", "verbo", "advérbio", "adverbio"
+        )
+        val strongByCode = mutableMapOf<String, String>()
+        var barePosCount = 0
+        strongLines.forEach { line ->
+            val c = line.split('\t')
+            if (c.size >= 5) {
+                val sd = c[4].trim()
+                if (sd.lowercase() in barePos) barePosCount++
+                strongByCode[c[0]] = sd
+            }
+        }
+        assertEquals(0, barePosCount)
+        assertEquals("És, tu és (forma de eimí)", strongByCode["G1488"])
+        assertEquals("É, está (forma de eimí)", strongByCode["G2076"])
+        assertEquals("Melhor, superior, mais excelente", strongByCode["G2909"])
+        assertEquals("Manso, humilde, gentil", strongByCode["G4239"])
+        assertEquals("Seiscentos e sessenta e seis (666)", strongByCode["G5516"])
+        assertEquals("Murmurador, mexeriqueiro, caluniador", strongByCode["H5372"])
+
+        // Strong: 0 English remnants & 0 diverging canonical duplicate pairs
+        assertEquals(strongByCode["G0239"], strongByCode["G239"])
+        assertEquals(strongByCode["G0687"], strongByCode["G687"])
+        assertEquals(strongByCode["G0848"], strongByCode["G848"])
+        assertEquals(strongByCode["G0933"], strongByCode["G933"])
+        assertFalse(strongByCode["G8498"]!!.contains("entirely", ignoreCase = true))
+        assertFalse(strongByCode["G9026"]!!.contains("root", ignoreCase = true))
+        assertFalse(strongByCode["G6846"]!!.contains("entirely", ignoreCase = true))
+        assertFalse(strongByCode["G8497"]!!.contains("purple", ignoreCase = true))
+
+        val strongGroupedByCanon = strongLines.map { it.split('\t') }
+            .filter { it.size >= 6 }
+            .groupBy { EmetRepository.canonicalStrongCode(it[0]) }
+        val divergingStrongPairs = strongGroupedByCanon.values.count { grp ->
+            grp.size > 1 && (grp.map { it[4] }.toSet().size > 1 || grp.map { it[5] }.toSet().size > 1)
+        }
+        assertEquals(0, divergingStrongPairs)
+
+        // 10. Interlinear: 0 backticks, 0 underneath, 0 colon, 0 que o qual, 0 o rainha + pass 1 & pass 2 conjugated AT/NT spot checks
+        val conjChecks = mutableMapOf<String, String>()
+        val targetConjKeys = setOf(
+            "1:1:4:7", "1:1:11:3", "1:1:22:6", "1:1:26:3", "1:2:2:7", "1:2:15:1", "1:2:17:6",
+            "40:1:20:17", "40:1:22:6", "40:1:24:8", "40:1:24:16",
+            "40:2:5:11", "40:2:6:16", "40:2:8:8", "40:2:8:21", "40:2:9:6", "40:2:9:20", "40:3:12:9", "40:4:6:27"
+        )
         for (bookId in 1..66) {
             val lines = readGzipLines("interlinear_books/book_$bookId.tsv.gz")
             lines.forEach { line ->
-                val g = line.split('\t')[9]
+                val c = line.split('\t')
+                val g = c[9]
                 assertFalse("Crase residual em livro $bookId: $g", '`' in g)
                 assertFalse("Inglês 'underneath' em livro $bookId: $g", g.contains("underneath", ignoreCase = true))
+                assertFalse("Inglês 'bem news' em livro $bookId: $g", g.contains("bem news", ignoreCase = true))
                 assertFalse("':' residual em livro $bookId: $g", ':' in g)
                 assertFalse("'que o qual' em livro $bookId: $g", g.contains("que o qual", ignoreCase = true))
                 assertFalse("'o rainha' em livro $bookId: $g", g.contains("o rainha", ignoreCase = true))
+                val key = "${c[0]}:${c[1]}:${c[2]}:${c[3]}"
+                if (key in targetConjKeys) conjChecks[key] = g
             }
         }
+        assertEquals("e separou", conjChecks["1:1:4:7"])
+        assertEquals("brote", conjChecks["1:1:11:3"])
+        assertEquals("e multiplicai", conjChecks["1:1:22:6"])
+        assertEquals("faremos", conjChecks["1:1:26:3"])
+        assertEquals("fez", conjChecks["1:2:2:7"])
+        assertEquals("e tomou", conjChecks["1:2:15:1"])
+        assertEquals("comerás", conjChecks["1:2:17:6"])
+        assertEquals("temas", conjChecks["40:1:20:17"])
+        assertEquals("seja cumprido", conjChecks["40:1:22:6"])
+        assertEquals("fez", conjChecks["40:1:24:8"])
+        assertEquals("recebeu", conjChecks["40:1:24:16"])
+        assertEquals("foi escrito", conjChecks["40:2:5:11"])
+        assertEquals("sairá", conjChecks["40:2:6:16"])
+        assertEquals("descobri", conjChecks["40:2:8:8"])
+        assertEquals("adore", conjChecks["40:2:8:21"])
+        assertEquals("viajaram", conjChecks["40:2:9:6"])
+        assertEquals("permaneceu em pé", conjChecks["40:2:9:20"])
+        assertEquals("limpará", conjChecks["40:3:12:9"])
+        assertEquals("firas", conjChecks["40:4:6:27"])
+    }
+
+    @Test
+    fun theologicalCatalogAndBidirectionalCitationsAreVerified() {
+        val baseDir = listOf(
+            java.io.File("src/main/assets/estudos_ptbr"),
+            java.io.File("app/src/main/assets/estudos_ptbr")
+        ).firstOrNull { it.isDirectory }
+        assertNotNull(baseDir)
+
+        val kjfKeys = java.util.zip.GZIPInputStream(java.io.File(baseDir!!, "kjf_bible_ptbr.tsv.gz").inputStream())
+            .bufferedReader(Charsets.UTF_8)
+            .useLines { lines ->
+                lines.map { line ->
+                    val c = line.split('\t')
+                    "${c[0]}:${c[1]}:${c[2]}"
+                }.toSet()
+            }
+
+        // 1. 100 unique theological dictionary entries with valid categories and real verse links
+        val entries = TheologicalAndTskCatalog.dictionaryEntries
+        assertEquals(100, entries.size)
+        assertEquals(100, entries.map { it.id }.toSet().size)
+        val validCategories = TheologicalAndTskCatalog.categories.toSet()
+        for (entry in entries) {
+            assertTrue("Categoria inválida em ${entry.id}: ${entry.category}", entry.category in validCategories)
+            assertTrue("Sem Strong em ${entry.id}", entry.strongCodes.isNotEmpty())
+            for (p in entry.keyPassages) {
+                val refKey = "${p.bookId}:${p.chapter}:${p.verse}"
+                assertTrue("Passagem inexistente na KJF ($refKey) em ${entry.id}", refKey in kjfKeys)
+            }
+        }
+
+        // 2. Every bidirectional citation pair exists in KJF and resolves in both directions
+        assertTrue(BiblicalCitationsCatalog.pairs.size >= 110)
+        for (pair in BiblicalCitationsCatalog.pairs) {
+            val srcKey = "${pair.sourceBookId}:${pair.sourceChapter}:${pair.sourceVerse}"
+            val dstKey = "${pair.targetBookId}:${pair.targetChapter}:${pair.targetVerse}"
+            assertTrue("Origem inexistente na KJF: $srcKey", srcKey in kjfKeys)
+            assertTrue("Destino inexistente na KJF: $dstKey", dstKey in kjfKeys)
+        }
+
+        // 3. Priority & bidirectionality in resolveTskCrossReferencesForVerse
+        val isa53Refs = TheologicalAndTskCatalog.resolveTskCrossReferencesForVerse(23, 53, 5, "", emptyList())
+        assertTrue(isa53Refs.first().toBookId == 60 && isa53Refs.first().toChapter == 2 && isa53Refs.first().toVerse == 24)
+        val pet2Refs = TheologicalAndTskCatalog.resolveTskCrossReferencesForVerse(60, 2, 24, "", emptyList())
+        assertTrue(pet2Refs.any { it.toBookId == 23 && it.toChapter == 53 && it.toVerse == 5 })
+
+        val ps110Refs = TheologicalAndTskCatalog.resolveTskCrossReferencesForVerse(19, 110, 1, "", emptyList())
+        assertTrue(ps110Refs.any { it.toBookId == 40 && it.toChapter == 22 && it.toVerse == 44 })
+        assertTrue(ps110Refs.any { it.toBookId == 58 && it.toChapter == 1 && it.toVerse == 13 })
+
+        // 4. Historical book fallback points to Josue 1:8 (bookId = 6), never Juizes 1:8 (bookId = 7)
+        val histFallback = TheologicalAndTskCatalog.resolveTskCrossReferencesForVerse(8, 2, 4, "texto neutro", emptyList())
+        assertTrue(histFallback.any { it.toBookId == 6 && it.toChapter == 1 && it.toVerse == 8 })
+        assertTrue(histFallback.none { it.toBookId == 7 && it.toChapter == 1 && it.toVerse == 8 })
+    }
+
+    @Test
+    fun strongFilterEngineDeduplicatesFiltersAndRanksCorrectly() {
+        val unpadded = StrongEntry(
+            code = "G26", language = "GREEK", lemma = "ἀγάπη", transliteration = "agape",
+            pronunciation = "", shortDef = "Amor", detailedDef = "", etymology = "", usageSummary = ""
+        )
+        val padded = StrongEntry(
+            code = "G0026", language = "GREEK", lemma = "ἀγάπη", transliteration = "agapē",
+            pronunciation = "", shortDef = "Amor, caridade (substantivo)",
+            detailedDef = "Amor pactual, abnegado e sacrificial demonstrado por Deus em Cristo aos crentes.",
+            etymology = "", usageSummary = "substantivo feminino",
+            bdbThayerDef = "Thayer: amor divino e fraternal."
+        )
+        val verbEntry = StrongEntry(
+            code = "G0025", language = "GREEK", lemma = "ἀγαπάω", transliteration = "agapaō",
+            pronunciation = "", shortDef = "Amar (verbo)", detailedDef = "Ação de amar com fidelidade.",
+            etymology = "", usageSummary = "verbo"
+        )
+
+        val deduped = StrongFilterEngine.applyFilters(
+            entries = listOf(unpadded, padded, verbEntry),
+            query = "G26",
+            languageFilter = "GREEK",
+            onlyFavorites = false,
+            favoriteCodes = emptySet(),
+            posFilter = StrongPosFilter.ALL.id,
+            onlyTheological = false,
+            onlyDetailed = false,
+            deduplicateCodes = true
+        )
+        assertEquals(listOf("G0026", "G0025"), deduped.map { it.code })
+
+        val verbsOnly = StrongFilterEngine.applyFilters(
+            entries = listOf(padded, verbEntry),
+            query = "",
+            languageFilter = "ALL",
+            onlyFavorites = false,
+            favoriteCodes = emptySet(),
+            posFilter = StrongPosFilter.VERB.id,
+            onlyTheological = false,
+            onlyDetailed = false,
+            deduplicateCodes = true
+        )
+        assertEquals(listOf("G0025"), verbsOnly.map { it.code })
+
+        val detailedOnly = StrongFilterEngine.applyFilters(
+            entries = listOf(unpadded, padded, verbEntry),
+            query = "",
+            languageFilter = "ALL",
+            onlyFavorites = false,
+            favoriteCodes = emptySet(),
+            posFilter = StrongPosFilter.ALL.id,
+            onlyTheological = true,
+            onlyDetailed = true,
+            deduplicateCodes = true
+        )
+        assertEquals(listOf("G0026"), detailedOnly.map { it.code })
     }
 }

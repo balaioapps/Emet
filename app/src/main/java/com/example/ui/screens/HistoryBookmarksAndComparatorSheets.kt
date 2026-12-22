@@ -352,6 +352,7 @@ fun ChapterComparatorModal(
     booksById: Map<Int, BibleBook>,
     outlines: List<OutlineWithTopics>,
     onToggleTranslation: (String) -> Unit,
+    onApplyPreset: (List<String>) -> Unit = {},
     onToggleHighlightDiffs: () -> Unit,
     onShareVerseWhatsApp: (BibleVerse, String) -> Unit,
     onCopyVerse: (BibleVerse, String) -> Unit,
@@ -363,10 +364,19 @@ fun ChapterComparatorModal(
     val relevantTranslations = remember(translations, isOldTestament) {
         translations.filter { t ->
             if (!t.isOriginal) true
-            else if (t.id == "wlc_hebrew") isOldTestament
-            else if (t.id == "sblgnt_greek") !isOldTestament
+            else if (t.id == com.example.data.local.EmetSeedCatalog.WLC_ID) isOldTestament
+            else if (t.id == com.example.data.local.EmetSeedCatalog.SBLGNT_ID) !isOldTestament
             else true
         }
+    }
+    val translationsById = remember(translations) { translations.associateBy { it.id } }
+    val comparatorPresets = remember(relevantTranslations) {
+        val availableIds = relevantTranslations.map { it.id }.toSet()
+        listOf(
+            Triple("literal", "Literal · KJF + ARA", listOf("KJF", "ARA")),
+            Triple("equilibrio", "Equilíbrio · KJF + NVI", listOf("KJF", "NVI")),
+            Triple("dinamica", "Dinâmica · NVI + NTLH + NVT", listOf("NVI", "NTLH", "NVT"))
+        ).filter { (_, _, ids) -> ids.all { it in availableIds } }
     }
     var pendingSendVerse by remember { mutableStateOf<Pair<Int, List<VerseVersionComparison>>?>(null) }
 
@@ -426,6 +436,25 @@ fun ChapterComparatorModal(
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = "Fechar comparador")
+                }
+            }
+
+            // Quick Presets Row
+            if (comparatorPresets.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(comparatorPresets, key = { (id, _, _) -> "preset_$id" }) { (id, label, presetIds) ->
+                        val isPresetActive = state.selectedTranslationIds.toSet() == presetIds.toSet()
+                        FilterChip(
+                            selected = isPresetActive,
+                            onClick = { onApplyPreset(presetIds) },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                            ),
+                            modifier = Modifier.testTag("comparator_preset_$id")
+                        )
+                    }
                 }
             }
 
@@ -587,6 +616,27 @@ fun ChapterComparatorModal(
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
+                                    }
+                                }
+
+                                val presentIds = versions.map { it.translation.id }.toSet()
+                                val missingNames = state.selectedTranslationIds
+                                    .filter { it !in presentIds }
+                                    .mapNotNull { translationsById[it]?.shortName }
+                                if (missingNames.isNotEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("comparator_missing_notice_$verseNum")
+                                    ) {
+                                        Text(
+                                            text = "Sem texto em: ${missingNames.joinToString(", ")} (diferença de versificação)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
                                     }
                                 }
 

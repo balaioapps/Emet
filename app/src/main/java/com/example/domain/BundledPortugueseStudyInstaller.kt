@@ -47,24 +47,23 @@ data class BundledBiblesIndexProgress(
  * - `bibles/<versao>_bible_ptbr.tsv.gz`: Todas as demais 9 Bíblias completas em PT-BR (NVI, NVT, ARA, ARC, ACF, KJA, NAA, NTLH, AA)
  * - `originals_verses_ptbr.tsv.gz`: Todos os 39 livros do Antigo Testamento Hebraico (WLC, 23.261 versículos) e todos os 27 livros do Novo Testamento Grego (SBLGNT, 7.949 versículos)
  * - `interlinear_books/book_1.tsv.gz` .. `book_66.tsv.gz`: Interlinear palavra por palavra dos 66 livros (447.379 palavras) com glosas 100% em português, códigos Strong e morfologia
- * - `strong_lexicon_ptbr.tsv.gz`: Todos os verbetes Strong Hebraico (H1..H8674) e Grego (G1..G5624) já traduzidos para o português
- * - `commentaries_ptbr.tsv.gz`: Comentários exegéticos versículo a versículo (Matthew Henry & Jamieson-Fausset-Brown) em português
- * - `tsk_crossrefs_ptbr.tsv.gz`: Referências cruzadas temáticas (TSK) em português
+ * - `strong_lexicon_ptbr.tsv.gz`: Todos os verbetes Strong Hebraico (H1..H8674) e Grego (G1..G5624) em português
+ * - `aquifer_study_notes_ptbr.tsv.gz`: 16.921 notas de estudo versículo a versículo e perícopes Aquifer / Tyndale (PT-BR, CC BY-SA 4.0)
  */
 object BundledPortugueseStudyInstaller {
 
     private const val PREFS_NAME = "emet_bundled_pt_studies_prefs"
     private const val KEY_INSTALLED_VERSION = "bundled_pt_studies_version"
     private const val KEY_WIPED_FOR_VERSION = "wiped_for_version"
-    private const val KEY_COMPLETED_INTERLINEAR_BOOKS = "completed_interlinear_books_v8"
+    private const val KEY_COMPLETED_INTERLINEAR_BOOKS = "completed_interlinear_books_v10"
     private const val KEY_COMPLETED_BUNDLED_BIBLES = "completed_bundled_bibles_v2"
     private const val KEY_AQUIFER_NOTES_VERSION = "aquifer_study_notes_version"
     private const val KEY_STRONG_CLEAN_VERSION = "bundled_strong_clean_version"
     private const val KEY_INTERLINEAR_CLEAN_VERSION = "bundled_interlinear_clean_version"
-    private const val CURRENT_BUNDLED_VERSION = 8
+    private const val CURRENT_BUNDLED_VERSION = 10
     private const val CURRENT_AQUIFER_NOTES_VERSION = 1
-    private const val CURRENT_STRONG_CLEAN_VERSION = 5
-    private const val CURRENT_INTERLINEAR_CLEAN_VERSION = 6
+    private const val CURRENT_STRONG_CLEAN_VERSION = 7
+    private const val CURRENT_INTERLINEAR_CLEAN_VERSION = 8
     private const val AQUIFER_SOURCE_NAME = "Aquifer / Tyndale (PT-BR)"
     private const val TAG = "EmetBundledInstaller"
 
@@ -74,9 +73,7 @@ object BundledPortugueseStudyInstaller {
     private const val ORIGINALS_VERSES_ASSET = "$ASSET_DIR/originals_verses_ptbr.tsv.gz"
     private const val INTERLINEAR_BOOKS_DIR = "$ASSET_DIR/interlinear_books"
     private const val STRONG_ASSET = "$ASSET_DIR/strong_lexicon_ptbr.tsv.gz"
-    private const val COMMENTARIES_ASSET = "$ASSET_DIR/commentaries_ptbr.tsv.gz"
     private const val AQUIFER_STUDY_NOTES_ASSET = "$ASSET_DIR/aquifer_study_notes_ptbr.tsv.gz"
-    private const val CROSSREFS_ASSET = "$ASSET_DIR/tsk_crossrefs_ptbr.tsv.gz"
 
     val bundledExtraBibles: List<BundledBibleSpec> = listOf(
         BundledBibleSpec("NVI", "NVI", "Nova Versão Internacional (NVI)", "$BIBLES_ASSET_DIR/nvi_bible_ptbr.tsv.gz"),
@@ -113,9 +110,6 @@ object BundledPortugueseStudyInstaller {
     fun getBundledCompletedStudyIds(): Set<String> = bundledBibleIds + setOf(
         "LEX_HEB_FULL",
         "LEX_GRK_FULL",
-        "TSK_XREF_FULL",
-        "COMM_MATTHEW_HENRY",
-        "COMM_JFB",
         EmetSeedCatalog.SBLGNT_ID,
         EmetSeedCatalog.WLC_ID
     )
@@ -250,8 +244,6 @@ object BundledPortugueseStudyInstaller {
         val wlcCount = dao.countVersesForTranslation(EmetSeedCatalog.WLC_ID)
         val sblgntCount = dao.countVersesForTranslation(EmetSeedCatalog.SBLGNT_ID)
         val strongCount = dao.countStrongEntries()
-        val commentaryCount = dao.countCommentaries()
-        val crossRefCount = dao.countCrossReferences()
 
         // 1. Garante imediatamente o Interlinear do livro atual do leitor (+ Gênesis, Salmos e João) em transação atômica
         val immediateBooks = listOf(priorityBookId.coerceIn(1, 66), 1, 43, 19).distinct()
@@ -285,11 +277,10 @@ object BundledPortugueseStudyInstaller {
             true
         }
 
-        // 5. Substitui comentários em inglês pelos comentários exegéticos 100% em português
-        val commentariesReady = if (needsFullReplace || commentaryCount < 1_000) {
-            installBundledCommentaries(appCtx, dao) > 0
-        } else {
-            true
+        // 5. Remove guias de capítulo genéricos antigos e preserva apenas notas reais Aquifer / Tyndale e módulos baixados
+        if (needsFullReplace) {
+            dao.deleteBundledTemplateCommentaries()
+            dao.deleteBundledTemplateCrossReferences()
         }
 
         // 5.5 Instala as 16.921 notas de estudo versículo a versículo Aquifer / Tyndale (PT-BR, CC BY-SA 4.0)
@@ -299,20 +290,17 @@ object BundledPortugueseStudyInstaller {
         } else {
             0
         }
-        if (needsFullReplace || installedAquiferVersion < CURRENT_AQUIFER_NOTES_VERSION || aquiferCount < 15_000) {
-            if (installBundledAquiferStudyNotes(appCtx, dao) > 0) {
+        val aquiferReady = if (needsFullReplace || installedAquiferVersion < CURRENT_AQUIFER_NOTES_VERSION || aquiferCount < 15_000) {
+            val installedCount = installBundledAquiferStudyNotes(appCtx, dao)
+            if (installedCount > 0) {
                 prefs.edit().putInt(KEY_AQUIFER_NOTES_VERSION, CURRENT_AQUIFER_NOTES_VERSION).apply()
             }
-        }
-
-        // 6. Instala as referências cruzadas TSK 100% em português
-        val crossRefsReady = if (needsFullReplace || crossRefCount < 1_000) {
-            installBundledCrossReferences(appCtx, dao) > 0
+            installedCount > 0
         } else {
             true
         }
 
-        if (kjfReady && originalsReady && strongReady && commentariesReady && crossRefsReady) {
+        if (kjfReady && originalsReady && strongReady && aquiferReady) {
             prefs.edit().putInt(KEY_INSTALLED_VERSION, CURRENT_BUNDLED_VERSION).apply()
         }
 
@@ -773,53 +761,6 @@ object BundledPortugueseStudyInstaller {
         return entries.size
     }
 
-    private suspend fun installBundledCommentaries(
-        context: Context,
-        dao: EmetDao
-    ): Int {
-        val items = ArrayList<VerseCommentary>(12_000)
-
-        runCatching {
-            openBundledTsvReader(context, COMMENTARIES_ASSET)?.use { reader ->
-                var line = reader.readLine()
-                while (line != null) {
-                    val cols = line.split('\t')
-                    if (cols.size >= 7) {
-                        val bookId = cols[0].toIntOrNull() ?: 0
-                        val chapter = cols[1].toIntOrNull() ?: 0
-                        val verse = cols[2].toIntOrNull() ?: 0
-                        val source = cols[3].trim()
-                        val type = cols[4].trim()
-                        val title = cols[5].trim()
-                        val content = cols[6].replace("\\n", "\n").trim()
-
-                        if (bookId in 1..66 && chapter > 0 && verse > 0 && content.isNotEmpty()) {
-                            items.add(
-                                VerseCommentary(
-                                    bookId = bookId,
-                                    chapter = chapter,
-                                    verse = verse,
-                                    source = source,
-                                    type = if (type.endsWith("_PT")) type else "${type}_PT",
-                                    title = title,
-                                    content = content
-                                )
-                            )
-                        }
-                    }
-                    line = reader.readLine()
-                }
-            }
-        }.onFailure { err ->
-            android.util.Log.e(TAG, "Erro ao instalar comentários embutidos", err)
-        }
-
-        if (items.isNotEmpty()) {
-            dao.replaceAllCommentaries(items)
-        }
-        return items.size
-    }
-
     private suspend fun installBundledAquiferStudyNotes(
         context: Context,
         dao: EmetDao
@@ -863,55 +804,6 @@ object BundledPortugueseStudyInstaller {
 
         if (items.isNotEmpty()) {
             dao.replaceCommentariesForSource(AQUIFER_SOURCE_NAME, items)
-        }
-        return items.size
-    }
-
-    private suspend fun installBundledCrossReferences(
-        context: Context,
-        dao: EmetDao
-    ): Int {
-        val items = ArrayList<CrossReference>(20_000)
-
-        runCatching {
-            openBundledTsvReader(context, CROSSREFS_ASSET)?.use { reader ->
-                var line = reader.readLine()
-                while (line != null) {
-                    val cols = line.split('\t')
-                    if (cols.size >= 8) {
-                        val fromBook = cols[0].toIntOrNull() ?: 0
-                        val fromCh = cols[1].toIntOrNull() ?: 0
-                        val fromVs = cols[2].toIntOrNull() ?: 0
-                        val toBook = cols[3].toIntOrNull() ?: 0
-                        val toCh = cols[4].toIntOrNull() ?: 0
-                        val toVs = cols[5].toIntOrNull() ?: 0
-                        val category = cols[6].trim().ifEmpty { "TSK" }
-                        val note = cols[7].trim()
-
-                        if (fromBook in 1..66 && toBook in 1..66 && fromCh > 0 && toCh > 0) {
-                            items.add(
-                                CrossReference(
-                                    fromBookId = fromBook,
-                                    fromChapter = fromCh,
-                                    fromVerse = fromVs,
-                                    toBookId = toBook,
-                                    toChapter = toCh,
-                                    toVerse = toVs,
-                                    category = category,
-                                    note = note
-                                )
-                            )
-                        }
-                    }
-                    line = reader.readLine()
-                }
-            }
-        }.onFailure { err ->
-            android.util.Log.e(TAG, "Erro ao instalar referências TSK embutidas", err)
-        }
-
-        if (items.isNotEmpty()) {
-            dao.replaceAllCrossReferences(items)
         }
         return items.size
     }

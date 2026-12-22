@@ -100,6 +100,10 @@ data class LexiconSearchState(
     val ignorePunctuation: Boolean = true,
     val languageFilter: String = "ALL", // ALL, HEBREW, GREEK
     val onlyFavoriteStrongs: Boolean = false,
+    val posFilter: String = "ALL", // ALL, VERB, NOUN, ADJECTIVE, ADVERB
+    val onlyTheological: Boolean = false,
+    val onlyDetailed: Boolean = false,
+    val deduplicateCodes: Boolean = true,
     val theologicalCategoryFilter: String = "Todos",
     val strongResults: List<StrongEntry> = emptyList(),
     val verseResults: List<BibleVerse> = emptyList(),

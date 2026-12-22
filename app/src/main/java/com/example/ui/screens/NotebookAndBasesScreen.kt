@@ -947,12 +947,16 @@ fun NotebookAndBasesScreen(
                                             desc = "${stats.strongHebrewCount} verbetes de Strong Hebraico e ${stats.strongGreekCount} de Strong Grego integrados com transliteração e definições."
                                         )
                                         ScholarSourceItem(
-                                            title = "Notas de Estudo e Guias de Capítulo (${stats.commentaryCount} registros)",
-                                            desc = "Notas versículo a versículo Aquifer / Tyndale (PT-BR) e guias devocionais e exegéticos por capítulo, além de módulos extras sob demanda."
+                                            title = "Notas de Estudo Aquifer / Tyndale (${stats.commentaryCount} registros)",
+                                            desc = "Notas reais versículo a versículo e por perícope em português (66 livros, CC BY-SA 4.0). Comentários clássicos adicionais podem ser baixados sob demanda."
                                         )
                                         ScholarSourceItem(
-                                            title = "Referências Temáticas (${stats.crossRefCount} referências)",
-                                            desc = "Ligações temáticas entre Antigo e Novo Testamento para navegação rápida entre passagens relacionadas."
+                                            title = "Referências Cruzadas (${stats.crossRefCount} referências)",
+                                            desc = if (stats.crossRefCount > 0) {
+                                                "Referências cruzadas reais instaladas para navegação direta entre passagens paralelas."
+                                            } else {
+                                                "Nenhuma base genérica embutida. Instale módulos reais (como TSK) na seção de downloads quando desejar."
+                                            }
                                         )
                                     }
                                 }

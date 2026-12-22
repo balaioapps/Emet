@@ -1577,8 +1577,8 @@ fun VerseStudyPanelContent(
                 if (commentaries.isEmpty()) {
                     SheetEmptyState(
                         icon = Icons.Rounded.AutoStories,
-                        title = "Sem comentário registrado neste versículo",
-                        subtitle = "Os comentários teológicos completos versículo a versículo instalados (Matthew Henry, Jamieson-Fausset-Brown e módulos extras) aparecem aqui automaticamente em português."
+                        title = "Sem nota de estudo neste versículo",
+                        subtitle = "Este versículo não possui nota Aquifer / Tyndale (PT-BR). Módulos extras de comentário (como Matthew Henry e Jamieson-Fausset-Brown) podem ser baixados na aba de Bases."
                     )
                 } else {
                     val hasUntranslated = remember(commentaries) {

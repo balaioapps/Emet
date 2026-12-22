@@ -984,6 +984,18 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         _comparatorState.update { it.copy(highlightDiffs = !it.highlightDiffs) }
     }
 
+    fun applyComparatorPreset(translationIds: List<String>) {
+        val curr = _comparatorState.value
+        val availableIds = translations.value.map { it.id }.toSet()
+        val valid = translationIds.distinct().filter { it in availableIds }.take(5)
+        if (valid.size < 2) {
+            _snackbarMessage.value = "Este par de traduções não está disponível no momento"
+            return
+        }
+        _comparatorState.update { it.copy(selectedTranslationIds = valid, isLoading = true) }
+        loadComparatorChapterData(curr.bookId, curr.chapter, valid)
+    }
+
     fun closeChapterComparator() {
         _comparatorState.update { it.copy(isOpen = false) }
     }
@@ -1175,6 +1187,11 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleIgnorePunctuation() = lexiconCoordinator.toggleIgnorePunctuation()
     fun updateLexiconLanguageFilter(lang: String) = lexiconCoordinator.updateLexiconLanguageFilter(lang)
     fun toggleOnlyFavoriteStrongs() = lexiconCoordinator.toggleOnlyFavoriteStrongs()
+    fun updateStrongPosFilter(pos: String) = lexiconCoordinator.updateStrongPosFilter(pos)
+    fun toggleOnlyTheologicalStrongs() = lexiconCoordinator.toggleOnlyTheologicalStrongs()
+    fun toggleOnlyDetailedStrongs() = lexiconCoordinator.toggleOnlyDetailedStrongs()
+    fun toggleDeduplicateStrongCodes() = lexiconCoordinator.toggleDeduplicateStrongCodes()
+    fun clearStrongFilters() = lexiconCoordinator.clearStrongFilters()
     fun updateTheologicalCategoryFilter(category: String) = lexiconCoordinator.updateTheologicalCategoryFilter(category)
 
     // Highlights & Notes
