@@ -947,12 +947,12 @@ fun NotebookAndBasesScreen(
                                             desc = "${stats.strongHebrewCount} verbetes de Strong Hebraico e ${stats.strongGreekCount} de Strong Grego integrados com transliteração e definições."
                                         )
                                         ScholarSourceItem(
-                                            title = "Comentários Versículo a Versículo (${stats.commentaryCount} registros)",
-                                            desc = "Matthew Henry, Jamieson-Fausset-Brown, John Gill, Adam Clarke, Keil & Delitzsch e Notas Tyndale traduzidos para o português."
+                                            title = "Notas de Estudo e Guias de Capítulo (${stats.commentaryCount} registros)",
+                                            desc = "Notas versículo a versículo Aquifer / Tyndale (PT-BR) e guias devocionais e exegéticos por capítulo, além de módulos extras sob demanda."
                                         )
                                         ScholarSourceItem(
-                                            title = "Referências Cruzadas TSK (${stats.crossRefCount} referências)",
-                                            desc = "Treasury of Scripture Knowledge completo para navegação direta entre passagens paralelas em toda a Escritura."
+                                            title = "Referências Temáticas (${stats.crossRefCount} referências)",
+                                            desc = "Ligações temáticas entre Antigo e Novo Testamento para navegação rápida entre passagens relacionadas."
                                         )
                                     }
                                 }

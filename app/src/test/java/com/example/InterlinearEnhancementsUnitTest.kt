@@ -301,4 +301,237 @@ class InterlinearEnhancementsUnitTest {
         assertTrue(legend.any { it.first.category == GrammarCategory.NOUN })
         assertTrue(legend.any { it.first.category == GrammarCategory.INTERJECTION })
     }
+
+    @Test
+    fun sanitizedInterlinearAssetsHaveZeroPlaceholdersAndNaturalGlosses() {
+        val assetsDir = listOf(
+            java.io.File("src/main/assets/estudos_ptbr/interlinear_books"),
+            java.io.File("app/src/main/assets/estudos_ptbr/interlinear_books")
+        ).firstOrNull { it.isDirectory }
+        assertNotNull("Diretório de assets interlineares não encontrado", assetsDir)
+
+        var totalRows = 0
+        var emptyGloss = 0
+        var vocabFallback = 0
+        var fazerPron = 0
+        var coracaoFem = 0
+        var umFem = 0
+        var ntMixedEnglish = 0
+        var eleGerouTu = 0
+        var badCols = 0
+        val spotChecks = mutableMapOf<String, String>()
+        val fazerPronRegex = Regex("""\bfazer\s+(eu|tu|ele|ela|eles|elas|nós|vós)\b""", RegexOption.IGNORE_CASE)
+        val coracaoFemRegex = Regex("""\b(sua|minha|tua|nossa|vossa|a|da|na|pela|uma|toda)\s+coração\b""", RegexOption.IGNORE_CASE)
+        val umFemRegex = Regex("""\bum\s+(nação|terra|mulher|cidade|árvore|aliança|bênção)\b""", RegexOption.IGNORE_CASE)
+        val ntMixedEnglishRegex = Regex("""\b(hardness|recovery\s+de\s+sight|pavement|mismatch|navegar\s+straight)\b""", RegexOption.IGNORE_CASE)
+
+        val expectedSpotKeys = setOf(
+            "1:1:1:2", "1:1:2:2", "1:1:2:3", "1:1:2:4", "1:1:2:11",
+            "1:2:6:5", "1:2:9:1", "1:17:20:17",
+            "5:32:18:2",
+            "19:23:1:4", "19:23:2:3", "19:23:2:7",
+            "23:53:5:9",
+            "30:1:2:4", "30:1:2:7", "30:1:2:11",
+            "30:3:3:1", "30:3:3:6", "30:3:4:1", "30:3:4:3",
+            "40:1:1:5", "40:19:8:7",
+            "43:3:16:10", "43:3:16:14", "43:19:13:20",
+            "47:6:14:3"
+        )
+
+        for (bookId in 1..66) {
+            val file = java.io.File(assetsDir!!, "book_$bookId.tsv.gz")
+            assertTrue("Arquivo ausente: ${file.name}", file.isFile)
+            java.util.zip.GZIPInputStream(file.inputStream()).bufferedReader(Charsets.UTF_8).useLines { lines ->
+                lines.forEach { line ->
+                    val cols = line.split('\t')
+                    if (cols.size != 10) {
+                        badCols++
+                        return@forEach
+                    }
+                    totalRows++
+                    val gloss = cols[9].trim()
+                    if (gloss.isEmpty()) emptyGloss++
+                    if (gloss.contains("vocábulo bíblico", ignoreCase = true)) vocabFallback++
+                    if (fazerPronRegex.containsMatchIn(gloss)) fazerPron++
+                    if (coracaoFemRegex.containsMatchIn(gloss)) coracaoFem++
+                    if (umFemRegex.containsMatchIn(gloss)) umFem++
+                    if (ntMixedEnglishRegex.containsMatchIn(gloss)) ntMixedEnglish++
+                    if (gloss.contains("o qual ele gerou tu", ignoreCase = true)) eleGerouTu++
+                    val key = "${cols[0]}:${cols[1]}:${cols[2]}:${cols[3]}"
+                    if (key in expectedSpotKeys) {
+                        spotChecks[key] = gloss
+                    }
+                }
+            }
+        }
+
+        assertEquals(447379, totalRows)
+        assertEquals(0, badCols)
+        assertEquals(0, emptyGloss)
+        assertEquals(0, vocabFallback)
+        assertEquals(0, fazerPron)
+        assertEquals(0, coracaoFem)
+        assertEquals(0, umFem)
+        assertEquals(0, ntMixedEnglish)
+        assertEquals(0, eleGerouTu)
+
+        assertEquals("criou", spotChecks["1:1:1:2"])
+        assertEquals("era", spotChecks["1:1:2:2"])
+        assertEquals("sem forma", spotChecks["1:1:2:3"])
+        assertEquals("e vazia", spotChecks["1:1:2:4"])
+        assertEquals("pairava", spotChecks["1:1:2:11"])
+        assertEquals("e regava", spotChecks["1:2:6:5"])
+        assertEquals("e fez brotar", spotChecks["1:2:9:1"])
+        assertEquals("para uma nação", spotChecks["1:17:20:17"])
+        assertEquals("que te gerou", spotChecks["5:32:18:2"])
+        assertEquals("faltarei", spotChecks["19:23:1:4"])
+        assertEquals("faz-me repousar", spotChecks["19:23:2:3"])
+        assertEquals("me conduz", spotChecks["19:23:2:7"])
+        assertEquals("e por suas pisaduras", spotChecks["23:53:5:9"])
+        assertEquals("rugirá", spotChecks["30:1:2:4"])
+        assertEquals("sua voz", spotChecks["30:1:2:7"])
+        assertEquals("e murchar", spotChecks["30:1:2:11"])
+        assertEquals("acaso andarão?", spotChecks["30:3:3:1"])
+        assertEquals("combinem", spotChecks["30:3:3:6"])
+        assertEquals("rugirá", spotChecks["30:3:4:1"])
+        assertEquals("na floresta", spotChecks["30:3:4:3"])
+        assertEquals("filho", spotChecks["40:1:1:5"])
+        assertEquals("pela dureza de coração", spotChecks["40:19:8:7"])
+        assertEquals("filho", spotChecks["43:3:16:10"])
+        assertEquals("deu", spotChecks["43:3:16:14"])
+        assertEquals("o pavimento de pedras", spotChecks["43:19:13:20"])
+        assertEquals("em jugo desigual", spotChecks["47:6:14:3"])
+    }
+
+    @Test
+    fun strongLexiconHasNoEnglishOnlyFixedEntries() {
+        val strongFile = listOf(
+            java.io.File("src/main/assets/estudos_ptbr/strong_lexicon_ptbr.tsv.gz"),
+            java.io.File("app/src/main/assets/estudos_ptbr/strong_lexicon_ptbr.tsv.gz")
+        ).firstOrNull { it.isFile }
+        assertNotNull("Arquivo strong_lexicon_ptbr.tsv.gz não encontrado", strongFile)
+
+        val fixedEnglish = setOf(
+            "abhor", "weakness", "tear", "plunder", "suffer",
+            "slaughter", "labor", "roar", "hunger", "ponder",
+            "thunder", "repair", "border", "wither", "corner"
+        )
+        var englishOnlyCount = 0
+        var totalEntries = 0
+        java.util.zip.GZIPInputStream(strongFile!!.inputStream()).bufferedReader(Charsets.UTF_8).useLines { lines ->
+            lines.forEach { line ->
+                val cols = line.split('\t')
+                if (cols.size >= 5) {
+                    totalEntries++
+                    if (cols[4].trim().lowercase() in fixedEnglish) {
+                        englishOnlyCount++
+                    }
+                }
+            }
+        }
+        assertEquals(21568, totalEntries)
+        assertEquals(0, englishOnlyCount)
+    }
+
+    @Test
+    fun morphologyDecoderHandlesGentileTagImpersonalVoiceAndDemonstrative() {
+        assertEquals("Nome Próprio", MorphologyDecoder.shortPosLabel("N-NPM-LG"))
+        val impersonal = MorphologyDecoder.decode("V-AQN")
+        assertTrue(impersonal.structuredFields.any { it.second.contains("Impessoal") })
+        val demonstrative = MorphologyDecoder.decode("HTm")
+        assertFalse(demonstrative.tags.any { it.contains("(Eis)") })
+        assertTrue(demonstrative.tags.any { it == "Partícula Demonstrativa" })
+    }
+
+    @Test
+    fun fullDatabaseAuditFixesAreVerified() {
+        val baseDir = listOf(
+            java.io.File("src/main/assets/estudos_ptbr"),
+            java.io.File("app/src/main/assets/estudos_ptbr")
+        ).firstOrNull { it.isDirectory }
+        assertNotNull("Diretório estudos_ptbr não encontrado", baseDir)
+
+        fun readGzipLines(relPath: String): List<String> =
+            java.util.zip.GZIPInputStream(java.io.File(baseDir!!, relPath).inputStream())
+                .bufferedReader(Charsets.UTF_8).use { it.readLines() }
+
+        // 1. KJF: no pipe, no &nbsp;, no double spaces
+        val kjfLines = readGzipLines("kjf_bible_ptbr.tsv.gz")
+        assertEquals(31102, kjfLines.size)
+        assertTrue(kjfLines.none { val t = it.split('\t')[3]; '|' in t || "&nbsp;" in t || "  " in t })
+
+        // 2. KJA: no stray asterisk
+        val kjaLines = readGzipLines("bibles/kja_bible_ptbr.tsv.gz")
+        assertTrue(kjaLines.none { '*' in it.split('\t')[3] })
+
+        // 3. NTLH: no phantom 2Sm chapters > 24 and 0 duplicates
+        val ntlhSeen = mutableSetOf<String>()
+        var ntlhMax2Sm = 0
+        var ntlhDups = 0
+        readGzipLines("bibles/ntlh_bible_ptbr.tsv.gz").forEach { line ->
+            val c = line.split('\t')
+            if (!ntlhSeen.add("${c[0]}:${c[1]}:${c[2]}")) ntlhDups++
+            if (c[0] == "10") ntlhMax2Sm = maxOf(ntlhMax2Sm, c[1].toInt())
+        }
+        assertEquals(24, ntlhMax2Sm)
+        assertEquals(0, ntlhDups)
+
+        // 4. NAA: 0 duplicates and shifted verses restored
+        val naaSeen = mutableSetOf<String>()
+        var naaDups = 0
+        readGzipLines("bibles/naa_bible_ptbr.tsv.gz").forEach { line ->
+            val c = line.split('\t')
+            if (!naaSeen.add("${c[0]}:${c[1]}:${c[2]}")) naaDups++
+        }
+        assertEquals(0, naaDups)
+        assertTrue("10:22:51" in naaSeen)
+        assertTrue("19:110:6" in naaSeen)
+        assertTrue("23:4:5" in naaSeen)
+
+        // 5. NVT: 0 duplicates and Sl 119:130 present
+        val nvtSeen = mutableSetOf<String>()
+        var nvtDups = 0
+        readGzipLines("bibles/nvt_bible_ptbr.tsv.gz").forEach { line ->
+            val c = line.split('\t')
+            if (!nvtSeen.add("${c[0]}:${c[1]}:${c[2]}")) nvtDups++
+        }
+        assertEquals(0, nvtDups)
+        assertTrue("19:119:130" in nvtSeen)
+
+        // 6. Spurgeon: 04-17 and 04-20 translated to PT-BR
+        val spJson = java.util.zip.GZIPInputStream(java.io.File(baseDir!!, "spurgeon_morning_evening_ptbr.json.gz").inputStream())
+            .bufferedReader(Charsets.UTF_8).use { it.readText() }
+        assertFalse(spJson.contains("If you have truly come to Jesus"))
+        assertFalse(spJson.contains("That through death He might destroy"))
+        assertTrue(spJson.contains("Para que pela morte destruísse aquele que tinha o poder da morte"))
+
+        // 7. Strong: 0 'Vocábulo bíblico' and 0 backticks
+        val strongLines = readGzipLines("strong_lexicon_ptbr.tsv.gz")
+        assertTrue(strongLines.none { it.contains("vocábulo bíblico", ignoreCase = true) })
+        assertTrue(strongLines.none { val c = it.split('\t'); '`' in c[4] || '`' in c[5] })
+        assertTrue(strongLines.none { it.startsWith("H9014\t") && it.split('\t')[3].isBlank() })
+
+        // 8. Commentaries & CrossRefs honestly relabeled
+        val commLines = readGzipLines("commentaries_ptbr.tsv.gz")
+        assertEquals(2378, commLines.size)
+        assertTrue(commLines.none { it.contains("Matthew Henry (Versículo a Versículo)") })
+        assertTrue(commLines.none { it.contains("Jamieson-Fausset-Brown (Versículo a Versículo)") })
+        val refLines = readGzipLines("tsk_crossrefs_ptbr.tsv.gz")
+        assertEquals(3567, refLines.size)
+        assertTrue(refLines.none { it.contains("\tTSK · ") })
+        assertTrue(refLines.all { it.contains("\tReferência Temática · ") })
+
+        // 9. Interlinear: 0 backticks, 0 underneath, 0 colon, 0 que o qual, 0 o rainha
+        for (bookId in 1..66) {
+            val lines = readGzipLines("interlinear_books/book_$bookId.tsv.gz")
+            lines.forEach { line ->
+                val g = line.split('\t')[9]
+                assertFalse("Crase residual em livro $bookId: $g", '`' in g)
+                assertFalse("Inglês 'underneath' em livro $bookId: $g", g.contains("underneath", ignoreCase = true))
+                assertFalse("':' residual em livro $bookId: $g", ':' in g)
+                assertFalse("'que o qual' em livro $bookId: $g", g.contains("que o qual", ignoreCase = true))
+                assertFalse("'o rainha' em livro $bookId: $g", g.contains("o rainha", ignoreCase = true))
+            }
+        }
+    }
 }

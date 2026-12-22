@@ -121,7 +121,7 @@ object MorphologyDecoder {
             "V" -> "Verbo"
             "N" -> {
                 val tail = parts.getOrNull(2).orEmpty()
-                if (tail == "P" || tail == "L" || tail == "PG" || parts.getOrNull(1) == "PRI") {
+                if (tail == "P" || tail == "L" || tail == "PG" || tail == "LG" || parts.getOrNull(1) == "PRI") {
                     "Nome Próprio"
                 } else {
                     "Substantivo"
@@ -327,7 +327,7 @@ object MorphologyDecoder {
                         'n' -> "Partícula Negativa"
                         'c' -> "Conjunção / Partícula Condicional"
                         'r' -> if (isAramaic) "Partícula Relativa (דִּי — que/de)" else "Partícula Relativa (אֲשֶׁר — que)"
-                        'm' -> "Partícula Demonstrativa (Eis)"
+                        'm' -> "Partícula Demonstrativa"
                         'j' -> "Interjeição"
                         'i' -> "Partícula Interrogativa"
                         'e' -> "Partícula de Exortação"
@@ -688,7 +688,7 @@ object MorphologyDecoder {
                     'M' -> "Voz Média (O sujeito age em seu próprio interesse/participação)"
                     'P' -> "Voz Passiva (O sujeito recebe a ação)"
                     'D', 'E', 'O', 'N' -> "Voz Média / Depoente (Forma média/passiva com sentido ativo)"
-                    'Q' -> "Voz Impersonal / Ativa"
+                    'Q' -> "Voz Impessoal / Ativa"
                     else -> null
                 }
                 if (voice != null) {

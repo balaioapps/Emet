@@ -1765,7 +1765,7 @@ fun VerseStudyPanelContent(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Referências Cruzadas (TSK · ${filteredTskRefs.size}/${resolvedTskRefs.size})",
+                                text = "Referências Temáticas (${filteredTskRefs.size}/${resolvedTskRefs.size})",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.secondary
                             )

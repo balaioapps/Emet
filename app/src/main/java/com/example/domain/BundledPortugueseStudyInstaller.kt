@@ -56,15 +56,15 @@ object BundledPortugueseStudyInstaller {
     private const val PREFS_NAME = "emet_bundled_pt_studies_prefs"
     private const val KEY_INSTALLED_VERSION = "bundled_pt_studies_version"
     private const val KEY_WIPED_FOR_VERSION = "wiped_for_version"
-    private const val KEY_COMPLETED_INTERLINEAR_BOOKS = "completed_interlinear_books_v7"
-    private const val KEY_COMPLETED_BUNDLED_BIBLES = "completed_bundled_bibles_v1"
+    private const val KEY_COMPLETED_INTERLINEAR_BOOKS = "completed_interlinear_books_v8"
+    private const val KEY_COMPLETED_BUNDLED_BIBLES = "completed_bundled_bibles_v2"
     private const val KEY_AQUIFER_NOTES_VERSION = "aquifer_study_notes_version"
     private const val KEY_STRONG_CLEAN_VERSION = "bundled_strong_clean_version"
     private const val KEY_INTERLINEAR_CLEAN_VERSION = "bundled_interlinear_clean_version"
-    private const val CURRENT_BUNDLED_VERSION = 7
+    private const val CURRENT_BUNDLED_VERSION = 8
     private const val CURRENT_AQUIFER_NOTES_VERSION = 1
-    private const val CURRENT_STRONG_CLEAN_VERSION = 3
-    private const val CURRENT_INTERLINEAR_CLEAN_VERSION = 3
+    private const val CURRENT_STRONG_CLEAN_VERSION = 5
+    private const val CURRENT_INTERLINEAR_CLEAN_VERSION = 6
     private const val AQUIFER_SOURCE_NAME = "Aquifer / Tyndale (PT-BR)"
     private const val TAG = "EmetBundledInstaller"
 
@@ -323,12 +323,12 @@ object BundledPortugueseStudyInstaller {
         val placeholderMeta = mutableListOf<BibleTranslation>()
         for (spec in bundledExtraBibles) {
             val existing = existingById[spec.id]
-            val actualCount = if (existing != null && (existing.verseCount >= 28_000 || spec.id in persistedCompletedBibles)) {
+            val actualCount = if (existing != null && spec.id in persistedCompletedBibles) {
                 dao.countVersesForTranslation(spec.id)
             } else {
                 0
             }
-            if (actualCount >= 28_000) {
+            if (spec.id in persistedCompletedBibles && actualCount >= 28_000) {
                 saveCompletedBundledBibleToPrefs(prefs, spec.id)
             } else if (existing == null) {
                 placeholderMeta.add(
@@ -419,7 +419,9 @@ object BundledPortugueseStudyInstaller {
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         priorityBibleOverride.set(norm)
 
-        if (dao.countVersesForTranslation(norm) >= 28_000) {
+        val alreadyUpToDate = norm in loadCompletedBundledBiblesFromPrefs(prefs) &&
+            dao.countVersesForTranslation(norm) >= 28_000
+        if (alreadyUpToDate) {
             saveCompletedBundledBibleToPrefs(prefs, norm)
             return@withContext true
         }
@@ -436,7 +438,7 @@ object BundledPortugueseStudyInstaller {
 
         bibleInstallMutex.withLock {
             if (norm in installedBundledBibles) return@withLock
-            if (dao.countVersesForTranslation(norm) >= 28_000) {
+            if (norm in loadCompletedBundledBiblesFromPrefs(prefs) && dao.countVersesForTranslation(norm) >= 28_000) {
                 saveCompletedBundledBibleToPrefs(prefs, norm)
                 return@withLock
             }

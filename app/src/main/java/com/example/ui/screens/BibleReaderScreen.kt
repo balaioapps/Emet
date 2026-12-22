@@ -3324,21 +3324,24 @@ private fun CleanReadingVerseRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    if (theme != null) SmallMetaChip(label = theme.label, tint = theme.accentColor)
-                    if (hasCommentary) SmallMetaChip(label = "Comentário", tint = MaterialTheme.colorScheme.secondary)
-                    if (notesCount > 0) SmallMetaChip(label = "$notesCount nota(s)", tint = MaterialTheme.colorScheme.tertiary)
-                    if (crossRefsCount > 0) SmallMetaChip(label = "$crossRefsCount ref.", tint = MaterialTheme.colorScheme.secondary)
+                    val chipAlign = Modifier.align(Alignment.CenterVertically)
+                    if (theme != null) SmallMetaChip(label = theme.label, tint = theme.accentColor, modifier = chipAlign)
+                    if (hasCommentary) SmallMetaChip(label = "Comentário", tint = MaterialTheme.colorScheme.secondary, modifier = chipAlign)
+                    if (notesCount > 0) SmallMetaChip(label = "$notesCount nota(s)", tint = MaterialTheme.colorScheme.tertiary, modifier = chipAlign)
+                    if (crossRefsCount > 0) SmallMetaChip(label = "$crossRefsCount ref.", tint = MaterialTheme.colorScheme.secondary, modifier = chipAlign)
                     if (hasInterlinear) {
                         SmallMetaChip(
                             label = "Originais · Strong",
                             tint = MaterialTheme.colorScheme.primary,
-                            onClick = onClickOriginais
+                            onClick = onClickOriginais,
+                            modifier = chipAlign
                         )
                     }
                     SmallMetaChip(
                         label = "Sentido Teológico",
                         tint = MaterialTheme.colorScheme.secondary,
-                        onClick = onClickTheologicalSense
+                        onClick = onClickTheologicalSense,
+                        modifier = chipAlign
                     )
                 }
             }
@@ -3562,22 +3565,25 @@ private fun ReadingVerseCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (theme != null) SmallMetaChip(label = theme.label, tint = theme.accentColor)
-                    if (notesCount > 0) SmallMetaChip(label = "$notesCount nota(s)", tint = MaterialTheme.colorScheme.tertiary)
+                    val chipAlign = Modifier.align(Alignment.CenterVertically)
+                    if (theme != null) SmallMetaChip(label = theme.label, tint = theme.accentColor, modifier = chipAlign)
+                    if (notesCount > 0) SmallMetaChip(label = "$notesCount nota(s)", tint = MaterialTheme.colorScheme.tertiary, modifier = chipAlign)
                     if (showStudyChips) {
-                        if (hasCommentary) SmallMetaChip(label = "Comentário", tint = MaterialTheme.colorScheme.secondary)
-                        if (crossRefsCount > 0) SmallMetaChip(label = "$crossRefsCount ref.", tint = MaterialTheme.colorScheme.secondary)
+                        if (hasCommentary) SmallMetaChip(label = "Comentário", tint = MaterialTheme.colorScheme.secondary, modifier = chipAlign)
+                        if (crossRefsCount > 0) SmallMetaChip(label = "$crossRefsCount ref.", tint = MaterialTheme.colorScheme.secondary, modifier = chipAlign)
                         if (hasInterlinear) {
                             SmallMetaChip(
                                 label = "Originais · Strong",
                                 tint = MaterialTheme.colorScheme.primary,
-                                onClick = onClickOriginais
+                                onClick = onClickOriginais,
+                                modifier = chipAlign
                             )
                         }
                         SmallMetaChip(
                             label = "Sentido Teológico",
                             tint = MaterialTheme.colorScheme.secondary,
-                            onClick = onClickTheologicalSense
+                            onClick = onClickTheologicalSense,
+                            modifier = chipAlign
                         )
                     }
                 }
@@ -3684,13 +3690,15 @@ private fun InterlinearVerseCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        if (hasCommentary) SmallMetaChip("Comentário", MaterialTheme.colorScheme.secondary)
-                        if (notesCount > 0) SmallMetaChip("$notesCount nota(s)", MaterialTheme.colorScheme.tertiary)
-                        if (crossRefsCount > 0) SmallMetaChip("$crossRefsCount ref.", MaterialTheme.colorScheme.secondary)
+                        val chipAlign = Modifier.align(Alignment.CenterVertically)
+                        if (hasCommentary) SmallMetaChip("Comentário", MaterialTheme.colorScheme.secondary, modifier = chipAlign)
+                        if (notesCount > 0) SmallMetaChip("$notesCount nota(s)", MaterialTheme.colorScheme.tertiary, modifier = chipAlign)
+                        if (crossRefsCount > 0) SmallMetaChip("$crossRefsCount ref.", MaterialTheme.colorScheme.secondary, modifier = chipAlign)
                         SmallMetaChip(
                             label = "Sentido Teológico",
                             tint = MaterialTheme.colorScheme.secondary,
-                            onClick = onClickTheologicalSense
+                            onClick = onClickTheologicalSense,
+                            modifier = chipAlign
                         )
                     }
                 }
@@ -3701,12 +3709,12 @@ private fun InterlinearVerseCard(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                 Spacer(modifier = Modifier.height(10.dp))
 
-                if (isHebrew && !compactMode) {
+                if (isHebrew) {
                     Text(
-                        text = "Leitura Hebraica (direita → esquerda)",
+                        text = if (compactMode) "← Leitura hebraica (dir. → esq.)" else "Leitura Hebraica (direita → esquerda)",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 6.dp)
+                        modifier = Modifier.padding(bottom = if (compactMode) 4.dp else 6.dp)
                     )
                 }
 
@@ -4417,13 +4425,15 @@ private fun ParallelColumn(
 private fun SmallMetaChip(
     label: String,
     tint: Color,
-    onClick: (() -> Unit)? = null
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
 ) {
     if (onClick != null) {
         Surface(
             onClick = onClick,
             shape = RoundedCornerShape(6.dp),
-            color = tint.copy(alpha = 0.14f)
+            color = tint.copy(alpha = 0.14f),
+            modifier = modifier
         ) {
             Text(
                 text = label,
@@ -4436,7 +4446,8 @@ private fun SmallMetaChip(
     } else {
         Surface(
             shape = RoundedCornerShape(6.dp),
-            color = tint.copy(alpha = 0.14f)
+            color = tint.copy(alpha = 0.14f),
+            modifier = modifier
         ) {
             Text(
                 text = label,
