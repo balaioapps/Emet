@@ -90,7 +90,7 @@ object OfflineDbImporter {
         KnownBiblePreset("ARA", "ARA", "Almeida Revista e Atualizada (ARA)", listOf("ara", "ra")),
         KnownBiblePreset("ARC", "ARC", "Almeida Revista e Corrigida (ARC)", listOf("arc", "rc")),
         KnownBiblePreset("ACF", "ACF", "Almeida Corrigida Fiel (ACF)", listOf("acf")),
-        KnownBiblePreset("KJA", "King James", "King James Atualizada (KJA)", listOf("kja", "king_james", "kingjames", "kjv_pt", "kj")),
+        KnownBiblePreset("KJA", "KJA", "King James Atualizada (KJA)", listOf("kja", "king_james", "kingjames", "kjv_pt", "kj")),
         KnownBiblePreset("KJF", "King James Fiel", "King James Fiel 1611 (KJF)", listOf("kjf", "kj1611")),
         KnownBiblePreset("NAA", "NAA", "Nova Almeida Atualizada (NAA)", listOf("naa")),
         KnownBiblePreset("NTLH", "NTLH", "Nova Tradução na Linguagem de Hoje (NTLH)", listOf("ntlh")),

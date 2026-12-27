@@ -1233,4 +1233,117 @@ class InterlinearEnhancementsUnitTest {
             assertTrue("Seções clássicas ausentes em $code", view.classicalAdditions.isNotEmpty())
         }
     }
+
+    @Test
+    fun auditAllImprovementsRegressionIsVerified() {
+        val baseDir = listOf(
+            java.io.File("src/main/assets/estudos_ptbr"),
+            java.io.File("app/src/main/assets/estudos_ptbr")
+        ).firstOrNull { it.isDirectory }
+        assertNotNull("Diretório estudos_ptbr não encontrado", baseDir)
+
+        fun readGzip(rel: String): List<String> =
+            java.util.zip.GZIPInputStream(java.io.File(baseDir!!, rel).inputStream())
+                .bufferedReader(Charsets.UTF_8).use { it.readLines() }
+
+        // 1. All 11 remaining English-stopword glosses in interlinear_books fixed
+        val fixedGlossExpectations = mapOf(
+            "6:12:23:3" to "da região de",
+            "9:25:18:13" to "seás de",
+            "11:4:11:4" to "região de",
+            "12:9:3:11" to "te ungi",
+            "12:9:6:15" to "te ungi",
+            "12:9:12:15" to "te ungi",
+            "19:69:2:2" to "em lodo de",
+            "20:8:16:6" to "juízes de",
+            "23:15:1:12" to "Quir de",
+            "23:40:23:4" to "juízes de",
+            "24:21:13:5" to "rocha de"
+        )
+        val forbiddenEnglishFragments = listOf(
+            "eu unto tu", "em mire of", "o rock of", "-juizes of", "naftath of", "seahs of", "kir of"
+        )
+        val actualFixedGlosses = mutableMapOf<String, String>()
+        for (bookId in listOf(6, 9, 11, 12, 19, 20, 23, 24)) {
+            val rows = readGzip("interlinear_books/book_$bookId.tsv.gz").map { it.split('\t') }
+            for (r in rows) {
+                val key = "${r[0]}:${r[1]}:${r[2]}:${r[3]}"
+                val g = r[9]
+                if (key in fixedGlossExpectations) {
+                    actualFixedGlosses[key] = g
+                }
+                val gl = g.lowercase()
+                for (bad in forbiddenEnglishFragments) {
+                    assertFalse("Resíduo em inglês '$bad' em $key -> $g", gl.contains(bad))
+                }
+            }
+        }
+        assertEquals(fixedGlossExpectations.size, actualFixedGlosses.size)
+        for ((key, expected) in fixedGlossExpectations) {
+            assertEquals("Glosa corrigida divergente em $key", expected, actualFixedGlosses[key])
+        }
+
+        // 2. Top-400 Strong enrichment + mistranslation fixes
+        val rows = readGzip("strong_lexicon_ptbr.tsv.gz").map { it.split('\t') }
+        val byCode = rows.associateBy { it[0] }
+        val multiSenseCount = rows.count { "1. " in it[5] && "2. " in it[5] }
+        val classicalCount = rows.count { it.size >= 11 && it[9].isNotBlank() && it[10].isNotBlank() }
+        assertTrue("Esperado >= 430 verbetes multi-acepção, obtido $multiSenseCount", multiSenseCount >= 430)
+        assertTrue("Esperado >= 370 verbetes com notas clássicas, obtido $classicalCount", classicalCount >= 370)
+
+        assertTrue(byCode["H4057"]!![4].contains("deserto", ignoreCase = true))
+        assertTrue(byCode["H7704"]!![4].contains("campo", ignoreCase = true))
+        assertTrue(byCode["H6030"]!![4].contains("responder", ignoreCase = true))
+        assertTrue(byCode["H899"]!![4].contains("veste", ignoreCase = true))
+        assertTrue(byCode["H1540"]!![4].contains("revelar", ignoreCase = true))
+        assertTrue(byCode["H7130"]!![4].contains("íntimo", ignoreCase = true))
+        assertTrue(byCode["G2147"]!![4].contains("encontrar", ignoreCase = true))
+        assertTrue(byCode["H1984"]!![4].contains("louvar", ignoreCase = true))
+        assertTrue(byCode["H4150"]!![4].contains("tempo determinado", ignoreCase = true))
+
+        // 3. Compact copy analysis formatting (with transliteration + active translation)
+        val line = com.example.domain.InterlinearCompactTextBuilder.build(
+            listOf(
+                InterlinearWord(
+                    bookId = 43, chapter = 1, verse = 1, wordOrder = 1,
+                    originalText = "Ἐν", transliteration = "En",
+                    strongCode = "G1722", morphCode = "PREP", lemma = "ἐν", glossPt = "no"
+                ),
+                InterlinearWord(
+                    bookId = 43, chapter = 1, verse = 1, wordOrder = 2,
+                    originalText = "ἀρχῇ", transliteration = "arche",
+                    strongCode = "G0746", morphCode = "N-DSF", lemma = "ἀρχή", glossPt = "princípio"
+                )
+            )
+        )
+        val copiedWithAll = com.example.domain.InterlinearCompactTextBuilder.buildCompactCopyAnalysis(
+            referenceHeader = "João 1:1",
+            compactLine = line,
+            includeTransliteration = true,
+            activeTranslationLabel = "kja",
+            activeTranslationText = "No princípio era o Verbo"
+        )
+        assertTrue(copiedWithAll.contains("João 1:1"))
+        assertTrue(copiedWithAll.contains("Original: Ἐν ἀρχῇ"))
+        assertTrue(copiedWithAll.contains("Transliteração: En arche"))
+        assertTrue(copiedWithAll.contains("Tradução literal: no princípio"))
+        assertTrue(copiedWithAll.contains("KJA: No princípio era o Verbo"))
+
+        val copiedNoTranslit = com.example.domain.InterlinearCompactTextBuilder.buildCompactCopyAnalysis(
+            referenceHeader = "João 1:1",
+            compactLine = line,
+            includeTransliteration = false,
+            activeTranslationLabel = null,
+            activeTranslationText = null
+        )
+        assertFalse(copiedNoTranslit.contains("Transliteração:"))
+        assertFalse(copiedNoTranslit.contains("KJA:"))
+
+        // 4. KJA shortName standardized in BundledPortugueseStudyInstaller and OfflineDbImporter
+        val installerSrc = java.io.File(baseDir!!.parentFile!!.parentFile!!, "java/com/example/domain/BundledPortugueseStudyInstaller.kt").readText()
+        val importerSrc = java.io.File(baseDir.parentFile!!.parentFile!!, "java/com/example/domain/OfflineDbImporter.kt").readText()
+        assertFalse("Rótulo legado 'King James' encontrado em BundledPortugueseStudyInstaller", installerSrc.contains("\"King James\""))
+        assertFalse("Rótulo legado 'King James' encontrado em OfflineDbImporter", importerSrc.contains("\"King James\""))
+    }
 }
+

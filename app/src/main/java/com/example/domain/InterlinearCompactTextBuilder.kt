@@ -106,6 +106,34 @@ object InterlinearCompactTextBuilder {
     }
 
     /**
+     * Monta o texto de cópia da análise compacta contendo original, transliteração
+     * (quando visível), tradução literal e a tradução principal em uso.
+     */
+    fun buildCompactCopyAnalysis(
+        referenceHeader: String,
+        compactLine: InterlinearCompactLine,
+        includeTransliteration: Boolean,
+        activeTranslationLabel: String? = null,
+        activeTranslationText: String? = null
+    ): String = buildString {
+        if (referenceHeader.isNotBlank()) {
+            appendLine(referenceHeader.trim())
+        }
+        if (compactLine.originalSequence.isNotBlank()) {
+            appendLine("Original: ${compactLine.originalSequence}")
+        }
+        if (includeTransliteration && compactLine.transliterationSequence.isNotBlank()) {
+            appendLine("Transliteração: ${compactLine.transliterationSequence}")
+        }
+        if (compactLine.glossSequence.isNotBlank()) {
+            appendLine("Tradução literal: ${compactLine.glossSequence}")
+        }
+        if (!activeTranslationLabel.isNullOrBlank() && !activeTranslationText.isNullOrBlank()) {
+            appendLine("${activeTranslationLabel.trim().uppercase()}: ${activeTranslationText.trim()}")
+        }
+    }.trim()
+
+    /**
      * Formata glosas para o modo Completo (blocos), cartão rápido e cópia de análise,
      * substituindo o marcador bruto em inglês "obj" por rótulo claro em português.
      */

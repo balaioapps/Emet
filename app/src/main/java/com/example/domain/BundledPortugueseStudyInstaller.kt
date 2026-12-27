@@ -55,15 +55,15 @@ object BundledPortugueseStudyInstaller {
     private const val PREFS_NAME = "emet_bundled_pt_studies_prefs"
     private const val KEY_INSTALLED_VERSION = "bundled_pt_studies_version"
     private const val KEY_WIPED_FOR_VERSION = "wiped_for_version"
-    private const val KEY_COMPLETED_INTERLINEAR_BOOKS = "completed_interlinear_books_v13"
+    private const val KEY_COMPLETED_INTERLINEAR_BOOKS = "completed_interlinear_books_v14"
     private const val KEY_COMPLETED_BUNDLED_BIBLES = "completed_bundled_bibles_v2"
     private const val KEY_AQUIFER_NOTES_VERSION = "aquifer_study_notes_version"
     private const val KEY_STRONG_CLEAN_VERSION = "bundled_strong_clean_version"
     private const val KEY_INTERLINEAR_CLEAN_VERSION = "bundled_interlinear_clean_version"
     private const val CURRENT_BUNDLED_VERSION = 10
     private const val CURRENT_AQUIFER_NOTES_VERSION = 2
-    private const val CURRENT_STRONG_CLEAN_VERSION = 12
-    private const val CURRENT_INTERLINEAR_CLEAN_VERSION = 11
+    private const val CURRENT_STRONG_CLEAN_VERSION = 13
+    private const val CURRENT_INTERLINEAR_CLEAN_VERSION = 12
     private const val AQUIFER_SOURCE_NAME = "Aquifer / Tyndale (PT-BR)"
     private const val TAG = "EmetBundledInstaller"
 
@@ -81,7 +81,7 @@ object BundledPortugueseStudyInstaller {
         BundledBibleSpec("ARA", "ARA", "Almeida Revista e Atualizada (ARA)", "$BIBLES_ASSET_DIR/ara_bible_ptbr.tsv.gz"),
         BundledBibleSpec("ARC", "ARC", "Almeida Revista e Corrigida (ARC)", "$BIBLES_ASSET_DIR/arc_bible_ptbr.tsv.gz"),
         BundledBibleSpec("ACF", "ACF", "Almeida Corrigida Fiel (ACF)", "$BIBLES_ASSET_DIR/acf_bible_ptbr.tsv.gz"),
-        BundledBibleSpec("KJA", "King James", "King James Atualizada (KJA)", "$BIBLES_ASSET_DIR/kja_bible_ptbr.tsv.gz"),
+        BundledBibleSpec("KJA", "KJA", "King James Atualizada (KJA)", "$BIBLES_ASSET_DIR/kja_bible_ptbr.tsv.gz"),
         BundledBibleSpec("NAA", "NAA", "Nova Almeida Atualizada (NAA)", "$BIBLES_ASSET_DIR/naa_bible_ptbr.tsv.gz"),
         BundledBibleSpec("NTLH", "NTLH", "Nova Tradução na Linguagem de Hoje (NTLH)", "$BIBLES_ASSET_DIR/ntlh_bible_ptbr.tsv.gz"),
         BundledBibleSpec("AA", "Almeida Antiga", "Almeida Revisada Imprensa Bíblica (AA)", "$BIBLES_ASSET_DIR/aa_bible_ptbr.tsv.gz")
