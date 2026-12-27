@@ -997,10 +997,18 @@ class InterlinearEnhancementsUnitTest {
         val hebLine = com.example.domain.InterlinearCompactTextBuilder.build(hebrewWords)
         assertEquals(7, hebLine.originalSpans.size)
         assertEquals("no princípio criou Deus os céus e a terra", hebLine.glossSequence)
+        assertEquals("bereshit bara Elohim et hashamayim veet haaretz", hebLine.transliterationSequence)
+        assertEquals(7, hebLine.transliterationSpans.size)
         for (span in hebLine.originalSpans) {
             assertEquals(
                 span.word.originalText,
                 hebLine.originalSequence.substring(span.start, span.end)
+            )
+        }
+        for (span in hebLine.transliterationSpans) {
+            assertEquals(
+                span.word.transliteration,
+                hebLine.transliterationSequence.substring(span.start, span.end)
             )
         }
         assertEquals("H7225", hebLine.originalSpans.first().word.strongCode)
@@ -1036,6 +1044,8 @@ class InterlinearEnhancementsUnitTest {
 
         val grkLine = com.example.domain.InterlinearCompactTextBuilder.build(greekWords)
         assertEquals("Ἐν ἀρχῇ ἦν ὁ λόγος,", grkLine.originalSequence)
+        assertEquals("En arche en ho logos", grkLine.transliterationSequence)
+        assertEquals(5, grkLine.transliterationSpans.size)
         assertEquals("no princípio era o palavra", grkLine.glossSequence)
         assertEquals(5, grkLine.originalSpans.size)
         assertEquals("G3056", grkLine.originalSpans.last().word.strongCode)
@@ -1044,6 +1054,13 @@ class InterlinearEnhancementsUnitTest {
             grkLine.originalSequence.substring(
                 grkLine.originalSpans.last().start,
                 grkLine.originalSpans.last().end
+            )
+        )
+        assertEquals(
+            "logos",
+            grkLine.transliterationSequence.substring(
+                grkLine.transliterationSpans.last().start,
+                grkLine.transliterationSpans.last().end
             )
         )
 

@@ -1451,10 +1451,19 @@ fun BibleReaderScreen(
                                                 }
                                             }
                                             ReadingMode.INTERLINEAR -> {
+                                                val isPrimaryOriginal = effectivePrimaryId == EmetSeedCatalog.WLC_ID ||
+                                                    effectivePrimaryId == EmetSeedCatalog.SBLGNT_ID
+                                                val compactTranslationLabel = if (isPrimaryOriginal) {
+                                                    null
+                                                } else {
+                                                    primaryTrans?.shortName?.trim()?.takeIf { it.isNotEmpty() }
+                                                        ?: effectivePrimaryId
+                                                }
                                                 InterlinearVerseCard(
                                                     verse = verse,
                                                     isHebrew = currentBook?.originalLanguage == "HEBREW",
                                                     primaryIsRtl = primaryIsRtl,
+                                                    primaryTranslationLabel = compactTranslationLabel,
                                                     fontSizeSp = state.preferences.fontSizeSp,
                                                     fontFamily = readerFontFamily,
                                                     lineHeightMultiplier = readerLineMultiplier,
@@ -3720,6 +3729,7 @@ private fun InterlinearVerseCard(
     verse: BibleVerse,
     isHebrew: Boolean,
     primaryIsRtl: Boolean,
+    primaryTranslationLabel: String? = null,
     fontSizeSp: Float,
     fontFamily: FontFamily = EditorialSerifFamily,
     lineHeightMultiplier: Float = 1.45f,
@@ -3850,6 +3860,10 @@ private fun InterlinearVerseCard(
                             fontFamily = fontFamily,
                             lineHeightMultiplier = lineHeightMultiplier,
                             words = words,
+                            showTranslit = showTranslit,
+                            primaryTranslationLabel = primaryTranslationLabel,
+                            primaryTranslationText = verse.text,
+                            primaryIsRtl = primaryIsRtl,
                             activeRepetitionCode = activeRepetitionCode,
                             onClickWord = onClickWord,
                             onClickGlossArea = onClickVerse,
@@ -3977,6 +3991,10 @@ private fun InterlinearPsalmSuperscriptionCard(
                     fontFamily = fontFamily,
                     lineHeightMultiplier = lineHeightMultiplier,
                     words = words,
+                    showTranslit = showTranslit,
+                    primaryTranslationLabel = null,
+                    primaryTranslationText = null,
+                    primaryIsRtl = false,
                     activeRepetitionCode = activeRepetitionCode,
                     onClickWord = onClickWord,
                     onClickGlossArea = {},
@@ -4016,6 +4034,57 @@ private fun InterlinearPsalmSuperscriptionCard(
     }
 }
 
+private fun buildCompactClickableWords(
+    sourceSequence: String,
+    spans: List<com.example.domain.InterlinearWordSpan>,
+    tagPrefix: String,
+    activeRepetitionCode: String?,
+    primaryColor: Color,
+    primaryContainer: Color,
+    defaultColor: Color,
+    defaultFontStyle: FontStyle = FontStyle.Normal,
+    onClickWord: (InterlinearWord) -> Unit
+): AnnotatedString = buildAnnotatedString {
+    spans.forEachIndexed { index, span ->
+        if (index > 0) append(" ")
+        val strongClean = span.word.strongCode.trim()
+        val isMatch = !activeRepetitionCode.isNullOrBlank() &&
+            strongClean.isNotEmpty() &&
+            strongClean.equals(activeRepetitionCode, ignoreCase = true)
+        val baseStyle = if (isMatch) {
+            SpanStyle(
+                color = primaryColor,
+                background = primaryContainer.copy(alpha = 0.72f),
+                fontWeight = FontWeight.SemiBold,
+                fontStyle = defaultFontStyle,
+                textDecoration = TextDecoration.Underline
+            )
+        } else {
+            SpanStyle(
+                color = defaultColor,
+                fontStyle = defaultFontStyle
+            )
+        }
+        val pressedStyle = SpanStyle(
+            color = primaryColor,
+            background = primaryContainer.copy(alpha = 0.55f),
+            fontStyle = defaultFontStyle
+        )
+        withLink(
+            LinkAnnotation.Clickable(
+                tag = "${tagPrefix}_${span.word.strongCode}_${span.word.wordOrder}",
+                styles = TextLinkStyles(
+                    style = baseStyle,
+                    pressedStyle = pressedStyle
+                ),
+                linkInteractionListener = { onClickWord(span.word) }
+            )
+        ) {
+            append(sourceSequence.substring(span.start, span.end))
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun InterlinearCompactComparisonBody(
@@ -4025,6 +4094,10 @@ private fun InterlinearCompactComparisonBody(
     fontFamily: FontFamily,
     lineHeightMultiplier: Float,
     words: List<InterlinearWord>,
+    showTranslit: Boolean = true,
+    primaryTranslationLabel: String? = null,
+    primaryTranslationText: String? = null,
+    primaryIsRtl: Boolean = false,
     activeRepetitionCode: String?,
     onClickWord: (InterlinearWord) -> Unit,
     onClickGlossArea: () -> Unit,
@@ -4036,6 +4109,7 @@ private fun InterlinearCompactComparisonBody(
     val onSurface = MaterialTheme.colorScheme.onSurface
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
     val secondaryColor = MaterialTheme.colorScheme.secondary
+    val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
 
     val originalFontSize = if (isHebrew) {
         (fontSizeSp + 4f).coerceIn(20f, 30f)
@@ -4047,46 +4121,52 @@ private fun InterlinearCompactComparisonBody(
     } else {
         (originalFontSize * lineHeightMultiplier.coerceAtLeast(1.48f))
     }
+    val translitFontSize = (fontSizeSp - 2f).coerceIn(12.5f, 18f)
+    val translitLineHeight = translitFontSize * 1.45f
     val glossFontSize = (fontSizeSp - 1f).coerceAtLeast(14f)
     val glossLineHeight = glossFontSize * lineHeightMultiplier.coerceAtLeast(1.48f)
+    val translationFontSize = (fontSizeSp - 0.5f).coerceAtLeast(14.5f)
+    val translationLineHeight = translationFontSize * lineHeightMultiplier.coerceAtLeast(1.48f)
 
     val originalAnnotated = remember(compactLine, activeRepetitionCode, primaryColor, primaryContainer, onSurface) {
-        buildAnnotatedString {
-            compactLine.originalSpans.forEachIndexed { index, span ->
-                if (index > 0) append(" ")
-                val strongClean = span.word.strongCode.trim()
-                val isMatch = !activeRepetitionCode.isNullOrBlank() &&
-                    strongClean.isNotEmpty() &&
-                    strongClean.equals(activeRepetitionCode, ignoreCase = true)
-                val baseStyle = if (isMatch) {
-                    SpanStyle(
-                        color = primaryColor,
-                        background = primaryContainer.copy(alpha = 0.72f),
-                        fontWeight = FontWeight.SemiBold,
-                        textDecoration = TextDecoration.Underline
-                    )
-                } else {
-                    SpanStyle(color = onSurface)
-                }
-                val pressedStyle = SpanStyle(
-                    color = primaryColor,
-                    background = primaryContainer.copy(alpha = 0.55f)
-                )
-                withLink(
-                    LinkAnnotation.Clickable(
-                        tag = "interlinear_compact_word_${span.word.strongCode}_${span.word.wordOrder}",
-                        styles = TextLinkStyles(
-                            style = baseStyle,
-                            pressedStyle = pressedStyle
-                        ),
-                        linkInteractionListener = { onClickWord(span.word) }
-                    )
-                ) {
-                    append(span.word.originalText.trim())
-                }
-            }
+        buildCompactClickableWords(
+            sourceSequence = compactLine.originalSequence,
+            spans = compactLine.originalSpans,
+            tagPrefix = "interlinear_compact_word",
+            activeRepetitionCode = activeRepetitionCode,
+            primaryColor = primaryColor,
+            primaryContainer = primaryContainer,
+            defaultColor = onSurface,
+            onClickWord = onClickWord
+        )
+    }
+
+    val translitAnnotated = remember(
+        compactLine,
+        showTranslit,
+        activeRepetitionCode,
+        primaryColor,
+        primaryContainer,
+        onSurfaceVariant
+    ) {
+        if (!showTranslit || compactLine.transliterationSpans.isEmpty()) {
+            null
+        } else {
+            buildCompactClickableWords(
+                sourceSequence = compactLine.transliterationSequence,
+                spans = compactLine.transliterationSpans,
+                tagPrefix = "interlinear_compact_translit",
+                activeRepetitionCode = activeRepetitionCode,
+                primaryColor = primaryColor,
+                primaryContainer = primaryContainer,
+                defaultColor = onSurfaceVariant,
+                defaultFontStyle = FontStyle.Italic,
+                onClickWord = onClickWord
+            )
         }
     }
+
+    val showActiveTranslation = !primaryTranslationLabel.isNullOrBlank() && !primaryTranslationText.isNullOrBlank()
 
     Column(
         modifier = Modifier
@@ -4120,9 +4200,31 @@ private fun InterlinearCompactComparisonBody(
                         .testTag("interlinear_compact_original_$verseNumber")
                 )
             }
+
+            if (translitAnnotated != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "TRANSLITERAÇÃO",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = onSurfaceVariant.copy(alpha = 0.8f)
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(
+                        text = translitAnnotated,
+                        fontFamily = fontFamily,
+                        fontSize = translitFontSize.sp,
+                        lineHeight = translitLineHeight.sp,
+                        color = onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("interlinear_compact_translit_$verseNumber")
+                    )
+                }
+            }
         }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        HorizontalDivider(color = dividerColor)
 
         Column(
             modifier = Modifier
@@ -4149,6 +4251,41 @@ private fun InterlinearCompactComparisonBody(
                     .fillMaxWidth()
                     .testTag("interlinear_compact_gloss_$verseNumber")
             )
+        }
+
+        if (showActiveTranslation) {
+            HorizontalDivider(color = dividerColor)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .combinedClickable(
+                        onClick = onClickGlossArea,
+                        onLongClick = onLongClickGlossArea
+                    )
+            ) {
+                Text(
+                    text = primaryTranslationLabel.orEmpty().uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = primaryColor
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides if (primaryIsRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+                ) {
+                    Text(
+                        text = primaryTranslationText.orEmpty(),
+                        fontFamily = if (primaryIsRtl) MaterialTheme.typography.bodyLarge.fontFamily else fontFamily,
+                        fontSize = translationFontSize.sp,
+                        lineHeight = translationLineHeight.sp,
+                        color = onSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("interlinear_compact_translation_$verseNumber")
+                    )
+                }
+            }
         }
     }
 }

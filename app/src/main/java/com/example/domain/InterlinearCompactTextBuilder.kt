@@ -20,13 +20,15 @@ data class InterlinearWordSpan(
 data class InterlinearCompactLine(
     val originalSequence: String,
     val originalSpans: List<InterlinearWordSpan>,
-    val glossSequence: String
+    val glossSequence: String,
+    val transliterationSequence: String = "",
+    val transliterationSpans: List<InterlinearWordSpan> = emptyList()
 )
 
 /**
  * Utilitário puro (testável na JVM) para montar a leitura compacta sem blocos
  * do modo Interlinear, preservando o mapeamento exato de cada palavra original
- * para a abertura do cartão rápido e da ficha Strong.
+ * e transliterada para a abertura do cartão rápido e da ficha Strong.
  */
 object InterlinearCompactTextBuilder {
 
@@ -43,13 +45,17 @@ object InterlinearCompactTextBuilder {
             return InterlinearCompactLine(
                 originalSequence = "",
                 originalSpans = emptyList(),
-                glossSequence = ""
+                glossSequence = "",
+                transliterationSequence = "",
+                transliterationSpans = emptyList()
             )
         }
 
         val ordered = words.sortedBy { it.wordOrder }
         val originalBuilder = StringBuilder()
         val spans = ArrayList<InterlinearWordSpan>(ordered.size)
+        val translitBuilder = StringBuilder()
+        val translitSpans = ArrayList<InterlinearWordSpan>(ordered.size)
         val glossTokens = ArrayList<String>(ordered.size)
 
         for (word in ordered) {
@@ -62,6 +68,20 @@ object InterlinearCompactTextBuilder {
                 originalBuilder.append(origToken)
                 val end = originalBuilder.length
                 spans.add(InterlinearWordSpan(start = start, end = end, word = word))
+            }
+
+            val translitToken = word.transliteration
+                .replace("`", "")
+                .replace(whitespaceRegex, " ")
+                .trim()
+            if (translitToken.isNotEmpty()) {
+                if (translitBuilder.isNotEmpty()) {
+                    translitBuilder.append(' ')
+                }
+                val start = translitBuilder.length
+                translitBuilder.append(translitToken)
+                val end = translitBuilder.length
+                translitSpans.add(InterlinearWordSpan(start = start, end = end, word = word))
             }
 
             val cleanedGloss = cleanGlossToken(word.glossPt)
@@ -79,7 +99,9 @@ object InterlinearCompactTextBuilder {
         return InterlinearCompactLine(
             originalSequence = originalBuilder.toString(),
             originalSpans = spans,
-            glossSequence = glossSequence
+            glossSequence = glossSequence,
+            transliterationSequence = translitBuilder.toString(),
+            transliterationSpans = translitSpans
         )
     }
 
