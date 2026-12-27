@@ -16,8 +16,8 @@ android {
     applicationId = "com.balaio.emet"
     minSdk = 24
     targetSdk = 36
-    versionCode = 58
-    versionName = "58.0"
+    versionCode = 63
+    versionName = "63.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

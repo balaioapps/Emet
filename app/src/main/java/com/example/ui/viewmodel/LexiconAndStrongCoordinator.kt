@@ -12,11 +12,13 @@ import com.example.data.model.VerseVersionComparison
 import com.example.data.repository.EmetRepository
 import com.example.domain.ExegeticalFormatter
 import com.example.domain.MorphologyDecoder
+import com.example.domain.PericopeRangeResolver
 import com.example.domain.PortugueseTranslator
 import com.example.domain.StrongComparisonCatalog
 import com.example.domain.StrongComparisonTermSnapshot
 import com.example.domain.StrongComparisonUiState
 import com.example.domain.StrongCooccurrenceDisplayItem
+import com.example.domain.StrongFamilyCatalog
 import com.example.domain.StrongFilterEngine
 import com.example.domain.StrongImageInfo
 import com.example.domain.TheologicalAndTskCatalog
@@ -188,8 +190,8 @@ internal class LexiconAndStrongCoordinator(
                 isHebrew = isHebrew
             ) ?: MorphologyDecoder.decode(word.morphCode)
 
-            val rawShortDef = ExegeticalFormatter.normalizeHtmlPreservingParagraphs(entry?.shortDef.orEmpty())
-            val rawDetailed = ExegeticalFormatter.normalizeHtmlPreservingParagraphs(entry?.detailedDef.orEmpty())
+            val rawShortDef = ExegeticalFormatter.cleanStrongShortDef(entry?.shortDef.orEmpty())
+            val rawDetailed = ExegeticalFormatter.cleanLexicalText(entry?.detailedDef.orEmpty())
                 .lineSequence()
                 .map { it.trim() }
                 .filter { it.isNotBlank() }
@@ -215,9 +217,13 @@ internal class LexiconAndStrongCoordinator(
             }.joinToString(" · ")
 
             val verseCommentaries = runCatching {
-                repository.observeChapterCommentaries(word.bookId, word.chapter)
-                    .first()
-                    .filter { it.verse == word.verse }
+                val chapterComms = repository.observeChapterCommentaries(word.bookId, word.chapter).first()
+                PericopeRangeResolver.resolveForSingleVerse(
+                    bookId = word.bookId,
+                    chapter = word.chapter,
+                    verse = word.verse,
+                    rawCommentaries = chapterComms
+                ).map { it.commentary }
             }.getOrDefault(emptyList())
 
             val resolvedSense = TheologicalAndTskCatalog.resolveVerseTheologicalSense(
@@ -245,6 +251,20 @@ internal class LexiconAndStrongCoordinator(
         }
     }
 
+    private suspend fun resolveRelatedEntriesForStrong(
+        code: String,
+        rawEntry: StrongEntry?
+    ): List<StrongEntry> = withContext(Dispatchers.IO) {
+        val relatedCodes = StrongFamilyCatalog.resolveRelatedCodes(code, rawEntry?.relatedStrongs.orEmpty())
+        if (relatedCodes.isEmpty()) return@withContext emptyList()
+        val cachedByCanon = allStrongEntriesProvider()
+            .associateBy { EmetRepository.canonicalStrongCode(it.code) }
+        relatedCodes.mapNotNull { relCode ->
+            cachedByCanon[EmetRepository.canonicalStrongCode(relCode)]
+                ?: repository.getStrongByCode(relCode)
+        }
+    }
+
     fun inspectInterlinearWord(word: InterlinearWord) {
         strongLookupJob?.cancel()
         strongLookupJob = scope.launch {
@@ -258,6 +278,7 @@ internal class LexiconAndStrongCoordinator(
             ) ?: MorphologyDecoder.decode(word.morphCode)
 
             val (occurrences, totalCount, dist, topGlosses) = loadStrongMetrics(word.strongCode)
+            val relatedEntries = resolveRelatedEntriesForStrong(canonicalCode, rawEntry)
 
             launch(Dispatchers.IO) { repository.recordRecentStrongCode(canonicalCode) }
             _strongSheet.value = StrongSheetState(
@@ -270,7 +291,8 @@ internal class LexiconAndStrongCoordinator(
                 bookDistribution = dist,
                 topGlosses = topGlosses,
                 selectedBookFilterId = null,
-                navigationTrail = emptyList()
+                navigationTrail = emptyList(),
+                relatedEntries = relatedEntries
             )
 
             launch(Dispatchers.IO) {
@@ -319,6 +341,7 @@ internal class LexiconAndStrongCoordinator(
             )
 
             val (occurrences, totalCount, dist, topGlosses) = loadStrongMetrics(normalized)
+            val relatedEntries = resolveRelatedEntriesForStrong(normalized, rawEntry)
 
             _strongSheet.value = StrongSheetState(
                 code = normalized,
@@ -330,7 +353,8 @@ internal class LexiconAndStrongCoordinator(
                 bookDistribution = dist,
                 topGlosses = topGlosses,
                 selectedBookFilterId = null,
-                navigationTrail = nextTrail
+                navigationTrail = nextTrail,
+                relatedEntries = relatedEntries
             )
 
             if (rawEntry != null && !PortugueseTranslator.isStrongTranslated(rawEntry.code)) {
@@ -362,6 +386,7 @@ internal class LexiconAndStrongCoordinator(
                 isHebrew = isHebrew
             )
             val (occurrences, totalCount, dist, topGlosses) = loadStrongMetrics(normalized)
+            val relatedEntries = resolveRelatedEntriesForStrong(normalized, rawEntry)
             _strongSheet.value = StrongSheetState(
                 code = normalized,
                 entry = rawEntry,
@@ -372,7 +397,8 @@ internal class LexiconAndStrongCoordinator(
                 bookDistribution = dist,
                 topGlosses = topGlosses,
                 selectedBookFilterId = null,
-                navigationTrail = remainingTrail
+                navigationTrail = remainingTrail,
+                relatedEntries = relatedEntries
             )
         }
     }
@@ -731,7 +757,30 @@ internal class LexiconAndStrongCoordinator(
                     } else {
                         emptyList()
                     }
-                    val raw = (showcaseBonus + dbResults)
+                    val theologicalBonus = if (trimmedQuery.length >= 3) {
+                        val cachedByCanon = allStrong.associateBy { EmetRepository.canonicalStrongCode(it.code) }
+                        TheologicalAndTskCatalog.searchDictionary(trimmedQuery, "Todos")
+                            .take(6)
+                            .flatMap { it.strongCodes }
+                            .distinct()
+                            .mapNotNull { code ->
+                                cachedByCanon[EmetRepository.canonicalStrongCode(code)]
+                                    ?: repository.getStrongByCode(code)
+                            }
+                    } else {
+                        emptyList()
+                    }
+                    val familyBonus = if (trimmedQuery.matches(Regex("^[HGhg]0*\\d+[A-Za-z]?$"))) {
+                        val cachedByCanon = allStrong.associateBy { EmetRepository.canonicalStrongCode(it.code) }
+                        StrongFamilyCatalog.resolveRelatedCodes(trimmedQuery)
+                            .mapNotNull { relCode ->
+                                cachedByCanon[EmetRepository.canonicalStrongCode(relCode)]
+                                    ?: repository.getStrongByCode(relCode)
+                            }
+                    } else {
+                        emptyList()
+                    }
+                    val raw = (showcaseBonus + theologicalBonus + dbResults + familyBonus)
                     val favCodes = favoriteStrongCodesProvider()
                     val filtered = StrongFilterEngine.applyFilters(
                         entries = raw,

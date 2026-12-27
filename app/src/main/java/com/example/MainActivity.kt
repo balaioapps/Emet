@@ -22,7 +22,7 @@ import com.example.ui.EmetApp
 class MainActivity : ComponentActivity() {
 
     private var incomingStudyUri by mutableStateOf<Uri?>(null)
-    private var incomingReminderTarget by mutableStateOf<Pair<Int, Int>?>(null)
+    private var incomingReminderTarget by mutableStateOf<Triple<Int, Int, Int?>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,11 +97,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun extractReminderTarget(intent: Intent?): Pair<Int, Int>? {
+    private fun extractReminderTarget(intent: Intent?): Triple<Int, Int, Int?>? {
         if (intent == null) return null
         val bookId = intent.getIntExtra(DailyReadingReminderScheduler.EXTRA_REMINDER_BOOK_ID, -1)
         val chapter = intent.getIntExtra(DailyReadingReminderScheduler.EXTRA_REMINDER_CHAPTER, -1)
-        return if (bookId > 0 && chapter > 0) bookId to chapter else null
+        val verse = intent.getIntExtra(DailyReadingReminderScheduler.EXTRA_REMINDER_VERSE, -1).takeIf { it > 0 }
+        return if (bookId > 0 && chapter > 0) Triple(bookId, chapter, verse) else null
     }
 
     @Suppress("DEPRECATION")

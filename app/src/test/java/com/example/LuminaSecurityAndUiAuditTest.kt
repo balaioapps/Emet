@@ -7,6 +7,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -239,6 +240,47 @@ class LuminaSecurityAndUiAuditTest {
         composeTestRule.onNodeWithTag("lumina_cmd_blackout").performClick()
         composeTestRule.waitForIdle()
         assertEquals(LuminaCommandAction.BLACKOUT, lastCommand)
+    }
+
+    @Test
+    fun luminaLiveControlBar_hiddenUntilConnectedOnline() {
+        var status by mutableStateOf(LuminaConnectionStatus.DISCONNECTED)
+        composeTestRule.setContent {
+            EmetTheme {
+                LuminaLiveControlBar(
+                    state = LuminaUiState(
+                        savedBaseUrl = "http://192.168.1.50:3791",
+                        clientId = "emet-test-client",
+                        deviceName = "Emet - Teste",
+                        hasAuthToken = true,
+                        connectionStatus = status
+                    ),
+                    onCommand = { _, _ -> },
+                    onOpenConnectDialog = {},
+                    onToggleExpanded = {}
+                )
+            }
+        }
+
+        val hiddenStatuses = listOf(
+            LuminaConnectionStatus.DISCONNECTED,
+            LuminaConnectionStatus.CONNECTING,
+            LuminaConnectionStatus.OFFLINE,
+            LuminaConnectionStatus.AWAITING_AUTHORIZATION,
+            LuminaConnectionStatus.PAIRING_REJECTED
+        )
+        hiddenStatuses.forEach { nonConnectedStatus ->
+            status = nonConnectedStatus
+            composeTestRule.waitForIdle()
+            assertTrue(
+                "Expected LuminaLiveControlBar to be hidden for status $nonConnectedStatus",
+                composeTestRule.onAllNodesWithTag("lumina_live_control_bar").fetchSemanticsNodes().isEmpty()
+            )
+        }
+
+        status = LuminaConnectionStatus.ONLINE
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("lumina_live_control_bar").assertIsDisplayed()
     }
 
     private fun SemanticsNodeInteraction.assertMinTouchTarget(minDp: Dp): SemanticsNodeInteraction {

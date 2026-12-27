@@ -433,7 +433,7 @@ class InterlinearEnhancementsUnitTest {
                 }
             }
         }
-        assertEquals(21568, totalEntries)
+        assertEquals(14294, totalEntries)
         assertEquals(0, englishOnlyCount)
     }
 
@@ -544,11 +544,15 @@ class InterlinearEnhancementsUnitTest {
         assertEquals("Seiscentos e sessenta e seis (666)", strongByCode["G5516"])
         assertEquals("Murmurador, mexeriqueiro, caluniador", strongByCode["H5372"])
 
-        // Strong: 0 English remnants & 0 diverging canonical duplicate pairs
-        assertEquals(strongByCode["G0239"], strongByCode["G239"])
-        assertEquals(strongByCode["G0687"], strongByCode["G687"])
-        assertEquals(strongByCode["G0848"], strongByCode["G848"])
-        assertEquals(strongByCode["G0933"], strongByCode["G933"])
+        // Strong: 0 English remnants & 0 canonical duplicate rows
+        assertNotNull(strongByCode["G239"])
+        assertNotNull(strongByCode["G687"])
+        assertNotNull(strongByCode["G848"])
+        assertNotNull(strongByCode["G933"])
+        assertFalse(strongByCode.containsKey("G0239"))
+        assertFalse(strongByCode.containsKey("G0687"))
+        assertFalse(strongByCode.containsKey("G0848"))
+        assertFalse(strongByCode.containsKey("G0933"))
         assertFalse(strongByCode["G8498"]!!.contains("entirely", ignoreCase = true))
         assertFalse(strongByCode["G9026"]!!.contains("root", ignoreCase = true))
         assertFalse(strongByCode["G6846"]!!.contains("entirely", ignoreCase = true))
@@ -718,5 +722,498 @@ class InterlinearEnhancementsUnitTest {
             deduplicateCodes = true
         )
         assertEquals(listOf("G0026"), detailedOnly.map { it.code })
+    }
+
+    @Test
+    fun consolidateStrongEntryDeduplicatesOverlappingDefinitionsAndCompactsMorphology() {
+        val consolidated = com.example.domain.ExegeticalFormatter.consolidateStrongEntry(
+            shortDef = "Amor incondicional, benevolência divina",
+            detailedDef = "1) Amor incondicional, benevolência divina. 2) Afeição sacrificial voltada ao bem do próximo.",
+            bdbThayerDef = "1) Amor incondicional, benevolência divina; 2) Banquete fraternal de amor (Ágape).",
+            abbottSmithNotes = "Amor incondicional, benevolência divina.\nNo Novo Testamento, descreve a entrega voluntária em favor de outro.",
+            etymology = "Derivado de agapáō",
+            usageSummary = "Morfologia: G:N-F · Usado 116 vezes no NT",
+            isHebrew = false
+        )
+
+        assertEquals("Amor incondicional, benevolência divina", consolidated.primaryShortDef)
+        assertEquals(1, consolidated.unifiedSenses.size)
+        assertTrue(consolidated.unifiedSenses.first().body.contains("Afeição sacrificial"))
+        assertEquals("Derivado de agapáō", consolidated.etymology)
+        assertEquals("Usado 116 vezes no NT", consolidated.usageSummary)
+        assertEquals(2, consolidated.classicalAdditions.size)
+        assertTrue(consolidated.classicalAdditions[0].senses.single().body.contains("Banquete fraternal"))
+        assertTrue(consolidated.classicalAdditions[1].paragraphs.single().contains("entrega voluntária"))
+
+        // Quando detailedDef repete o shortDef, o BDB/Thayer é promovido para a lista principal sem duplicata
+        val promoted = com.example.domain.ExegeticalFormatter.consolidateStrongEntry(
+            shortDef = "Misericórdia, amor leal",
+            detailedDef = "Misericórdia, amor leal.",
+            bdbThayerDef = "1) Bondade pactual; 2) Fidelidade inabalável.",
+            abbottSmithNotes = "",
+            etymology = "",
+            usageSummary = "",
+            isHebrew = true
+        )
+        assertEquals(2, promoted.unifiedSenses.size)
+        assertTrue(promoted.classicalAdditions.isEmpty())
+
+        val morphOcc = MorphologyDecoder.compactOccurrenceLabel("V-AAI-3S")
+        assertNotNull(morphOcc)
+        assertTrue(morphOcc!!.contains("Verbo"))
+        assertFalse(morphOcc.contains("V-AAI-3S"))
+    }
+
+    @Test
+    fun strongFamilyAndLexicalCleanupAreVerified() {
+        val chesedFamily = com.example.domain.StrongFamilyCatalog.resolveRelatedCodes("H2617")
+        assertTrue("H2617 deve conectar com G5485", "G5485" in chesedFamily)
+        val charisFamily = com.example.domain.StrongFamilyCatalog.resolveRelatedCodes("G5485")
+        assertTrue("G5485 deve conectar com H2617", "H2617" in charisFamily)
+
+        val relMeta = com.example.domain.StrongFamilyCatalog.describeRelation("H2617", "G5485")
+        assertTrue(relMeta.isCrossTestament)
+
+        val cleaned = com.example.domain.ExegeticalFormatter.cleanStrongShortDef(
+            "Definição Strong: `favor` imerecido (noun) de Deus;"
+        )
+        assertFalse(cleaned.contains("Definição Strong"))
+        assertFalse(cleaned.contains("`"))
+        assertFalse(cleaned.contains("(noun)"))
+        assertTrue(cleaned.contains("(substantivo)"))
+        assertTrue(cleaned.startsWith("Favor"))
+
+        val chesedEntry = StrongEntry(
+            code = "H2617", language = "HEBREW", lemma = "חֶסֶד", transliteration = "chesed",
+            pronunciation = "che-sed", shortDef = "Benignidade, amor leal",
+            detailedDef = "Fidelidade pactual e misericórdia constante.",
+            etymology = "",
+            usageSummary = "",
+            semanticDomain = "Graça e Aliança",
+            relatedStrongs = chesedFamily.joinToString(",")
+        )
+        val unrelatedEntry = StrongEntry(
+            code = "H9991", language = "HEBREW", lemma = "שָׁוְא", transliteration = "shav",
+            pronunciation = "shav", shortDef = "Vazio",
+            detailedDef = "Mentioned alongside chesed in unrelated discussion.",
+            etymology = "",
+            usageSummary = "",
+            semanticDomain = "Geral"
+        )
+        val ranked = StrongFilterEngine.applyFilters(
+            entries = listOf(unrelatedEntry, chesedEntry),
+            query = "Graça e Aliança",
+            languageFilter = "ALL",
+            onlyFavorites = false,
+            favoriteCodes = emptySet(),
+            posFilter = StrongPosFilter.ALL.id,
+            onlyTheological = false,
+            onlyDetailed = false,
+            deduplicateCodes = true
+        )
+        assertEquals(listOf("H2617", "H9991"), ranked.map { it.code })
+    }
+
+    @Test
+    fun pericopeRangeResolverExpandsSameAndCrossChapterPericopes() {
+        val crossPericope = com.example.data.model.VerseCommentary(
+            id = 10L, bookId = 1, chapter = 1, verse = 1,
+            source = "Aquifer / Tyndale (PT-BR)", type = "ESTUDO_AOSN_PERICOPE_PT",
+            title = "Gênesis 1.1–2.3",
+            content = "A criação em seis dias e o descanso no sétimo."
+        )
+        val sameChPericope = com.example.data.model.VerseCommentary(
+            id = 11L, bookId = 1, chapter = 1, verse = 14,
+            source = "Aquifer / Tyndale (PT-BR)", type = "ESTUDO_AOSN_PERICOPE_PT",
+            title = "Gênesis 1.14–31",
+            content = "Os luzeiros e a criação da humanidade."
+        )
+        val verseSpecific = com.example.data.model.VerseCommentary(
+            id = 12L, bookId = 1, chapter = 1, verse = 27,
+            source = "Aquifer / Tyndale (PT-BR)", type = "ESTUDO_AOSN_VERSO_PT",
+            title = "Gênesis 1.27",
+            content = "Imagem de Deus no homem e na mulher."
+        )
+
+        val ch1 = com.example.domain.PericopeRangeResolver.resolveChapterCommentaries(
+            bookId = 1, chapter = 1,
+            rawCommentaries = listOf(crossPericope, sameChPericope, verseSpecific),
+            maxVerseInChapter = 31
+        )
+        // v.13 tem só a perícope 1.1–2.3; v.27 tem nota do verso + 1.14–31 + 1.1–2.3 nessa ordem
+        assertEquals(listOf(10L), ch1[13]?.map { it.commentary.id })
+        assertEquals(listOf(12L, 11L, 10L), ch1[27]?.map { it.commentary.id })
+        assertFalse(ch1[27]!![0].isPericopeContext)
+        assertTrue(ch1[27]!![1].isPericopeContext)
+        assertEquals("v. 14–31", ch1[27]!![1].rangeLabel)
+        assertEquals("1:1–2:3", ch1[27]!![2].rangeLabel)
+
+        val ch2 = com.example.domain.PericopeRangeResolver.resolveChapterCommentaries(
+            bookId = 1, chapter = 2,
+            rawCommentaries = listOf(crossPericope, sameChPericope),
+            maxVerseInChapter = 25
+        )
+        assertEquals(listOf(10L), ch2[3]?.map { it.commentary.id })
+        assertTrue(ch2[4].isNullOrEmpty())
+    }
+
+    @Test
+    fun commentaryFormattingAndUncutTheologicalSynthesisAreVerified() {
+        val rawNote = "Deus é santo e fiel (cp. Rm 5.1; cf. Is 6.3). • primeiro ponto sobre a graça salvadora • segundo ponto sobre a aliança eterna (1) Chamado ao arrependimento. (2) Vida em santidade."
+        val formatted = com.example.domain.ExegeticalFormatter.formatCommentaryParagraphs(rawNote)
+        assertTrue(formatted.any { it.startsWith("• Primeiro ponto") })
+        assertTrue(formatted.any { it.startsWith("• Segundo ponto") })
+        assertTrue(formatted.any { it.startsWith("(1)") })
+        assertTrue(formatted.any { it.startsWith("(2)") })
+        // cp. não deve quebrar a primeira frase ao meio
+        assertTrue(formatted.first().contains("cp. Rm 5.1"))
+
+        val longSentence = "A justificação pela fé declara o pecador justo diante do santo tribunal de Deus exclusivamente pelos méritos de Cristo Jesus na cruz, assegurando paz eterna com o Pai e libertando a consciência humana de toda acusação e condenação sob a antiga aliança da Lei mosaica."
+        val longCommentary = com.example.data.model.VerseCommentary(
+            id = 99L, bookId = 45, chapter = 4, verse = 5,
+            source = "Aquifer / Tyndale (PT-BR)", type = "ESTUDO_AOSN_VERSO_PT",
+            title = "Romanos 4.5",
+            content = "$longSentence A fé confia plenamente na promessa redentora de Deus."
+        )
+        val noteSense = TheologicalAndTskCatalog.resolveVerseTheologicalSense(
+            bookId = 45, chapter = 4, verse = 5,
+            commentaries = listOf(longCommentary)
+        )
+        assertNotNull(noteSense)
+        assertFalse("Síntese não deve ser truncada com reticências", noteSense!!.meaningSummary.contains("…"))
+        assertTrue(noteSense.meaningSummary.contains("Lei mosaica."))
+        assertNotEquals("Romanos 4.5", noteSense.title)
+
+        // Combinação de múltiplos termos + conexões AT ↔ NT
+        val multiTermWords = listOf(
+            InterlinearWord(
+                bookId = 43, chapter = 1, verse = 17, wordOrder = 1,
+                originalText = "χάρις", transliteration = "charis",
+                strongCode = "G5485", morphCode = "N-NSF", lemma = "χάρις", glossPt = "graça"
+            ),
+            InterlinearWord(
+                bookId = 43, chapter = 1, verse = 17, wordOrder = 2,
+                originalText = "ἀλήθεια", transliteration = "aletheia",
+                strongCode = "G0225", morphCode = "N-NSF", lemma = "ἀλήθεια", glossPt = "verdade"
+            )
+        )
+        val multiSense = TheologicalAndTskCatalog.resolveVerseTheologicalSense(
+            bookId = 43, chapter = 1, verse = 17,
+            interlinearWords = multiTermWords
+        )
+        assertNotNull(multiSense)
+        assertTrue(multiSense!!.combinedTerms.size >= 2)
+        assertTrue(multiSense.title.contains("·"))
+        assertTrue(multiSense.testamentConnections.isNotEmpty())
+    }
+
+    @Test
+    fun stepBibleRebuiltInterlinearAndStrongRegressionAreVerified() {
+        val baseDir = listOf(
+            java.io.File("src/main/assets/estudos_ptbr"),
+            java.io.File("app/src/main/assets/estudos_ptbr")
+        ).firstOrNull { it.isDirectory }
+        assertNotNull("Diretório estudos_ptbr não encontrado", baseDir)
+
+        fun readGzip(rel: String): List<String> =
+            java.util.zip.GZIPInputStream(java.io.File(baseDir!!, rel).inputStream())
+                .bufferedReader(Charsets.UTF_8).use { it.readLines() }
+
+        val strongMap = readGzip("strong_lexicon_ptbr.tsv.gz")
+            .map { it.split('\t') }
+            .filter { it.size >= 9 }
+            .associateBy { it[0] }
+        assertEquals(14294, strongMap.size)
+        assertEquals("Para, em, rumo a", strongMap["G1519"]!![4])
+        assertEquals("Ovelha, ovelhas", strongMap["G4263"]!![4])
+        assertEquals("Cheio, repleto, completo", strongMap["G4134"]!![4])
+        assertEquals("Como, assim como, enquanto", strongMap["G5613"]!![4])
+        assertEquals("Terra sedenta, lugar árido", strongMap["H6774"]!![4])
+        assertFalse(strongMap["G1000"]!![4].contains(","))
+        assertFalse(strongMap["G1004"]!![4].contains(","))
+        assertFalse(strongMap["G1012"]!![4].contains(","))
+        assertFalse(strongMap["G1016"]!![4].contains(","))
+
+        val john = readGzip("interlinear_books/book_43.tsv.gz").map { it.split('\t') }
+        val johnMap = john.associateBy { "${it[1]}:${it[2]}:${it[3]}" }
+        assertEquals("cheio", johnMap["1:14:20"]!![9])
+        assertEquals("como", johnMap["1:14:16"]!![9])
+        assertEquals("dele", johnMap["1:14:14"]!![9])
+        assertEquals("ovelha", johnMap["10:15:17"]!![9])
+        assertEquals("outro", johnMap["10:16:2"]!![9])
+        assertEquals("ovelha", johnMap["10:16:3"]!![9])
+        assertEquals("aprisco", johnMap["10:16:10"]!![9])
+        assertEquals("rebanho", johnMap["10:16:24"]!![9])
+        assertEquals("pastor", johnMap["10:16:26"]!![9])
+        assertTrue(john.none { '¶' in it[4] })
+        assertTrue(john.none { it[9].contains("homem de verdade", ignoreCase = true) })
+
+        val isa = readGzip("interlinear_books/book_23.tsv.gz").map { it.split('\t') }
+        val isaMap = isa.associateBy { "${it[1]}:${it[2]}:${it[3]}" }
+        assertEquals("e terra sedenta", isaMap["35:7:4"]!![9])
+        assertEquals("para fontes de", isaMap["35:7:5"]!![9])
+    }
+
+    @Test
+    fun interlinearCompactTextBuilderPreservesSpansAndCleansGlossSequence() {
+        val hebrewWords = listOf(
+            InterlinearWord(
+                bookId = 1, chapter = 1, verse = 1, wordOrder = 3,
+                originalText = "אֱלֹהִ֑ים", transliteration = "Elohim",
+                strongCode = "H0430", morphCode = "HNcmpa", lemma = "אֱלֹהִים", glossPt = "Deus"
+            ),
+            InterlinearWord(
+                bookId = 1, chapter = 1, verse = 1, wordOrder = 1,
+                originalText = "בְּרֵאשִׁ֖ית", transliteration = "bereshit",
+                strongCode = "H7225", morphCode = "HR/Ncfsa", lemma = "רֵאשִׁית", glossPt = "no princípio"
+            ),
+            InterlinearWord(
+                bookId = 1, chapter = 1, verse = 1, wordOrder = 4,
+                originalText = "אֵ֥ת", transliteration = "et",
+                strongCode = "H0853", morphCode = "HTo", lemma = "אֵת", glossPt = "obj"
+            ),
+            InterlinearWord(
+                bookId = 1, chapter = 1, verse = 1, wordOrder = 2,
+                originalText = "בָּרָ֣א", transliteration = "bara",
+                strongCode = "H1254", morphCode = "HVqp3ms", lemma = "בָּרָא", glossPt = "criou"
+            ),
+            InterlinearWord(
+                bookId = 1, chapter = 1, verse = 1, wordOrder = 5,
+                originalText = "הַשָּׁמַ֖יִם", transliteration = "hashamayim",
+                strongCode = "H8064", morphCode = "HTd/Ncmpa", lemma = "שָׁמַיִם", glossPt = "os céus"
+            ),
+            InterlinearWord(
+                bookId = 1, chapter = 1, verse = 1, wordOrder = 6,
+                originalText = "וְאֵ֥ת", transliteration = "veet",
+                strongCode = "H0853", morphCode = "HC/To", lemma = "אֵת", glossPt = "e obj"
+            ),
+            InterlinearWord(
+                bookId = 1, chapter = 1, verse = 1, wordOrder = 7,
+                originalText = "הָאָֽרֶץ׃", transliteration = "haaretz",
+                strongCode = "H0776", morphCode = "HTd/Ncfsa", lemma = "אֶרֶץ", glossPt = "a terra"
+            )
+        )
+
+        val hebLine = com.example.domain.InterlinearCompactTextBuilder.build(hebrewWords)
+        assertEquals(7, hebLine.originalSpans.size)
+        assertEquals("no princípio criou Deus os céus e a terra", hebLine.glossSequence)
+        for (span in hebLine.originalSpans) {
+            assertEquals(
+                span.word.originalText,
+                hebLine.originalSequence.substring(span.start, span.end)
+            )
+        }
+        assertEquals("H7225", hebLine.originalSpans.first().word.strongCode)
+        assertEquals("H0776", hebLine.originalSpans.last().word.strongCode)
+
+        val greekWords = listOf(
+            InterlinearWord(
+                bookId = 43, chapter = 1, verse = 1, wordOrder = 1,
+                originalText = "Ἐν", transliteration = "En",
+                strongCode = "G1722", morphCode = "PREP", lemma = "ἐν", glossPt = "no"
+            ),
+            InterlinearWord(
+                bookId = 43, chapter = 1, verse = 1, wordOrder = 2,
+                originalText = "ἀρχῇ", transliteration = "arche",
+                strongCode = "G0746", morphCode = "N-DSF", lemma = "ἀρχή", glossPt = "princípio"
+            ),
+            InterlinearWord(
+                bookId = 43, chapter = 1, verse = 1, wordOrder = 3,
+                originalText = "ἦν", transliteration = "en",
+                strongCode = "G1510", morphCode = "V-IAI-3S", lemma = "εἰμί", glossPt = "era"
+            ),
+            InterlinearWord(
+                bookId = 43, chapter = 1, verse = 1, wordOrder = 4,
+                originalText = "ὁ", transliteration = "ho",
+                strongCode = "G3588", morphCode = "T-NSM", lemma = "ὁ", glossPt = "o"
+            ),
+            InterlinearWord(
+                bookId = 43, chapter = 1, verse = 1, wordOrder = 5,
+                originalText = "λόγος,", transliteration = "logos",
+                strongCode = "G3056", morphCode = "N-NSM", lemma = "λόγος", glossPt = "palavra"
+            )
+        )
+
+        val grkLine = com.example.domain.InterlinearCompactTextBuilder.build(greekWords)
+        assertEquals("Ἐν ἀρχῇ ἦν ὁ λόγος,", grkLine.originalSequence)
+        assertEquals("no princípio era o palavra", grkLine.glossSequence)
+        assertEquals(5, grkLine.originalSpans.size)
+        assertEquals("G3056", grkLine.originalSpans.last().word.strongCode)
+        assertEquals(
+            "λόγος,",
+            grkLine.originalSequence.substring(
+                grkLine.originalSpans.last().start,
+                grkLine.originalSpans.last().end
+            )
+        )
+
+        val emptyLine = com.example.domain.InterlinearCompactTextBuilder.build(emptyList())
+        assertEquals("", emptyLine.originalSequence)
+        assertEquals("", emptyLine.glossSequence)
+        assertTrue(emptyLine.originalSpans.isEmpty())
+    }
+
+    @Test
+    fun auditStep1CriticalDataFixesAreVerified() {
+        val baseDir = listOf(
+            java.io.File("src/main/assets/estudos_ptbr"),
+            java.io.File("app/src/main/assets/estudos_ptbr")
+        ).firstOrNull { it.isDirectory }
+        assertNotNull("Diretório estudos_ptbr não encontrado", baseDir)
+
+        fun readGzip(rel: String): List<String> =
+            java.util.zip.GZIPInputStream(java.io.File(baseDir!!, rel).inputStream())
+                .bufferedReader(Charsets.UTF_8).use { it.readLines() }
+
+        val strongRows = readGzip("strong_lexicon_ptbr.tsv.gz").map { it.split('\t') }
+        val strongMap = strongRows.associateBy { it[0] }
+        assertEquals(14294, strongRows.size)
+        val canonSet = strongRows.map { EmetRepository.canonicalStrongCode(it[0]) }.toSet()
+        assertEquals("Duplicatas canônicas detectadas no Strong", strongRows.size, canonSet.size)
+        assertTrue(strongRows.none { it[4].contains("contra contra", ignoreCase = true) })
+        assertTrue(strongRows.none { it[4].contains("não, não, não", ignoreCase = true) })
+        assertTrue(strongRows.none { it[7].contains("Forte PT-BR", ignoreCase = true) })
+        assertEquals("Sobre, em, acima de, em direção a, contra, diante de", strongMap["G1909"]!![4])
+        assertEquals("Vontade, desejo, propósito, beneplácito", strongMap["G2307"]!![4])
+        assertEquals("Amonita (descendente de Amom)", strongMap["H5984"]!![4])
+        assertEquals("Israelita (descendente de Israel)", strongMap["H3481"]!![4])
+        assertEquals("Escritura, texto sagrado, escrito", strongMap["G1124"]!![4])
+        assertEquals("Coxo, manco, aleijado", strongMap["G5560"]!![4])
+        assertEquals("Coxo, manco, aleijado", strongMap["H6455"]!![4])
+        assertEquals("Eles, elas, aqueles, aquelas", strongMap["H1992"]!![4])
+        assertEquals("Nós", strongMap["H587"]!![4])
+        assertEquals("Etíope (Nome próprio bíblico)", strongMap["G128"]!![4])
+        assertEquals("Cristão (Nome próprio bíblico)", strongMap["G5546"]!![4])
+        assertEquals("Marcador de objeto direto (אֵת)", strongMap["H853"]!![4])
+
+        val usedCodes = HashSet<String>()
+        val nononoRegex = Regex("""(?:não,\s*){2,}não""", RegexOption.IGNORE_CASE)
+        for (bookId in 1..66) {
+            val rows = readGzip("interlinear_books/book_$bookId.tsv.gz").map { it.split('\t') }
+            for (r in rows) {
+                usedCodes += r[6].trim().uppercase().replace(Regex("""^([HG])0+(\d+)"""), "$1$2")
+                val g = r[9]
+                assertFalse("Loop 'não, não, não' em livro $bookId ${r[1]}:${r[2]} -> $g", nononoRegex.containsMatchIn(g))
+                assertFalse("Loop 'Deus, Deus, Deus' em livro $bookId ${r[1]}:${r[2]}", g.equals("Deus, Deus, Deus", ignoreCase = true))
+                assertFalse("'Ponham-na na morte' em livro $bookId ${r[1]}:${r[2]}", g.contains("Ponham-na na morte", ignoreCase = true))
+                assertFalse("'uma droga' em livro $bookId ${r[1]}:${r[2]}", g.contains("uma droga", ignoreCase = true))
+                assertFalse("'amonite' em inglês em livro $bookId ${r[1]}:${r[2]}", Regex("""\bamonites?\b""", RegexOption.IGNORE_CASE).containsMatchIn(g))
+            }
+        }
+        val placeholderRegex = Regex("""^Termo (grego|hebraico|aramaico|da língua original)""", RegexOption.IGNORE_CASE)
+        for (r in strongRows) {
+            assertFalse("Placeholder restante em Strong ${r[0]}: ${r[4]}", placeholderRegex.containsMatchIn(r[4]))
+        }
+        val strongCanonSet = strongRows.map { EmetRepository.canonicalStrongCode(it[0]) }.toSet()
+        val missingUsed = usedCodes.filter {
+            val padded = it.replace(Regex("""^([HG])(\d+)([A-Z]?)$""")) { m ->
+                "${m.groupValues[1]}${m.groupValues[2].padStart(4, '0')}${m.groupValues[3]}"
+            }
+            padded !in strongCanonSet
+        }
+        assertTrue("Strongs usados no interlinear ausentes no léxico: $missingUsed", missingUsed.isEmpty())
+    }
+
+    @Test
+    fun auditStep3InterlinearAndOriginalsPolishAreVerified() {
+        val baseDir = listOf(
+            java.io.File("src/main/assets/estudos_ptbr"),
+            java.io.File("app/src/main/assets/estudos_ptbr")
+        ).firstOrNull { it.isDirectory }
+        assertNotNull("Diretório estudos_ptbr não encontrado", baseDir)
+
+        fun readGzip(rel: String): List<String> =
+            java.util.zip.GZIPInputStream(java.io.File(baseDir!!, rel).inputStream())
+                .bufferedReader(Charsets.UTF_8).use { it.readLines() }
+
+        val origLines = readGzip("originals_verses_ptbr.tsv.gz")
+        assertEquals(31210, origLines.size)
+        assertTrue("Marcas '¶' residuais nos originais", origLines.none { '¶' in it })
+
+        val badContractionRegex = Regex("""(?<![\p{L}\p{N}])(por a|por o|por as|por os|de a|de o|de as|de os|em a|em o|em as|em os|ao terra|ao casa|ao mulher|ao luz|ao cidade|ao rainha|ao mãe|ao esposa|ao alma)(?![\p{L}\p{N}])""", RegexOption.IGNORE_CASE)
+        var psalmSuperscriptionVerses = 0
+        for (b in 1..66) {
+            val rows = readGzip("interlinear_books/book_$b.tsv.gz").map { it.split('\t') }
+            val v0Set = HashSet<String>()
+            for (r in rows) {
+                if (r[2] == "0") v0Set += r[1]
+                val g = r[9]
+                assertFalse("Colchete solto em livro $b ${r[1]}:${r[2]} -> $g", '[' in g || ']' in g)
+                assertFalse("Contração quebrada em livro $b ${r[1]}:${r[2]} -> $g", badContractionRegex.containsMatchIn(g))
+                assertFalse("Barra em glosa livro $b ${r[1]}:${r[2]} -> $g", '/' in g)
+                if (!(b == 2 && r[1] == "4" && r[2] == "2")) {
+                    assertFalse("'O que é isso?' corrompido em livro $b ${r[1]}:${r[2]} -> $g", g.contains("o que é isso?", ignoreCase = true))
+                }
+            }
+            if (b == 19) psalmSuperscriptionVerses = v0Set.size
+        }
+        assertEquals(116, psalmSuperscriptionVerses)
+
+        assertEquals("obj. dir.", com.example.domain.InterlinearCompactTextBuilder.formatFullModeGloss("obj"))
+        assertEquals("e obj. dir.", com.example.domain.InterlinearCompactTextBuilder.formatFullModeGloss("e obj"))
+        assertEquals("obj. dir. · eles", com.example.domain.InterlinearCompactTextBuilder.formatFullModeGloss("obj eles"))
+        assertEquals("e obj. dir. · me", com.example.domain.InterlinearCompactTextBuilder.formatFullModeGloss("e obj me"))
+        assertEquals("no princípio", com.example.domain.InterlinearCompactTextBuilder.formatFullModeGloss("no princípio"))
+    }
+
+    @Test
+    fun auditStep4StrongLexicalEnrichmentIsVerified() {
+        val baseDir = listOf(
+            java.io.File("src/main/assets/estudos_ptbr"),
+            java.io.File("app/src/main/assets/estudos_ptbr")
+        ).firstOrNull { it.isDirectory }
+        assertNotNull("Diretório estudos_ptbr não encontrado", baseDir)
+
+        val rows = java.util.zip.GZIPInputStream(java.io.File(baseDir!!, "strong_lexicon_ptbr.tsv.gz").inputStream())
+            .bufferedReader(Charsets.UTF_8).use { it.readLines() }
+            .map { it.split('\t') }
+        val byCode = rows.associateBy { it[0] }
+
+        assertEquals(14294, rows.size)
+        assertTrue("Todas as linhas devem ter 11 colunas (incluindo BDB/Thayer e Abbott-Smith)", rows.all { it.size == 11 })
+
+        // No unbalanced parens or broken leading punctuation in shortDef
+        for (r in rows) {
+            val sd = r[4].trim()
+            assertEquals("Parênteses desbalanceados em ${r[0]}: $sd", sd.count { it == '(' }, sd.count { it == ')' })
+            assertTrue("Início inválido em ${r[0]}: $sd", sd.isEmpty() || sd[0] !in "-–—:,;/(")
+        }
+
+        // Fixed high-frequency mistranslations
+        assertEquals("Cidade, povoação fortificada, metrópole", byCode["H5892"]!![4])
+        assertEquals("Casa, templo, família, morada, dinastia", byCode["H1004"]!![4])
+        assertTrue(byCode["H1004"]!![7].contains("Substantivo masculino"))
+        assertEquals("Ele, ela, aquele, aquilo, o mesmo", byCode["H1931"]!![4])
+        assertEquals("Levantar-se, erguer-se, estabelecer, cumprir", byCode["H6965"]!![4])
+        assertEquals("Ele, ela, isso, mesmo, próprio", byCode["G846"]!![4])
+        assertEquals("Para, a, até, em direção a, junto a", byCode["H413"]!![4])
+        assertEquals("Que, porque, pois, visto que", byCode["G3754"]!![4])
+        assertEquals("Este, esta, isto, esse, essa", byCode["G3778"]!![4])
+        assertEquals("Assim, desse modo, igualmente, tão", byCode["G3779"]!![4])
+        assertEquals("Obra, feito, trabalho, ação, criação", byCode["H4639"]!![4])
+
+        // Multi-sense + classical lexicon coverage
+        val multiSenseCount = rows.count { "1. " in it[5] && "2. " in it[5] }
+        val classicalCount = rows.count { it[9].isNotBlank() && it[10].isNotBlank() }
+        assertTrue("Esperado >= 220 verbetes multi-acepção, obtido $multiSenseCount", multiSenseCount >= 220)
+        assertTrue("Esperado >= 160 verbetes com notas BDB/Thayer e Abbott-Smith, obtido $classicalCount", classicalCount >= 160)
+
+        // Flagship theological entries include distinct classical notes for ExegeticalFormatter
+        for (code in listOf("G26", "G3056", "G4102", "H3068", "H2617", "H7965", "H6944")) {
+            val r = byCode[code]!!
+            assertTrue("BDB/Thayer ausente em $code", r[9].isNotBlank())
+            assertTrue("Abbott-Smith/Etimologia ausente em $code", r[10].isNotBlank())
+            val view = com.example.domain.ExegeticalFormatter.consolidateStrongEntry(
+                shortDef = r[4],
+                detailedDef = r[5].replace("\\n", "\n"),
+                bdbThayerDef = r[9].replace("\\n", "\n"),
+                abbottSmithNotes = r[10].replace("\\n", "\n"),
+                etymology = r[6],
+                usageSummary = r[7],
+                isHebrew = code.startsWith("H")
+            )
+            assertTrue("Acepções unificadas vazias em $code", view.unifiedSenses.isNotEmpty())
+            assertTrue("Seções clássicas ausentes em $code", view.classicalAdditions.isNotEmpty())
+        }
     }
 }

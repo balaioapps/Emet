@@ -129,7 +129,7 @@ fun HomeWelcomeScreen(
     onToggleTodayDevotionalRead: (String) -> Unit = {},
     onEditUserName: () -> Unit,
     onContinueReading: () -> Unit,
-    onJumpToPassage: (bookId: Int, chapter: Int) -> Unit,
+    onJumpToPassage: (bookId: Int, chapter: Int, verse: Int?) -> Unit,
     onOpenDailyVerseStudio: (DailyVerseShowcase, VerseImageOutputFormat) -> Unit,
     onInspectStrongCode: (String) -> Unit,
     onOpenReadingPlanDay: (ReadingPlanDay) -> Unit,
@@ -275,7 +275,7 @@ fun HomeWelcomeScreen(
                         dailyVerse = dailyVerse,
                         onOpenArte = { onOpenDailyVerseStudio(dailyVerse, VerseImageOutputFormat.PNG) },
                         onOpenVideo = { onOpenDailyVerseStudio(dailyVerse, VerseImageOutputFormat.VIDEO_MP4) },
-                        onReadChapter = { onJumpToPassage(dailyVerse.bookId, dailyVerse.chapter) },
+                        onReadChapter = { onJumpToPassage(dailyVerse.bookId, dailyVerse.chapter, dailyVerse.verse) },
                         onInspectStrong = { onInspectStrongCode(dailyVerse.strongCode) }
                     )
                 }

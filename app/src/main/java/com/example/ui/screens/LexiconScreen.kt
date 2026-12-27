@@ -52,6 +52,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +76,8 @@ import com.example.data.model.BibleVerse
 import com.example.data.model.OutlineWithTopics
 import com.example.data.model.StrongEntry
 import com.example.data.repository.EmetRepository
+import com.example.domain.ExegeticalFormatter
+import com.example.domain.StrongFamilyCatalog
 import com.example.domain.StrongFilterEngine
 import com.example.domain.StrongPosFilter
 import com.example.domain.TheologicalAndTskCatalog
@@ -112,7 +115,7 @@ fun LexiconScreen(
     onToggleFavoriteStrong: (String) -> Unit = {},
     onTheologicalCategoryChange: (String) -> Unit = {},
     onSelectStrong: (String) -> Unit,
-    onJumpToVerse: (Int, Int) -> Unit,
+    onJumpToVerse: (Int, Int, Int?) -> Unit,
     onSendVerseToOutline: ((Long, BibleVerse) -> Unit)? = null,
     onOpenStrongComparison: () -> Unit = {},
     onSendDictionaryEntryToOutline: ((Long, TheologicalDictionaryEntry) -> Unit)? = null,
@@ -218,7 +221,7 @@ fun LexiconScreen(
                         Text(
                             when (searchState.activeTab) {
                                 ReferenceTab.VERSES -> "Buscar palavra ou frase em $activeTranslationName..."
-                                ReferenceTab.LEXICONS -> "Buscar Strong (H0571, G3056), BDB, Thayer..."
+                                ReferenceTab.LEXICONS -> "Buscar Strong (H2617, G5485), domínio ou família..."
                                 ReferenceTab.THEOLOGICAL_DICTIONARY -> "Buscar tema ou doutrina (Graça, Aliança, Logos)..."
                             },
                             maxLines = 1,
@@ -343,6 +346,7 @@ fun LexiconScreen(
                             MaterialTheme.colorScheme.surfaceContainer
                         },
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .heightIn(min = 36.dp)
                             .testTag("lexicon_toggle_filters_button")
                     ) {
@@ -898,62 +902,67 @@ fun LexiconScreen(
                                         }
                                     }
                                     Spacer(modifier = Modifier.height(6.dp))
-                                    val showcaseHighlight = remember(entry.code) {
-                                        TheologicalAndTskCatalog.findDailyHighlightByStrongCode(entry.code)
-                                    }
                                     val dictHighlight = remember(entry.code) {
                                         TheologicalAndTskCatalog.findDictionaryEntryByStrongCode(entry.code)
                                     }
-                                    if (showcaseHighlight != null || dictHighlight != null) {
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text(
-                                                text = if (dictHighlight != null) {
-                                                    "Sentido Teológico (${dictHighlight.termPt}): ${showcaseHighlight?.originalMeaning ?: dictHighlight.summary}"
-                                                } else {
-                                                    "Sentido Teológico (${showcaseHighlight?.referenceLabel}): ${showcaseHighlight?.originalMeaning}"
-                                                },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(6.dp))
+                                    val cleanShortDef = remember(entry.code, entry.shortDef) {
+                                        ExegeticalFormatter.cleanStrongShortDef(entry.shortDef)
+                                    }
+                                    val familyCount = remember(entry.code, entry.relatedStrongs) {
+                                        StrongFamilyCatalog.resolveRelatedCodes(entry.code, entry.relatedStrongs).size
                                     }
                                     Text(
-                                        text = entry.shortDef,
+                                        text = cleanShortDef.ifBlank { entry.shortDef },
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (entry.semanticDomain.isNotBlank()) {
+                                    if (entry.semanticDomain.isNotBlank() || dictHighlight != null || familyCount > 0) {
                                         Spacer(modifier = Modifier.height(6.dp))
-                                        Row(
+                                        FlowRow(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(6.dp),
-                                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
-                                            ) {
-                                                Text(
-                                                    text = entry.semanticDomain,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                                )
+                                            if (entry.semanticDomain.isNotBlank()) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
+                                                ) {
+                                                    Text(
+                                                        text = entry.semanticDomain,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                    )
+                                                }
                                             }
-                                            Text(
-                                                text = if (isHebrew) "Strong · BDB · Léxico Hebraico" else "Strong · Thayer · Abbott-Smith",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                            if (dictHighlight != null) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                                                ) {
+                                                    Text(
+                                                        text = "Tema: ${dictHighlight.termPt}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                            }
+                                            if (familyCount > 0) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                                ) {
+                                                    Text(
+                                                        text = "Família ($familyCount)",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -972,7 +981,7 @@ fun LexiconScreen(
                 ) {
                     item(key = "theological_dict_intro") {
                         Text(
-                            text = "Sentido Teológico & Dicionário Temático (${theologicalEntries.size} verbetes). Toque nos códigos Strong ou nas referências bíblicas para abrir imediatamente:",
+                            text = "Temas Teológicos & Dicionário Bíblico (${theologicalEntries.size} verbetes). Toque para abrir explicações, Strong e passagens:",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1073,7 +1082,7 @@ fun LexiconScreen(
                                 )
                             }
                             Card(
-                                onClick = { onJumpToVerse(verse.bookId, verse.chapter) },
+                                onClick = { onJumpToVerse(verse.bookId, verse.chapter, verse.verse) },
                                 shape = RoundedCornerShape(18.dp),
                                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                                 border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
@@ -1459,7 +1468,7 @@ private fun TheologicalDictionaryEntryCard(
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,
     onSelectStrong: (String) -> Unit,
-    onJumpToVerse: (Int, Int) -> Unit,
+    onJumpToVerse: (Int, Int, Int?) -> Unit,
     onSendToOutline: (() -> Unit)? = null,
     onCreateVideo: (() -> Unit)? = null
 ) {
@@ -1618,7 +1627,7 @@ private fun TheologicalDictionaryEntryCard(
                             ) {
                                 entry.keyPassages.forEach { ref ->
                                     Surface(
-                                        onClick = { onJumpToVerse(ref.bookId, ref.chapter) },
+                                        onClick = { onJumpToVerse(ref.bookId, ref.chapter, ref.verse) },
                                         shape = RoundedCornerShape(8.dp),
                                         color = MaterialTheme.colorScheme.primaryContainer,
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))

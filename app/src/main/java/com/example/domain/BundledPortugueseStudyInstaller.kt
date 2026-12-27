@@ -47,7 +47,7 @@ data class BundledBiblesIndexProgress(
  * - `bibles/<versao>_bible_ptbr.tsv.gz`: Todas as demais 9 Bíblias completas em PT-BR (NVI, NVT, ARA, ARC, ACF, KJA, NAA, NTLH, AA)
  * - `originals_verses_ptbr.tsv.gz`: Todos os 39 livros do Antigo Testamento Hebraico (WLC, 23.261 versículos) e todos os 27 livros do Novo Testamento Grego (SBLGNT, 7.949 versículos)
  * - `interlinear_books/book_1.tsv.gz` .. `book_66.tsv.gz`: Interlinear palavra por palavra dos 66 livros (447.379 palavras) com glosas 100% em português, códigos Strong e morfologia
- * - `strong_lexicon_ptbr.tsv.gz`: Todos os verbetes Strong Hebraico (H1..H8674) e Grego (G1..G5624) em português
+ * - `strong_lexicon_ptbr.tsv.gz`: 14.294 verbetes Strong canônicos únicos (Hebraico e Grego) sem duplicatas ou placeholders em português
  * - `aquifer_study_notes_ptbr.tsv.gz`: 16.921 notas de estudo versículo a versículo e perícopes Aquifer / Tyndale (PT-BR, CC BY-SA 4.0)
  */
 object BundledPortugueseStudyInstaller {
@@ -55,15 +55,15 @@ object BundledPortugueseStudyInstaller {
     private const val PREFS_NAME = "emet_bundled_pt_studies_prefs"
     private const val KEY_INSTALLED_VERSION = "bundled_pt_studies_version"
     private const val KEY_WIPED_FOR_VERSION = "wiped_for_version"
-    private const val KEY_COMPLETED_INTERLINEAR_BOOKS = "completed_interlinear_books_v10"
+    private const val KEY_COMPLETED_INTERLINEAR_BOOKS = "completed_interlinear_books_v13"
     private const val KEY_COMPLETED_BUNDLED_BIBLES = "completed_bundled_bibles_v2"
     private const val KEY_AQUIFER_NOTES_VERSION = "aquifer_study_notes_version"
     private const val KEY_STRONG_CLEAN_VERSION = "bundled_strong_clean_version"
     private const val KEY_INTERLINEAR_CLEAN_VERSION = "bundled_interlinear_clean_version"
     private const val CURRENT_BUNDLED_VERSION = 10
-    private const val CURRENT_AQUIFER_NOTES_VERSION = 1
-    private const val CURRENT_STRONG_CLEAN_VERSION = 7
-    private const val CURRENT_INTERLINEAR_CLEAN_VERSION = 8
+    private const val CURRENT_AQUIFER_NOTES_VERSION = 2
+    private const val CURRENT_STRONG_CLEAN_VERSION = 12
+    private const val CURRENT_INTERLINEAR_CLEAN_VERSION = 11
     private const val AQUIFER_SOURCE_NAME = "Aquifer / Tyndale (PT-BR)"
     private const val TAG = "EmetBundledInstaller"
 
@@ -678,7 +678,7 @@ object BundledPortugueseStudyInstaller {
                         val lemma = cols[8].trim()
                         val glossPt = cols[9].trim()
 
-                        if (bId in 1..66 && chapter > 0 && verse > 0 && originalText.isNotEmpty()) {
+                        if (bId in 1..66 && chapter > 0 && verse >= 0 && originalText.isNotEmpty()) {
                             words.add(
                                 InterlinearWord(
                                     bookId = bId,
@@ -721,13 +721,20 @@ object BundledPortugueseStudyInstaller {
                         val lang = cols[1].trim()
                         val lemma = cols[2].trim().ifEmpty { code }
                         val translit = cols[3].trim().ifEmpty { code }
-                        val shortDef = cols[4].trim()
-                        val detailedDef = cols[5].replace("\\n", "\n").trim()
-                        val etymology = cols[6].trim()
-                        val usageSummary = cols[7].trim()
-                        val semanticDomain = cols[8].trim()
+                        val rawShortDef = cols[4].trim()
+                        val rawDetailedDef = cols[5].replace("\\n", "\n").trim()
+                        val cleanedShortDef = ExegeticalFormatter.cleanStrongShortDef(rawShortDef)
+                        val cleanedDetailedDef = ExegeticalFormatter.cleanLexicalText(rawDetailedDef)
+                        val etymology = ExegeticalFormatter.cleanLexicalText(cols[6].trim())
+                        val usageSummary = ExegeticalFormatter.cleanLexicalText(cols[7].trim())
+                        val semanticDomain = ExegeticalFormatter.cleanLexicalText(cols[8].trim())
+                        val rawBdbThayer = cols.getOrNull(9)?.replace("\\n", "\n")?.trim().orEmpty()
+                        val rawAbbottSmith = cols.getOrNull(10)?.replace("\\n", "\n")?.trim().orEmpty()
+                        val bdbThayerDef = ExegeticalFormatter.cleanLexicalText(rawBdbThayer)
+                        val abbottSmithNotes = ExegeticalFormatter.cleanLexicalText(rawAbbottSmith)
+                        val relatedStrongs = StrongFamilyCatalog.resolveRelatedCsv(code)
 
-                        if (code.isNotEmpty() && (shortDef.isNotEmpty() || detailedDef.isNotEmpty())) {
+                        if (code.isNotEmpty() && (cleanedShortDef.isNotEmpty() || cleanedDetailedDef.isNotEmpty())) {
                             entries.add(
                                 StrongEntry(
                                     code = code,
@@ -735,13 +742,14 @@ object BundledPortugueseStudyInstaller {
                                     lemma = lemma,
                                     transliteration = translit,
                                     pronunciation = translit,
-                                    shortDef = shortDef.ifEmpty { detailedDef.take(90) },
-                                    detailedDef = detailedDef.ifEmpty { shortDef },
-                                    bdbThayerDef = "",
-                                    abbottSmithNotes = "",
+                                    shortDef = cleanedShortDef.ifEmpty { cleanedDetailedDef.take(90) },
+                                    detailedDef = cleanedDetailedDef.ifEmpty { cleanedShortDef },
+                                    bdbThayerDef = bdbThayerDef,
+                                    abbottSmithNotes = abbottSmithNotes,
                                     semanticDomain = semanticDomain,
                                     etymology = etymology,
-                                    usageSummary = usageSummary
+                                    usageSummary = usageSummary,
+                                    relatedStrongs = relatedStrongs
                                 )
                             )
                             installedCodes.add(code)
@@ -778,8 +786,10 @@ object BundledPortugueseStudyInstaller {
                         val verse = cols[2].toIntOrNull() ?: 0
                         val source = cols[3].trim().ifEmpty { AQUIFER_SOURCE_NAME }
                         val type = cols[4].trim().ifEmpty { "ESTUDO_AOSN_VERSO_PT" }
-                        val title = cols[5].trim()
-                        val content = cols[6].replace("\\n", "\n").trim()
+                        val title = ExegeticalFormatter.normalizeHtmlPreservingParagraphs(cols[5].trim())
+                        val content = ExegeticalFormatter.cleanCommentaryText(
+                            cols[6].replace("\\n", "\n").trim()
+                        )
 
                         if (bookId in 1..66 && chapter > 0 && verse > 0 && content.isNotEmpty()) {
                             items.add(

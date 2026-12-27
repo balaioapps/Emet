@@ -107,7 +107,7 @@ fun DevotionalReaderOverlay(
     onSetMonthFilter: (Int?) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onToggleRead: (String) -> Unit,
-    onOpenAnchorChapter: (bookId: Int, chapter: Int) -> Unit,
+    onOpenAnchorChapter: (bookId: Int, chapter: Int, verse: Int?) -> Unit,
     onShareDevotionalText: (entry: DailyDevotionalEntry, resolvedVerseText: String, translationShort: String) -> Unit,
     onGeneratePreviewOutline: (DailyDevotionalEntry) -> Unit,
     onClearPreviewOutline: () -> Unit,
@@ -417,7 +417,7 @@ fun DevotionalReaderOverlay(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 TextButton(
-                                    onClick = { onOpenAnchorChapter(entry.bookId, entry.chapter) },
+                                    onClick = { onOpenAnchorChapter(entry.bookId, entry.chapter, entry.verseStart) },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     modifier = Modifier
                                         .align(Alignment.End)

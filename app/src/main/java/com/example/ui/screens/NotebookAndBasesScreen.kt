@@ -61,6 +61,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -122,7 +123,7 @@ fun NotebookAndBasesScreen(
     onShareNotebookPdf: (NotebookExportScope) -> Unit = {},
     onExportCollaborativeStudies: () -> Unit = {},
     onImportCollaborativeStudy: () -> Unit = {},
-    onJumpToPassage: (Int, Int) -> Unit,
+    onJumpToPassage: (Int, Int, Int?) -> Unit,
     onDeleteNote: (VerseNote) -> Unit,
     onSaveNote: (VerseNote) -> Unit = {},
     onUpdateBookmarkFolderAndTags: (String, String, String) -> Unit = { _, _, _ -> },
@@ -240,7 +241,7 @@ fun NotebookAndBasesScreen(
                 ) {
                     val tabs = listOf(
                         0 to "Progresso & Planos",
-                        1 to "Notas (${notes.size})",
+                        1 to "Minhas Notas (${notes.size})",
                         2 to "Destaques (${highlights.size})",
                         3 to "Favoritos (${bookmarks.size})",
                         4 to "Biblioteca & Ajustes"
@@ -291,7 +292,7 @@ fun NotebookAndBasesScreen(
                         onOpenPlanDay = onOpenReadingPlanDay,
                         onTogglePlanDay = onToggleReadingPlanDay,
                         onRequestResetPlan = { showResetPlanDialog = true },
-                        onJumpToBook = onJumpToPassage,
+                        onJumpToBook = { bId, ch -> onJumpToPassage(bId, ch, null) },
                         dayFilter = planDayFilter,
                         onChangeDayFilter = { planDayFilter = it },
                         visibleDayLimit = visiblePlanDaysLimit,
@@ -436,31 +437,53 @@ fun NotebookAndBasesScreen(
                         items(filteredNotes, key = { it.id }) { note ->
                             val book = booksById[note.bookId]
                             Card(
-                                onClick = { onJumpToPassage(note.bookId, note.chapter) },
-                                shape = RoundedCornerShape(18.dp),
+                                onClick = { onJumpToPassage(note.bookId, note.chapter, note.verse) },
+                                shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.22f)
+                                ),
+                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f))
                             ) {
-                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = "${book?.name ?: "Livro"} ${note.chapter}:${note.verse}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f)
+                                            ) {
+                                                Text(
+                                                    text = "Nota pessoal",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = "${book?.name ?: "Livro"} ${note.chapter}:${note.verse}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Surface(
                                                 onClick = { editingFolderTagsNote = note },
                                                 shape = RoundedCornerShape(10.dp),
                                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                                 modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
                                                     .heightIn(min = 36.dp)
                                                     .testTag("edit_note_folder_${note.id}")
                                             ) {
@@ -485,7 +508,11 @@ fun NotebookAndBasesScreen(
                                             }
                                         }
                                     }
-                                    Text(note.title, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        text = note.title,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                     Text(
                                         text = RichTextEngine.renderAnnotated(
                                             raw = note.contentRich,
@@ -501,21 +528,21 @@ fun NotebookAndBasesScreen(
                                             if (note.folder.isNotBlank()) {
                                                 Surface(
                                                     shape = RoundedCornerShape(6.dp),
-                                                    color = MaterialTheme.colorScheme.primaryContainer
+                                                    color = MaterialTheme.colorScheme.surfaceContainerHigh
                                                 ) {
                                                     Text(
                                                         text = "Pasta: ${note.folder}",
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                                     )
                                                 }
                                             }
                                             if (note.tags.isNotBlank()) {
                                                 Text(
-                                                    text = "Tags: ${note.tags}",
+                                                    text = "#${note.tags.replace(",", " · #").replace(" ", "")}",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.secondary
+                                                    color = MaterialTheme.colorScheme.tertiary
                                                 )
                                             }
                                         }
@@ -577,7 +604,7 @@ fun NotebookAndBasesScreen(
                             val theme = HighlightTheme.fromId(hl.themeId) ?: HighlightTheme.PROMESSA
                             val book = booksById[hl.bookId]
                             Card(
-                                onClick = { onJumpToPassage(hl.bookId, hl.chapter) },
+                                onClick = { onJumpToPassage(hl.bookId, hl.chapter, hl.verse) },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp),

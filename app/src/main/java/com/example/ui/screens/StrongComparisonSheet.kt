@@ -95,7 +95,7 @@ fun StrongComparisonSheet(
     onSwapTerms: () -> Unit,
     onSearchStrong: suspend (String) -> List<StrongEntry>,
     onInspectStrong: (String) -> Unit,
-    onJumpToVerse: (bookId: Int, chapter: Int) -> Unit,
+    onJumpToVerse: (bookId: Int, chapter: Int, verse: Int?) -> Unit,
     onSendComparisonToOutline: (outlineId: Long) -> Unit,
     onSendCooccurrenceVerseToOutline: (outlineId: Long, item: StrongCooccurrenceDisplayItem) -> Unit,
     onDismiss: () -> Unit
@@ -387,7 +387,7 @@ fun StrongComparisonSheet(
                                 codeB = termB.code,
                                 onJumpToVerse = {
                                     onDismiss()
-                                    onJumpToVerse(hit.bookId, hit.chapter)
+                                    onJumpToVerse(hit.bookId, hit.chapter, hit.verse)
                                 },
                                 onAddToOutline = { pendingCooccurrenceForOutline = hit }
                             )

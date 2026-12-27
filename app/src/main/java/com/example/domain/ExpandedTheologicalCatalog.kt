@@ -1408,7 +1408,107 @@ object ExpandedTheologicalCatalog {
             transliteration = "Exaleipho",
             strongCode = "G1813",
             originalMeaning = "Limpar completamente, apagar para sempre sem deixar vestígio",
-            reflectionPt = "A esperança cristã culmina na ternura pessoal de Deus restaurando toda a criação: a dor presente é real, mas tem prazo de validade eterno."
+            reflectionPt = "A esperança cristã culmina na ternura pessoal de Deus restaurando toda a criação: a dor presente é real, mas tem prazo de validade eterno.",
+            targetWordInText = "enxugará"
+        ),
+        DailyVerseShowcase(
+            bookId = 5, chapter = 6, verse = 4,
+            referenceLabel = "Deuteronômio 6:4",
+            defaultTextPt = "Ouve, ó Israel, o Senhor, nosso Deus, é o único Senhor.",
+            originalWord = "אֶחָד",
+            transliteration = "Echad",
+            strongCode = "H0259",
+            originalMeaning = "Um só, unidade singular e indivisível do Deus vivo",
+            reflectionPt = "O Shemá proclama a unicidade absoluta de Yahweh, reafirmada por Jesus como fundamento do maior mandamento e expandida em Cristo e no Espírito.",
+            targetWordInText = "único"
+        ),
+        DailyVerseShowcase(
+            bookId = 19, chapter = 22, verse = 1,
+            referenceLabel = "Salmos 22:1",
+            defaultTextPt = "Deus meu, Deus meu, por que me desamparaste?",
+            originalWord = "עָזַב",
+            transliteration = "Azav",
+            strongCode = "H5800",
+            originalMeaning = "Desamparar, deixar entregue à solidão do juízo e da dor",
+            reflectionPt = "Davi ora o lamento do justo sofredor que Jesus assume nos lábios na cruz, carregando o desamparo do nosso pecado para nos reconciliar com o Pai.",
+            targetWordInText = "desamparaste"
+        ),
+        DailyVerseShowcase(
+            bookId = 19, chapter = 110, verse = 1,
+            referenceLabel = "Salmos 110:1",
+            defaultTextPt = "Disse o Senhor ao meu Senhor: Assenta-te à minha direita, até que eu ponha os teus inimigos por estrado dos teus pés.",
+            originalWord = "יָשַׁב",
+            transliteration = "Yashav",
+            strongCode = "H3427",
+            originalMeaning = "Assentar-se entronizado com autoridade real consumada",
+            reflectionPt = "É o salmo mais citado no Novo Testamento: Jesus mostra que o Messias é simultaneamente Filho de Davi e Senhor entronizado à destra do Pai.",
+            targetWordInText = "Assenta-te"
+        ),
+        DailyVerseShowcase(
+            bookId = 23, chapter = 6, verse = 3,
+            referenceLabel = "Isaías 6:3",
+            defaultTextPt = "Santo, santo, santo é o Senhor dos Exércitos; toda a terra está cheia da sua glória.",
+            originalWord = "קָדוֹשׁ",
+            transliteration = "Qadosh",
+            strongCode = "H6918",
+            originalMeaning = "Transcendentemente puro, separado do comum e glorioso",
+            reflectionPt = "A tríplice aclamação dos serafins ecoa no Apocalipse diante do Cordeiro: a santidade gloriosa de Deus é a base tanto da contrição quanto do perdão expiatório.",
+            targetWordInText = "Santo"
+        ),
+        DailyVerseShowcase(
+            bookId = 24, chapter = 31, verse = 33,
+            referenceLabel = "Jeremias 31:33",
+            defaultTextPt = "Na mente, lhes imprimirei as minhas leis, também no coração lhes inscreverei; eu serei o seu Deus, e eles serão o meu povo.",
+            originalWord = "בְּרִית",
+            transliteration = "Berith",
+            strongCode = "H1285",
+            originalMeaning = "Aliança soberana gravada internamente pelo Espírito",
+            reflectionPt = "Promessa central da Nova Aliança citada em Hebreus 8 e Lucas 22: Deus não apenas dá mandamentos externos, mas transforma o coração por dentro.",
+            targetWordInText = "coração"
+        ),
+        DailyVerseShowcase(
+            bookId = 35, chapter = 2, verse = 4,
+            referenceLabel = "Habacuque 2:4",
+            defaultTextPt = "Eis o soberbo! A sua alma não é reta nele; mas o justo viverá pela sua fé.",
+            originalWord = "אֱמוּנָה",
+            transliteration = "Emunah",
+            strongCode = "H0530",
+            originalMeaning = "Fidelidade confiante e firmeza inabalável na promessa divina",
+            reflectionPt = "Paulo (Rm 1:17; Gl 3:11) e Hebreus (Hb 10:38) citam este oráculo para demonstrar que toda a vida justa diante de Deus brota e persevera pela fé.",
+            targetWordInText = "fé"
+        ),
+        DailyVerseShowcase(
+            bookId = 43, chapter = 1, verse = 14,
+            referenceLabel = "João 1:14",
+            defaultTextPt = "E o Verbo se fez carne e habitou entre nós, cheio de graça e de verdade.",
+            originalWord = "σκηνόω",
+            transliteration = "Skenoo",
+            strongCode = "G4637",
+            originalMeaning = "Armar tenda, tabernacular como na presença do santuário do AT",
+            reflectionPt = "Na encarnação, Cristo cumpre o tabernáculo do deserto: a glória (Shekinah) de Deus habita plenamente entre nós em graça e verdade.",
+            targetWordInText = "habitou"
+        ),
+        DailyVerseShowcase(
+            bookId = 45, chapter = 3, verse = 24,
+            referenceLabel = "Romanos 3:24",
+            defaultTextPt = "Sendo justificados gratuitamente, por sua graça, mediante a redenção que há em Cristo Jesus.",
+            originalWord = "ἀπολύτρωσις",
+            transliteration = "Apolytrosis",
+            strongCode = "G0629",
+            originalMeaning = "Libertação plena mediante o pagamento de um resgate sacrificial",
+            reflectionPt = "Graça gratuita, justificação forense e redenção sacrificial convergem na cruz: Deus é ao mesmo tempo justo e justificador daquele que crê em Jesus.",
+            targetWordInText = "redenção"
+        ),
+        DailyVerseShowcase(
+            bookId = 58, chapter = 10, verse = 19,
+            referenceLabel = "Hebreus 10:19",
+            defaultTextPt = "Tendo, pois, irmãos, intrepidez para entrar no Santo dos Santos, pelo sangue de Jesus.",
+            originalWord = "παρρησία",
+            transliteration = "Parrhesia",
+            strongCode = "G3954",
+            originalMeaning = "Ousadia alegre, confiança aberta e acesso sem temor à presença santa",
+            reflectionPt = "O véu rasgado pelo sangue de Cristo transforma o antigo acesso restrito do sumo sacerdote em entrada confiante para todo crente.",
+            targetWordInText = "intrepidez"
         )
     )
 }

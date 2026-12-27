@@ -1241,7 +1241,7 @@ fun LazyListScope.bookmarksTabItems(
     selectedTag: String? = null,
     onSelectTag: (String?) -> Unit = {},
     onRequestEditFolderAndTags: (VerseBookmark) -> Unit = {},
-    onJumpToPassage: (Int, Int) -> Unit,
+    onJumpToPassage: (Int, Int, Int?) -> Unit,
     onDeleteBookmark: (String) -> Unit
 ) {
     val allFolders = bookmarks.map { it.folder.trim() }.filter { it.isNotEmpty() }.distinct().sorted()
@@ -1370,7 +1370,7 @@ fun LazyListScope.bookmarksTabItems(
             val bookName = booksById[bm.bookId]?.name ?: "Livro ${bm.bookId}"
             val refLabel = if (bm.verse > 0) "$bookName ${bm.chapter}:${bm.verse}" else "$bookName ${bm.chapter}"
             Card(
-                onClick = { onJumpToPassage(bm.bookId, bm.chapter) },
+                onClick = { onJumpToPassage(bm.bookId, bm.chapter, bm.verse.takeIf { it > 0 }) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),

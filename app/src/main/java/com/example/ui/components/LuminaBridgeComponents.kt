@@ -610,10 +610,7 @@ fun LuminaLiveControlBar(
     onToggleExpanded: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (state.savedBaseUrl.isBlank() && state.connectionStatus == LuminaConnectionStatus.DISCONNECTED) {
-        return
-    }
-    if (state.connectionStatus == LuminaConnectionStatus.DISCONNECTED) {
+    if (!state.isOnline) {
         return
     }
 

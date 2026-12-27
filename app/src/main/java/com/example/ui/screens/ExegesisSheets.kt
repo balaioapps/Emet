@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Movie
@@ -115,12 +116,15 @@ import com.example.data.model.VerseCommentary
 import com.example.data.model.VerseHighlight
 import com.example.data.model.VerseNote
 import com.example.data.model.VerseVersionComparison
+import com.example.data.repository.EmetRepository
 import com.example.data.repository.ImageStudioPreferences
 import com.example.domain.ExegeticalFormatter
 import com.example.domain.LexicalSenseItem
 import com.example.domain.MorphologyDecoder
 import com.example.domain.PortugueseTranslator
+import com.example.domain.ResolvedVerseCommentary
 import com.example.domain.RichTextEngine
+import com.example.domain.StrongFamilyCatalog
 import com.example.domain.StrongImageInfo
 import com.example.domain.StrongTheologicalSense
 import com.example.domain.TheologicalAndTskCatalog
@@ -192,12 +196,13 @@ fun VerseStudySheet(
     notes: List<VerseNote>,
     crossRefs: List<CrossReference>,
     commentaries: List<VerseCommentary>,
+    resolvedCommentaries: List<ResolvedVerseCommentary> = emptyList(),
     versionComparisons: List<VerseVersionComparison>,
     outlines: List<OutlineWithTopics>,
     onSetHighlight: (HighlightTheme?) -> Unit,
     onSaveNote: (VerseNote) -> Unit,
     onDeleteNote: (VerseNote) -> Unit,
-    onJumpToPassage: (Int, Int) -> Unit,
+    onJumpToPassage: (Int, Int, Int?) -> Unit,
     onSendToOutline: (Long) -> Unit,
     onSendComparisonToOutline: (Long) -> Unit,
     onSendCommentaryToOutline: (Long, VerseCommentary) -> Unit,
@@ -236,6 +241,7 @@ fun VerseStudySheet(
             notes = notes,
             crossRefs = crossRefs,
             commentaries = commentaries,
+            resolvedCommentaries = resolvedCommentaries,
             versionComparisons = versionComparisons,
             outlines = outlines,
             onSetHighlight = onSetHighlight,
@@ -282,12 +288,13 @@ fun VerseStudyPanelContent(
     notes: List<VerseNote>,
     crossRefs: List<CrossReference>,
     commentaries: List<VerseCommentary>,
+    resolvedCommentaries: List<ResolvedVerseCommentary> = emptyList(),
     versionComparisons: List<VerseVersionComparison>,
     outlines: List<OutlineWithTopics>,
     onSetHighlight: (HighlightTheme?) -> Unit,
     onSaveNote: (VerseNote) -> Unit,
     onDeleteNote: (VerseNote) -> Unit,
-    onJumpToPassage: (Int, Int) -> Unit,
+    onJumpToPassage: (Int, Int, Int?) -> Unit,
     onSendToOutline: (Long) -> Unit,
     onSendComparisonToOutline: (Long) -> Unit,
     onSendCommentaryToOutline: (Long, VerseCommentary) -> Unit,
@@ -336,7 +343,7 @@ fun VerseStudyPanelContent(
     var commentaryForOutline by remember(verse.bookId, verse.chapter, verse.verse) { mutableStateOf<VerseCommentary?>(null) }
     var showAllCommentariesOutlinePicker by remember(verse.bookId, verse.chapter, verse.verse) { mutableStateOf(false) }
     var showHeaderSynthesisOutlinePicker by remember(verse.bookId, verse.chapter, verse.verse) { mutableStateOf(false) }
-    var showSynthesisOutlinePicker by remember(verse.bookId, verse.chapter, verse.verse) { mutableStateOf(false) }
+    var headerSynthesisExpanded by remember(verse.bookId, verse.chapter, verse.verse) { mutableStateOf(false) }
     var crossRefForOutline by remember(verse.bookId, verse.chapter, verse.verse) { mutableStateOf<CrossReference?>(null) }
     var pendingDeleteNote by remember { mutableStateOf<VerseNote?>(null) }
 
@@ -699,20 +706,21 @@ fun VerseStudyPanelContent(
                 }
             }
 
-            // Síntese Teológica concisa exibida apenas quando há conteúdo doutrinário específico
+            // Síntese Teológica em pílula recolhível para não empurrar as abas de estudo para baixo
             resolvedVerseSense?.let { verseSense ->
                 Surface(
-                    onClick = { activeTab = 1 },
+                    onClick = { headerSynthesisExpanded = !headerSynthesisExpanded },
                     shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.48f),
-                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f),
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
                         .testTag("verse_header_theological_sense_card")
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -731,123 +739,244 @@ fun VerseStudyPanelContent(
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = "SÍNTESE TEOLÓGICA",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.secondary,
+                                    text = "Síntese Teológica · ${verseSense.title}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (onSendSynthesisToOutline != null) {
+                            Icon(
+                                imageVector = if (headerSynthesisExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = if (headerSynthesisExpanded) "Recolher síntese teológica" else "Expandir síntese teológica",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        AnimatedVisibility(visible = headerSynthesisExpanded) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = verseSense.meaningSummary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    lineHeight = 19.sp
+                                )
+                                if (verseSense.theologicalInsight.isNotBlank()) {
+                                    Text(
+                                        text = verseSense.theologicalInsight,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        lineHeight = 19.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (verseSense.combinedTerms.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = "TERMOS-CHAVE NO ORIGINAL",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            verseSense.combinedTerms.forEach { term ->
+                                                val matchedWord = interlinearWords.firstOrNull { w ->
+                                                    EmetRepository.canonicalStrongCode(w.strongCode) == term.strongCode
+                                                }
+                                                Surface(
+                                                    onClick = {
+                                                        if (matchedWord != null) {
+                                                            onInspectWord(matchedWord)
+                                                        } else {
+                                                            activeTab = 1
+                                                        }
+                                                    },
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .testTag("synthesis_term_chip_${term.strongCode}")
+                                                ) {
+                                                    Text(
+                                                        text = "${term.strongCode} · ${term.originalText} (${term.transliteration}) — ${term.termTitlePt}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if (verseSense.testamentConnections.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = "CONEXÕES AT ↔ NT",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.tertiary
+                                        )
+                                        verseSense.testamentConnections.forEach { conn ->
+                                            Surface(
+                                                onClick = { onJumpToPassage(conn.bookId, conn.chapter, conn.verse) },
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.52f),
+                                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.32f)),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("synthesis_connection_${conn.bookId}_${conn.chapter}_${conn.verse}")
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = conn.referenceLabel,
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                                                        )
+                                                        Text(
+                                                            text = conn.relationLabel,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.tertiary
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = conn.summaryPt,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        lineHeight = 17.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (onSendSynthesisToOutline != null) {
+                                        Surface(
+                                            onClick = { showHeaderSynthesisOutlinePicker = !showHeaderSynthesisOutlinePicker },
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (showHeaderSynthesisOutlinePicker) {
+                                                MaterialTheme.colorScheme.secondary
+                                            } else {
+                                                MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                                            },
+                                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("header_synthesis_to_outline_button")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Inbox,
+                                                    contentDescription = "Enviar síntese teológica para esboço",
+                                                    tint = if (showHeaderSynthesisOutlinePicker) {
+                                                        MaterialTheme.colorScheme.onSecondary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.secondary
+                                                    },
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = "+ Esboço",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (showHeaderSynthesisOutlinePicker) {
+                                                        MaterialTheme.colorScheme.onSecondary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.secondary
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
                                     Surface(
-                                        onClick = { showHeaderSynthesisOutlinePicker = !showHeaderSynthesisOutlinePicker },
+                                        onClick = { openSynthesisVideoStudio() },
                                         shape = RoundedCornerShape(999.dp),
-                                        color = if (showHeaderSynthesisOutlinePicker) {
-                                            MaterialTheme.colorScheme.secondary
-                                        } else {
-                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
-                                        },
-                                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
-                                        modifier = Modifier.testTag("header_synthesis_to_outline_button")
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("header_synthesis_to_video_button")
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.Inbox,
-                                                contentDescription = "Enviar síntese teológica para esboço",
-                                                tint = if (showHeaderSynthesisOutlinePicker) {
-                                                    MaterialTheme.colorScheme.onSecondary
-                                                } else {
-                                                    MaterialTheme.colorScheme.secondary
-                                                },
-                                                modifier = Modifier.size(13.dp)
+                                                imageVector = Icons.Rounded.Movie,
+                                                contentDescription = "Transformar síntese teológica em vídeo",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(14.dp)
                                             )
                                             Text(
-                                                text = "+ Esboço",
+                                                text = "Vídeo",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (showHeaderSynthesisOutlinePicker) {
-                                                    MaterialTheme.colorScheme.onSecondary
-                                                } else {
-                                                    MaterialTheme.colorScheme.secondary
-                                                }
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = { activeTab = 1 },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Ver no Strong →",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary
                                             )
                                         }
                                     }
                                 }
-                                Surface(
-                                    onClick = { openSynthesisVideoStudio() },
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    modifier = Modifier.testTag("header_synthesis_to_video_button")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Movie,
-                                            contentDescription = "Transformar síntese teológica em vídeo",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = "Vídeo",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                                        )
-                                    }
+                                if (showHeaderSynthesisOutlinePicker && onSendSynthesisToOutline != null) {
+                                    OutlineDestinationPickerCard(
+                                        title = "Enviar Síntese Teológica para:",
+                                        outlines = outlines,
+                                        createNewLabel = "Criar novo esboço com esta síntese",
+                                        testTagPrefix = "header_synthesis_outline",
+                                        onSelectOutlineId = { targetId ->
+                                            onSendSynthesisToOutline(targetId, resolvedVerseSense, interlinearWords)
+                                            showHeaderSynthesisOutlinePicker = false
+                                        }
+                                    )
                                 }
-                                Text(
-                                    text = "Ver →",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
                             }
-                        }
-                        Text(
-                            text = verseSense.title,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = verseSense.meaningSummary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (showHeaderSynthesisOutlinePicker && onSendSynthesisToOutline != null) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            OutlineDestinationPickerCard(
-                                title = "Enviar Síntese Teológica para:",
-                                outlines = outlines,
-                                createNewLabel = "Criar novo esboço com esta síntese",
-                                testTagPrefix = "header_synthesis_outline",
-                                onSelectOutlineId = { targetId ->
-                                    onSendSynthesisToOutline(targetId, resolvedVerseSense, interlinearWords)
-                                    showHeaderSynthesisOutlinePicker = false
-                                }
-                            )
                         }
                     }
                 }
             }
         }
 
-        // 5-Tab Exegesis Pill Track (Notas · Strong · Versões · Comentários · Referências)
+        // 5-Tab Exegesis Pill Track (Minhas Notas · Strong · Versões · Comentários · Referências)
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,
@@ -860,10 +989,10 @@ fun VerseStudyPanelContent(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 val tabs = listOf(
-                    0 to "Notas (${notes.size})",
+                    0 to "Minhas Notas (${notes.size})",
                     1 to "Strong (${interlinearWords.size})",
                     2 to "Versões (${versionComparisons.size})",
-                    3 to "Coment. (${commentaries.size})",
+                    3 to "Comentários (${commentaries.size})",
                     4 to "Refs. (${resolvedTskRefs.size})"
                 )
                 items(tabs, key = { it.first }) { (idx, label) ->
@@ -921,7 +1050,7 @@ fun VerseStudyPanelContent(
 
         when (activeTab) {
             0 -> {
-                // Linked Verse Notes Section with Direct Note Title Selector Chips
+                // Minhas Notas (conteúdo autoral do usuário, visual claramente separado de Comentários)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -932,11 +1061,21 @@ fun VerseStudyPanelContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(Icons.Rounded.EditNote, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(20.dp))
-                            Text("Anotações do Versículo (${notes.size})", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.tertiary)
+                            Icon(
+                                Icons.Rounded.EditNote,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Minhas Notas (${notes.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
                         }
                         if (!isCreatingNote && editingNote == null) {
-                            TextButton(
+                            FilledTonalButton(
                                 onClick = {
                                     isCreatingNote = true
                                     noteTitle = ""
@@ -944,37 +1083,14 @@ fun VerseStudyPanelContent(
                                     noteTags = ""
                                     noteContent = TextFieldValue("")
                                 },
-                                modifier = Modifier.testTag("verse_new_note_button")
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("verse_new_note_button")
                             ) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Nova nota")
-                            }
-                        }
-                    }
-
-                    // Horizontal Direct Note Selector Strip (choose any note immediately without scrolling)
-                    if (notes.isNotEmpty() && !isCreatingNote && editingNote == null) {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(notes, key = { it.id }) { note ->
-                                val isPicked = focusedNote?.id == note.id
-                                FilterChip(
-                                    selected = isPicked,
-                                    onClick = { selectedNoteId = note.id },
-                                    label = {
-                                        Text(
-                                            text = note.title,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onTertiaryContainer
-                                    ),
-                                    modifier = Modifier.testTag("note_selector_chip_${note.id}")
-                                )
+                                Text("Nova nota", style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
@@ -1020,7 +1136,9 @@ fun VerseStudyPanelContent(
                                     isCreatingNote = false
                                     editingNote = null
                                 },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
                             ) { Text("Cancelar") }
                             Button(
                                 onClick = {
@@ -1043,96 +1161,151 @@ fun VerseStudyPanelContent(
                                         editingNote = null
                                     }
                                 },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
                             ) { Text("Salvar nota") }
                         }
-                    } else if (focusedNote != null) {
-                        val note = focusedNote
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("focused_verse_note_card")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    } else if (notes.isNotEmpty()) {
+                        notes.forEachIndexed { idx, note ->
+                            val isSelected = selectedNoteId == note.id || (selectedNoteId == null && idx == 0)
+                            Card(
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.24f)
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.dp else 0.75.dp,
+                                    color = MaterialTheme.colorScheme.tertiary.copy(alpha = if (isSelected) 0.55f else 0.30f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (idx == 0) Modifier.testTag("focused_verse_note_card")
+                                        else Modifier.testTag("verse_note_card_${note.id}")
+                                    )
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(note.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                                    Row {
-                                        TextButton(onClick = {
-                                            editingNote = note
-                                            isCreatingNote = false
-                                            noteTitle = note.title
-                                            noteFolder = note.folder
-                                            noteTags = note.tags
-                                            noteContent = TextFieldValue(note.contentRich)
-                                        }) { Text("Editar") }
-                                        IconButton(onClick = { pendingDeleteNote = note }) {
-                                            Icon(
-                                                Icons.Rounded.Delete,
-                                                contentDescription = "Excluir nota",
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                                Text(
-                                    text = RichTextEngine.renderAnnotated(
-                                        raw = note.contentRich,
-                                        baseTextColor = MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                if (note.folder.isNotBlank() || note.tags.isNotBlank()) {
                                     Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        if (note.folder.isNotBlank()) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
                                             Surface(
                                                 shape = RoundedCornerShape(6.dp),
-                                                color = MaterialTheme.colorScheme.primaryContainer
+                                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
                                             ) {
                                                 Text(
-                                                    text = "Pasta: ${note.folder}",
+                                                    text = "Nota pessoal",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
                                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                                 )
                                             }
-                                        }
-                                        if (note.tags.isNotBlank()) {
                                             Text(
-                                                text = "Tags: ${note.tags}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.secondary
+                                                text = note.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
                                             )
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            TextButton(
+                                                onClick = {
+                                                    selectedNoteId = note.id
+                                                    editingNote = note
+                                                    isCreatingNote = false
+                                                    noteTitle = note.title
+                                                    noteFolder = note.folder
+                                                    noteTags = note.tags
+                                                    noteContent = TextFieldValue(note.contentRich)
+                                                },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) { Text("Editar") }
+                                            IconButton(onClick = { pendingDeleteNote = note }) {
+                                                Icon(
+                                                    Icons.Rounded.Delete,
+                                                    contentDescription = "Excluir nota",
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = RichTextEngine.renderAnnotated(
+                                            raw = note.contentRich,
+                                            baseTextColor = MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        lineHeight = 22.sp
+                                    )
+                                    if (note.folder.isNotBlank() || note.tags.isNotBlank()) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (note.folder.isNotBlank()) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                                ) {
+                                                    Text(
+                                                        text = "Pasta: ${note.folder}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                            if (note.tags.isNotBlank()) {
+                                                Text(
+                                                    text = "#${note.tags.replace(",", " · #").replace(" ", "")}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.tertiary
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     } else {
-                        Text(
-                            text = "Nenhuma anotação neste versículo ainda. Toque em \"+ Nova nota\" acima para registrar seu estudo.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        SheetEmptyState(
+                            icon = Icons.Rounded.EditNote,
+                            title = "Nenhuma nota pessoal neste versículo",
+                            subtitle = "Toque em \"+ Nova nota\" acima para escrever suas observações de estudo ou pregacão."
                         )
                     }
                 }
             }
 
             1 -> {
-                // Strong & Original Hebrew/Greek Words Tab
+                // Strong & Original Hebrew/Greek Words Tab — vai direto às palavras originais sem bloco duplicado de Síntese
                 val isHebrew = book?.originalLanguage == "HEBREW"
+                val verseTheologicalMatches = remember(interlinearWords) {
+                    interlinearWords.mapNotNull { word ->
+                        val dict = TheologicalAndTskCatalog.findDictionaryEntryByStrongCode(word.strongCode)
+                        val showcase = TheologicalAndTskCatalog.findDailyHighlightByStrongCode(word.strongCode)
+                        if (dict != null || showcase != null) {
+                            Triple(
+                                word,
+                                dict?.termPt ?: "Sentido em Destaque (${showcase?.referenceLabel})",
+                                showcase?.originalMeaning ?: dict?.summary.orEmpty()
+                            )
+                        } else {
+                            null
+                        }
+                    }.distinctBy { it.second }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1151,224 +1324,28 @@ fun VerseStudyPanelContent(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Strong & Palavras Originais (${interlinearWords.size})",
+                                text = "Palavras Originais (${interlinearWords.size})",
                                 style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
                         TextButton(
                             onClick = onOpenInterlinearMode,
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            modifier = Modifier.testTag("verse_sheet_open_interlinear_mode")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("verse_sheet_open_interlinear_mode")
                         ) {
                             Text("Modo Interlinear", style = MaterialTheme.typography.labelSmall)
                         }
                     }
 
                     Text(
-                        text = "Toque em qualquer palavra original abaixo para abrir o Sentido Teológico, dicionário Strong, transliteração e morfologia.",
+                        text = "Toque em uma palavra para abrir definições Strong, morfologia e ocorrências:",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-
-                    val verseTheologicalMatches = remember(interlinearWords) {
-                        interlinearWords.mapNotNull { word ->
-                            val dict = TheologicalAndTskCatalog.findDictionaryEntryByStrongCode(word.strongCode)
-                            val showcase = TheologicalAndTskCatalog.findDailyHighlightByStrongCode(word.strongCode)
-                            if (dict != null || showcase != null) {
-                                Triple(
-                                    word,
-                                    dict?.termPt ?: "Sentido em Destaque (${showcase?.referenceLabel})",
-                                    showcase?.originalMeaning ?: dict?.summary.orEmpty()
-                                )
-                            } else {
-                                null
-                            }
-                        }.distinctBy { it.second }
-                    }
-                    if (resolvedVerseSense != null || verseTheologicalMatches.isNotEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("verse_theological_sense_preview")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = buildString {
-                                            append("SÍNTESE TEOLÓGICA")
-                                            resolvedVerseSense?.sourceLabel
-                                                ?.takeIf { it.isNotBlank() && !it.equals("Síntese Teológica", ignoreCase = true) }
-                                                ?.let {
-                                                    append(" · ")
-                                                    append(it)
-                                                }
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.secondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                resolvedVerseSense?.let { verseSense ->
-                                    Text(
-                                        text = verseSense.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        text = verseSense.meaningSummary,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    if (verseSense.theologicalInsight.isNotBlank()) {
-                                        Text(
-                                            text = verseSense.theologicalInsight,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    verseSense.applicationOrContext?.takeIf { it.isNotBlank() }?.let { app ->
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                                        ) {
-                                            Text(
-                                                text = "Aplicação prática: $app",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                                if (verseTheologicalMatches.isNotEmpty()) {
-                                    Text(
-                                        text = "Termos teológicos no original:",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.secondary
-                                    )
-                                    verseTheologicalMatches.forEach { (matchedWord, title, summary) ->
-                                        Surface(
-                                            onClick = { onInspectWord(matchedWord) },
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                                        ) {
-                                            Column(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                                            ) {
-                                                Text(
-                                                    text = "${matchedWord.originalText} (${matchedWord.transliteration} · ${matchedWord.strongCode}) · $title",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                                Text(
-                                                    text = summary,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                FilledTonalButton(
-                                    onClick = { openSynthesisVideoStudio() },
-                                    shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("create_synthesis_video_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Movie,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "Transformar Síntese em Vídeo MP4",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                if (onSendSynthesisToOutline != null) {
-                                    OutlinedButton(
-                                        onClick = { showSynthesisOutlinePicker = !showSynthesisOutlinePicker },
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("send_synthesis_to_outline_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Inbox,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "Enviar Síntese Teológica para Esboço",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                    if (showSynthesisOutlinePicker) {
-                                        OutlineDestinationPickerCard(
-                                            title = "Guardar Síntese Teológica em:",
-                                            outlines = outlines,
-                                            createNewLabel = "Criar novo esboço com esta síntese",
-                                            testTagPrefix = "synthesis_outline",
-                                            onSelectOutlineId = { targetId ->
-                                                onSendSynthesisToOutline(targetId, resolvedVerseSense, interlinearWords)
-                                                showSynthesisOutlinePicker = false
-                                            }
-                                        )
-                                    }
-                                }
-                                if (commentaries.isNotEmpty()) {
-                                    TextButton(
-                                        onClick = { activeTab = 3 },
-                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                                        modifier = Modifier.testTag("open_commentaries_from_synthesis_button")
-                                    ) {
-                                        Text(
-                                            text = "Ver comentários detalhados (${commentaries.size}) →",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
 
                     when {
                         interlinearWords.isEmpty() && isInterlinearLoading -> {
@@ -1489,6 +1466,48 @@ fun VerseStudyPanelContent(
                                     }
                                 }
                             }
+                            if (verseTheologicalMatches.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Temas teológicos neste versículo",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    verseTheologicalMatches.forEach { (matchedWord, title, _) ->
+                                        Surface(
+                                            onClick = { onInspectWord(matchedWord) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.AutoAwesome,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.secondary,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = "${matchedWord.strongCode} · $title",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1573,16 +1592,37 @@ fun VerseStudyPanelContent(
             }
 
             3 -> {
-                // Verse-by-Verse Theological Commentaries Tab
-                if (commentaries.isEmpty()) {
+                // Comentários Bíblicos (claramente separados de Minhas Notas, exibindo nota do versículo e contexto da perícope)
+                val effectiveResolvedCommentaries = remember(resolvedCommentaries, commentaries) {
+                    if (resolvedCommentaries.isNotEmpty()) {
+                        resolvedCommentaries
+                    } else {
+                        commentaries.map { c ->
+                            ResolvedVerseCommentary(
+                                commentary = c,
+                                isPericopeContext = c.type.contains("PERICOPE", ignoreCase = true),
+                                rangeLabel = null
+                            )
+                        }
+                    }
+                }
+                if (effectiveResolvedCommentaries.isEmpty()) {
                     SheetEmptyState(
                         icon = Icons.Rounded.AutoStories,
-                        title = "Sem nota de estudo neste versículo",
-                        subtitle = "Este versículo não possui nota Aquifer / Tyndale (PT-BR). Módulos extras de comentário (como Matthew Henry e Jamieson-Fausset-Brown) podem ser baixados na aba de Bases."
+                        title = "Sem comentário bíblico neste versículo",
+                        subtitle = "Este versículo não possui comentário Aquifer / Tyndale (PT-BR). Módulos adicionais podem ser baixados na aba Caderno > Biblioteca."
                     )
                 } else {
-                    val hasUntranslated = remember(commentaries) {
-                        commentaries.any {
+                    var expandedCommentaryIds by remember(verse.bookId, verse.chapter, verse.verse, effectiveResolvedCommentaries) {
+                        val defaultExpanded = effectiveResolvedCommentaries
+                            .firstOrNull { !it.isPericopeContext }
+                            ?.commentary?.id
+                            ?: effectiveResolvedCommentaries.firstOrNull()?.commentary?.id
+                        mutableStateOf(setOfNotNull(defaultExpanded))
+                    }
+                    val hasUntranslated = remember(effectiveResolvedCommentaries) {
+                        effectiveResolvedCommentaries.any { item ->
+                            val it = item.commentary
                             !PortugueseTranslator.isCommentaryTranslated(it.id) &&
                                 !it.type.endsWith("_PT") &&
                                 (PortugueseTranslator.looksLikeEnglish(it.content) || PortugueseTranslator.looksLikeEnglish(it.title))
@@ -1594,6 +1634,7 @@ fun VerseStudyPanelContent(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .testTag("retry_translate_commentary_button")
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1601,114 +1642,256 @@ fun VerseStudyPanelContent(
                             Text("Traduzir comentários para Português novamente")
                         }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        if (commentaries.size > 1 && onSendAllCommentariesToOutline != null) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f),
-                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
-                                modifier = Modifier.fillMaxWidth()
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                Icon(
+                                    Icons.Rounded.AutoStories,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Comentários Bíblicos (${effectiveResolvedCommentaries.size})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                            if (effectiveResolvedCommentaries.size > 1 && onSendAllCommentariesToOutline != null) {
+                                Surface(
+                                    onClick = { showAllCommentariesOutlinePicker = !showAllCommentariesOutlinePicker },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (showAllCommentariesOutlinePicker) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("send_all_commentaries_to_outline_button")
                                 ) {
-                                    FilledTonalButton(
-                                        onClick = { showAllCommentariesOutlinePicker = !showAllCommentariesOutlinePicker },
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("send_all_commentaries_to_outline_button")
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Inbox,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(17.dp)
+                                            contentDescription = "Enviar todos os comentários para esboço",
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(14.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = "Enviar todos os comentários (${commentaries.size}) para esboço",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                    if (showAllCommentariesOutlinePicker) {
-                                        OutlineDestinationPickerCard(
-                                            title = "Enviar todos os ${commentaries.size} comentários para:",
-                                            outlines = outlines,
-                                            createNewLabel = "Criar novo esboço com todos os comentários",
-                                            testTagPrefix = "all_commentaries_outline",
-                                            onSelectOutlineId = { targetId ->
-                                                onSendAllCommentariesToOutline(targetId, commentaries)
-                                                showAllCommentariesOutlinePicker = false
-                                            }
+                                            text = "+ Todos (${effectiveResolvedCommentaries.size})",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.secondary
                                         )
                                     }
                                 }
                             }
                         }
 
-                        commentaries.forEach { comm ->
-                            val accentColor = MaterialTheme.colorScheme.secondary
+                        if (showAllCommentariesOutlinePicker && onSendAllCommentariesToOutline != null) {
+                            OutlineDestinationPickerCard(
+                                title = "Enviar todos os ${effectiveResolvedCommentaries.size} comentários para:",
+                                outlines = outlines,
+                                createNewLabel = "Criar novo esboço com todos os comentários",
+                                testTagPrefix = "all_commentaries_outline",
+                                onSelectOutlineId = { targetId ->
+                                    onSendAllCommentariesToOutline(
+                                        targetId,
+                                        effectiveResolvedCommentaries.map { it.commentary }
+                                    )
+                                    showAllCommentariesOutlinePicker = false
+                                }
+                            )
+                        }
+
+                        effectiveResolvedCommentaries.forEach { item ->
+                            val comm = item.commentary
+                            val accentColor = if (item.isPericopeContext) {
+                                MaterialTheme.colorScheme.tertiary
+                            } else {
+                                MaterialTheme.colorScheme.secondary
+                            }
+                            val isExpanded = comm.id in expandedCommentaryIds
                             val paragraphs = remember(comm.content) {
                                 ExegeticalFormatter.formatCommentaryParagraphs(comm.content)
                             }
                             Card(
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                                onClick = {
+                                    expandedCommentaryIds = if (isExpanded) {
+                                        expandedCommentaryIds - comm.id
+                                    } else {
+                                        expandedCommentaryIds + comm.id
+                                    }
+                                },
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                                 shape = RoundedCornerShape(16.dp),
-                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("commentary_card_${comm.id}")
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = accentColor.copy(alpha = 0.16f)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = comm.source,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = accentColor,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = accentColor.copy(alpha = 0.14f)
+                                            ) {
+                                                Text(
+                                                    text = comm.source,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = accentColor,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = if (item.isPericopeContext) {
+                                                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                                }
+                                            ) {
+                                                Text(
+                                                    text = if (item.isPericopeContext) {
+                                                        item.rangeLabel?.let { "Contexto da passagem · $it" } ?: "Contexto da passagem"
+                                                    } else {
+                                                        "Nota deste versículo"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (item.isPericopeContext) {
+                                                        MaterialTheme.colorScheme.onTertiaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                                    },
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Surface(
+                                                onClick = {
+                                                    commentaryForOutline = if (commentaryForOutline?.id == comm.id) null else comm
+                                                },
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = if (commentaryForOutline?.id == comm.id) {
+                                                    MaterialTheme.colorScheme.secondaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                                },
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("commentary_to_outline_button_${comm.id}")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.Inbox,
+                                                        contentDescription = "Enviar comentário para esboço",
+                                                        tint = MaterialTheme.colorScheme.secondary,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Text(
+                                                        text = "+ Esboço",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.secondary
+                                                    )
+                                                }
+                                            }
+                                            Icon(
+                                                imageVector = if (isExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                                contentDescription = if (isExpanded) "Recolher comentário" else "Expandir comentário",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
+
                                     Text(
                                         text = comm.title,
-                                        style = MaterialTheme.typography.titleMedium,
+                                        style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        paragraphs.forEachIndexed { idx, paragraph ->
-                                            Text(
-                                                text = paragraph,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                lineHeight = 24.sp,
-                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.94f)
-                                            )
-                                            if (idx < paragraphs.lastIndex && paragraphs.size > 1) {
-                                                Spacer(modifier = Modifier.height(2.dp))
+
+                                    if (!isExpanded && paragraphs.isNotEmpty()) {
+                                        Text(
+                                            text = paragraphs.first(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    AnimatedVisibility(visible = isExpanded) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                            paragraphs.forEach { paragraph ->
+                                                if (paragraph.startsWith("•")) {
+                                                    Row(
+                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                        verticalAlignment = Alignment.Top
+                                                    ) {
+                                                        Text(
+                                                            text = "•",
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = accentColor
+                                                        )
+                                                        Text(
+                                                            text = paragraph.removePrefix("•").trim(),
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            lineHeight = 23.sp,
+                                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.94f),
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                    }
+                                                } else {
+                                                    Text(
+                                                        text = paragraph,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        lineHeight = 23.sp,
+                                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.94f)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
-                                    OutlinedButton(
-                                        onClick = {
-                                            commentaryForOutline = if (commentaryForOutline?.id == comm.id) null else comm
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("commentary_to_outline_button_${comm.id}")
-                                    ) {
-                                        Icon(Icons.Rounded.Inbox, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Enviar comentário para esboço", style = MaterialTheme.typography.labelLarge)
-                                    }
+
                                     if (commentaryForOutline?.id == comm.id) {
                                         OutlineDestinationPickerCard(
                                             title = "Guardar comentário (${comm.source}) em:",
@@ -1874,7 +2057,7 @@ fun VerseStudyPanelContent(
                             val realOfflineVerseText = crossRefVerseTexts[resolvedVerseKey]?.takeIf { it.isNotBlank() }
 
                             Surface(
-                                onClick = { onJumpToPassage(xref.toBookId, xref.toChapter) },
+                                onClick = { onJumpToPassage(xref.toBookId, xref.toChapter, xref.toVerse) },
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainer,
                                 border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
@@ -1970,7 +2153,7 @@ fun VerseStudyPanelContent(
                                                 }
                                             }
                                             Surface(
-                                                onClick = { onJumpToPassage(xref.toBookId, xref.toChapter) },
+                                                onClick = { onJumpToPassage(xref.toBookId, xref.toChapter, xref.toVerse) },
                                                 shape = RoundedCornerShape(8.dp),
                                                 color = MaterialTheme.colorScheme.primaryContainer,
                                                 modifier = Modifier.minimumInteractiveComponentSize()
@@ -2171,7 +2354,7 @@ fun StrongExegesisSheet(
     detail: StrongSheetState,
     booksById: Map<Int, BibleBook>,
     outlines: List<OutlineWithTopics>,
-    onJumpToOccurrence: (Int, Int) -> Unit,
+    onJumpToOccurrence: (Int, Int, Int?) -> Unit,
     onSendTermToOutline: (Long) -> Unit,
     onSendTheologicalSenseToOutline: ((Long, StrongTheologicalSense) -> Unit)? = null,
     onSelectStrongCode: (String) -> Unit = {},
@@ -2217,7 +2400,7 @@ fun StrongExegesisPanelContent(
     detail: StrongSheetState,
     booksById: Map<Int, BibleBook>,
     outlines: List<OutlineWithTopics>,
-    onJumpToOccurrence: (Int, Int) -> Unit,
+    onJumpToOccurrence: (Int, Int, Int?) -> Unit,
     onSendTermToOutline: (Long) -> Unit,
     onSendTheologicalSenseToOutline: ((Long, StrongTheologicalSense) -> Unit)? = null,
     onSelectStrongCode: (String) -> Unit = {},
@@ -2452,11 +2635,11 @@ fun StrongExegesisPanelContent(
             }
         }
 
-        // Universal Theological Sense Card (always visible at top when available)
+        // Sentido Teológico Conciso (com ação discreta no cabeçalho, sem botão gigante abaixo)
         if (theologicalSense != null) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.52f),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
                 border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2467,30 +2650,64 @@ fun StrongExegesisPanelContent(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = buildString {
-                                append("SENTIDO TEOLÓGICO")
-                                if (theologicalSense.sourceLabel.isNotBlank()) {
-                                    append(" · ${theologicalSense.sourceLabel}")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "SENTIDO TEOLÓGICO",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.secondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (onSendTheologicalSenseToOutline != null) {
+                            Surface(
+                                onClick = { showSenseOutlines = !showSenseOutlines },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (showSenseOutlines) {
+                                    MaterialTheme.colorScheme.secondary
                                 } else {
-                                    theologicalSense.relatedReferenceLabel?.let { append(" · $it") }
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)
+                                },
+                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("strong_sense_to_outline_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Inbox,
+                                        contentDescription = "Enviar Sentido Teológico para Esboço",
+                                        tint = if (showSenseOutlines) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "+ Esboço",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (showSenseOutlines) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.secondary
+                                    )
                                 }
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.secondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                            }
+                        }
                     }
                     Text(
                         text = theologicalSense.title,
@@ -2501,7 +2718,7 @@ fun StrongExegesisPanelContent(
                     Text(
                         text = theologicalSense.meaningSummary,
                         style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     if (theologicalSense.theologicalInsight.isNotBlank()) {
@@ -2513,163 +2730,181 @@ fun StrongExegesisPanelContent(
                         )
                     }
                     theologicalSense.applicationOrContext?.takeIf { it.isNotBlank() }?.let { appText ->
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         Text(
                             text = "Aplicação: $appText",
                             style = MaterialTheme.typography.bodySmall,
                             fontStyle = FontStyle.Italic,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (onSendTheologicalSenseToOutline != null) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        OutlinedButton(
-                            onClick = { showSenseOutlines = !showSenseOutlines },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("strong_sense_to_outline_button")
-                        ) {
-                            Icon(Icons.Rounded.Inbox, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Enviar Sentido Teológico para Esboço", style = MaterialTheme.typography.labelLarge)
-                        }
-                        if (showSenseOutlines) {
-                            OutlineDestinationPickerCard(
-                                title = "Guardar Sentido Teológico (${detail.code}) em:",
-                                outlines = outlines,
-                                createNewLabel = "Criar novo esboço com este sentido teológico",
-                                testTagPrefix = "strong_sense_outline",
-                                onSelectOutlineId = { targetId ->
-                                    onSendTheologicalSenseToOutline(targetId, theologicalSense)
-                                    showSenseOutlines = false
-                                }
+                    if (theologicalSense.testamentConnections.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "CONEXÕES AT ↔ NT",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.tertiary
                             )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                theologicalSense.testamentConnections.forEach { conn ->
+                                    Surface(
+                                        onClick = { onJumpToOccurrence(conn.bookId, conn.chapter, conn.verse) },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("strong_sense_connection_${conn.bookId}_${conn.chapter}_${conn.verse}")
+                                    ) {
+                                        Text(
+                                            text = "${conn.referenceLabel} · ${conn.relationLabel}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
+                    }
+                    if (showSenseOutlines && onSendTheologicalSenseToOutline != null) {
+                        OutlineDestinationPickerCard(
+                            title = "Guardar Sentido Teológico (${detail.code}) em:",
+                            outlines = outlines,
+                            createNewLabel = "Criar novo esboço com este sentido teológico",
+                            testTagPrefix = "strong_sense_outline",
+                            onSelectOutlineId = { targetId ->
+                                onSendTheologicalSenseToOutline(targetId, theologicalSense)
+                                showSenseOutlines = false
+                            }
+                        )
                     }
                 }
             }
         }
 
-        // Morphology Decoding Block (Structured Grammatical Breakdown)
+        // Morfologia Compacta: resumo claro em 1 linha + tabela detalhada opcional
         if (morph != null) {
+            var showFullMorphology by remember(detail.code, morph.code) { mutableStateOf(false) }
+            val hasDetails = morph.structuredFields.isNotEmpty() || morph.exegeticalTip.isNotBlank()
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "ANÁLISE MORFOLÓGICA",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
-                            Text(
-                                text = morph.language,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Text(
+                            text = "GRAMÁTICA · ${morph.language.uppercase()}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(6.dp),
                             color = MaterialTheme.colorScheme.secondaryContainer
                         ) {
                             Text(
                                 text = morph.code,
                                 fontFamily = ScholarMonoFamily,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
                     }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    Text(
+                        text = morph.summary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
 
-                    if (morph.structuredFields.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            morph.structuredFields.forEach { (fieldLabel, fieldValue) ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f))
-                                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = fieldLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.weight(0.45f)
-                                    )
-                                    Text(
-                                        text = fieldValue,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(0.55f)
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            morph.tags.forEach { tag ->
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer
-                                ) {
-                                    Text(
-                                        text = tag,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (morph.exegeticalTip.isNotBlank()) {
+                    if (hasDetails) {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.1f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.28f))
+                            onClick = { showFullMorphology = !showFullMorphology },
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("strong_toggle_full_morphology")
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    text = "Sentido Exegético no Contexto",
+                                    text = if (showFullMorphology) "Ocultar detalhes gramaticais" else "Ver análise completa",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.secondary
+                                    color = MaterialTheme.colorScheme.primary
                                 )
-                                Text(
-                                    text = morph.exegeticalTip,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    lineHeight = 19.sp,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                Icon(
+                                    imageVector = if (showFullMorphology) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
                                 )
+                            }
+                        }
+
+                        AnimatedVisibility(visible = showFullMorphology) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                morph.structuredFields.forEach { (fieldLabel, fieldValue) ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.65f))
+                                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = fieldLabel,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(0.45f)
+                                        )
+                                        Text(
+                                            text = fieldValue,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(0.55f)
+                                        )
+                                    }
+                                }
+                                if (morph.exegeticalTip.isNotBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.1f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f))
+                                    ) {
+                                        Text(
+                                            text = morph.exegeticalTip,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            lineHeight = 19.sp,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -2677,27 +2912,46 @@ fun StrongExegesisPanelContent(
             }
         }
 
-        // Classical Lexicons (Strong + BDB/Thayer + Abbott-Smith/STEPBible)
+        // Lista Única Consolidada de Definições (Strong + BDB/Thayer + Abbott-Smith sem duplicatas)
         if (entry != null) {
-            val detailedSenses = remember(entry.detailedDef) {
-                ExegeticalFormatter.parseLexicalSenses(entry.detailedDef)
+            val consolidated = remember(
+                entry.code,
+                entry.shortDef,
+                entry.detailedDef,
+                entry.bdbThayerDef,
+                entry.abbottSmithNotes,
+                entry.etymology,
+                entry.usageSummary,
+                isHebrew
+            ) {
+                ExegeticalFormatter.consolidateStrongEntry(
+                    shortDef = entry.shortDef,
+                    detailedDef = entry.detailedDef,
+                    bdbThayerDef = entry.bdbThayerDef,
+                    abbottSmithNotes = entry.abbottSmithNotes,
+                    etymology = entry.etymology,
+                    usageSummary = entry.usageSummary,
+                    isHebrew = isHebrew
+                )
             }
-            val hasDistinctBdbThayer = remember(entry.detailedDef, entry.bdbThayerDef) {
-                entry.bdbThayerDef.isNotBlank() &&
-                    entry.bdbThayerDef.trim().lowercase() != entry.detailedDef.trim().lowercase()
+            val relatedCodes = remember(entry.relatedStrongs, entry.code, detail.code) {
+                StrongFamilyCatalog.resolveRelatedCodes(
+                    code = entry.code,
+                    existingRelated = entry.relatedStrongs
+                )
             }
-            val bdbThayerSenses = remember(entry.bdbThayerDef, hasDistinctBdbThayer) {
-                if (hasDistinctBdbThayer) ExegeticalFormatter.parseLexicalSenses(entry.bdbThayerDef) else emptyList()
+            val relatedEntriesByCode = remember(detail.relatedEntries) {
+                detail.relatedEntries.associateBy { EmetRepository.canonicalStrongCode(it.code) }
             }
-            val (cleanEtymology, cleanUsage) = remember(entry.etymology, entry.usageSummary) {
-                ExegeticalFormatter.cleanEtymologyAndUsage(entry.etymology, entry.usageSummary)
-            }
+            var showClassicalAdditions by remember(detail.code) { mutableStateOf(false) }
 
-            // Primary Strong Definition Card
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("strong_unified_definitions_card")
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
@@ -2714,22 +2968,17 @@ fun StrongExegesisPanelContent(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = if (!hasDistinctBdbThayer && entry.bdbThayerDef.isNotBlank()) {
-                                if (isHebrew) "DICIONÁRIO STRONG & LÉXICO BDB" else "DICIONÁRIO STRONG & LÉXICO THAYER"
-                            } else {
-                                "DEFINIÇÃO LÉXICA STRONG"
-                            },
+                            text = "DEFINIÇÃO & SENTIDOS LÉXICOS",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
 
-                    // Highlighted Glosa / Significado Principal
-                    if (entry.shortDef.isNotBlank()) {
+                    if (consolidated.primaryShortDef.isNotBlank()) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
                         ) {
                             Column(
                                 modifier = Modifier
@@ -2738,12 +2987,12 @@ fun StrongExegesisPanelContent(
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
-                                    text = "Significado Principal",
+                                    text = "Sentido Principal",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = entry.shortDef,
+                                    text = consolidated.primaryShortDef,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
@@ -2752,157 +3001,172 @@ fun StrongExegesisPanelContent(
                         }
                     }
 
-                    // Structured Senses List (evita repetir a mesma frase quando difere apenas por ponto final)
-                    val normalizedShort = entry.shortDef.trim().trimEnd('.', ';', ' ')
-                    val normalizedSingleDetailed = detailedSenses.singleOrNull()?.body?.trim()?.trimEnd('.', ';', ' ')
-                    val isSingleDuplicateOfShort = detailedSenses.size == 1 &&
-                        normalizedSingleDetailed != null &&
-                        normalizedSingleDetailed.equals(normalizedShort, ignoreCase = true)
-                    if (detailedSenses.isNotEmpty() && !isSingleDuplicateOfShort) {
-                        Text(
-                            text = "Acepções e Sentidos Exegéticos",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        LexicalSensesList(senses = detailedSenses)
+                    if (consolidated.unifiedSenses.isNotEmpty()) {
+                        LexicalSensesList(senses = consolidated.unifiedSenses)
                     }
 
-                    if (cleanEtymology != null || cleanUsage != null) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    if (consolidated.etymology != null || consolidated.usageSummary != null) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (cleanEtymology != null) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "Etimologia / Fonte:",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        text = cleanEtymology,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                            consolidated.etymology?.let { etym ->
+                                Text(
+                                    text = "Origem: $etym",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            if (cleanUsage != null) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "Uso Bíblico:",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        text = cleanUsage,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                            consolidated.usageSummary?.let { usage ->
+                                Text(
+                                    text = "Uso bíblico: $usage",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
                 }
             }
 
-            if (hasDistinctBdbThayer && bdbThayerSenses.isNotEmpty()) {
+            if (relatedCodes.isNotEmpty()) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                Icons.Rounded.MenuBook,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = if (isHebrew) "LÉXICO BDB (BROWN-DRIVER-BRIGGS)" else "LÉXICO THAYER (GREGO DO NT)",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        LexicalSensesList(senses = bdbThayerSenses)
-                    }
-                }
-            }
-
-            if (entry.abbottSmithNotes.isNotBlank()) {
-                val abbottParagraphs = remember(entry.abbottSmithNotes) {
-                    ExegeticalFormatter.formatCommentaryParagraphs(entry.abbottSmithNotes)
-                }
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f))
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("strong_word_family_card")
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = if (isHebrew) "NOTAS LÉXICAS & ETIMOLOGIA HEBRAICA" else "ABBOTT-SMITH & ETIMOLOGIA GREGA",
+                            text = "FAMÍLIA DE PALAVRAS & CONEXÕES AT ↔ NT (${relatedCodes.size})",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.secondary
+                            color = MaterialTheme.colorScheme.tertiary
                         )
-                        abbottParagraphs.forEach { para ->
-                            Text(
-                                text = para,
-                                style = MaterialTheme.typography.bodyMedium,
-                                lineHeight = 22.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f)
-                            )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            relatedCodes.forEach { relCode ->
+                                val relEntry = relatedEntriesByCode[EmetRepository.canonicalStrongCode(relCode)]
+                                val relMeta = StrongFamilyCatalog.describeRelation(entry.code, relCode)
+                                val shortGloss = relEntry?.shortDef
+                                    ?.let { ExegeticalFormatter.cleanStrongShortDef(it) }
+                                    ?.substringBefore(',')
+                                    ?.substringBefore(';')
+                                    ?.take(28)
+                                    .orEmpty()
+                                val chipLabel = buildString {
+                                    append(relCode)
+                                    if (relEntry != null && relEntry.transliteration.isNotBlank()) {
+                                        append(" · ").append(relEntry.transliteration)
+                                    }
+                                    if (shortGloss.isNotBlank()) {
+                                        append(" — ").append(shortGloss)
+                                    }
+                                    if (relMeta.isCrossTestament) {
+                                        append(" (AT↔NT)")
+                                    }
+                                }
+                                Surface(
+                                    onClick = { onSelectStrongCode(relCode) },
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = if (relMeta.isCrossTestament) {
+                                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                                    } else {
+                                        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+                                    },
+                                    border = BorderStroke(
+                                        0.75.dp,
+                                        if (relMeta.isCrossTestament) {
+                                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
+                                        } else {
+                                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f)
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("strong_family_chip_$relCode")
+                                ) {
+                                    Text(
+                                        text = chipLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (relMeta.isCrossTestament) {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                        },
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            val relatedCodes = entry.relatedStrongs
-                .split(",")
-                .map { it.trim().uppercase() }
-                .filter { it.isNotBlank() && it != entry.code }
-            if (relatedCodes.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Família de Palavras & Termos Relacionados",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.tertiary
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+            if (consolidated.classicalAdditions.isNotEmpty()) {
+                val extraCount = consolidated.classicalAdditions.size
+                Surface(
+                    onClick = { showClassicalAdditions = !showClassicalAdditions },
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("strong_classical_sources_toggle")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        relatedCodes.forEach { relCode ->
-                            Surface(
-                                onClick = { onSelectStrongCode(relCode) },
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f))
-                            ) {
-                                Text(
-                                    text = relCode,
-                                    fontFamily = ScholarMonoFamily,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Fontes clássicas adicionais ($extraCount)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = if (showClassicalAdditions) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = if (showClassicalAdditions) "Ocultar fontes clássicas" else "Ver fontes clássicas",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        AnimatedVisibility(visible = showClassicalAdditions) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                consolidated.classicalAdditions.forEach { addition ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = addition.sourceTitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                        if (addition.senses.isNotEmpty()) {
+                                            LexicalSensesList(senses = addition.senses)
+                                        }
+                                        addition.paragraphs.forEach { para ->
+                                            Text(
+                                                text = para,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                lineHeight = 20.sp,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -2925,6 +3189,7 @@ fun StrongExegesisPanelContent(
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .testTag("retry_translate_strong_button")
             ) {
                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -3191,7 +3456,7 @@ fun StrongExegesisPanelContent(
                 visibleOccurrences.forEach { occ ->
                     val book = booksById[occ.bookId]
                     Surface(
-                        onClick = { onJumpToOccurrence(occ.bookId, occ.chapter) },
+                        onClick = { onJumpToOccurrence(occ.bookId, occ.chapter, occ.verse) },
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -3215,11 +3480,21 @@ fun StrongExegesisPanelContent(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            Text(
-                                occ.morphCode,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
+                            MorphologyDecoder.compactOccurrenceLabel(occ.morphCode)?.let { readableMorph ->
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                                ) {
+                                    Text(
+                                        text = readableMorph,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }

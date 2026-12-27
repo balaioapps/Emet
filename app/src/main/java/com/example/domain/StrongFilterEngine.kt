@@ -125,10 +125,29 @@ object StrongFilterEngine {
         val normTranslit = normalize(entry.transliteration)
         if (normTranslit == normQuery || normTranslit.startsWith(normQuery)) return 4
 
-        if (normShort.contains(normQuery)) return 5
-        if (normTranslit.contains(normQuery)) return 6
-        if (entry.lemma.contains(upperQuery, ignoreCase = true)) return 7
-        return 8
+        val normDomain = normalize(entry.semanticDomain)
+        if (normDomain == normQuery || normDomain.startsWith(normQuery)) return 5
+
+        if (normShort.contains(normQuery)) return 6
+        if (normTranslit.contains(normQuery)) return 7
+
+        val dictEntry = TheologicalAndTskCatalog.findDictionaryEntryByStrongCode(canonCode)
+        if (dictEntry != null && normalize(dictEntry.termPt).contains(normQuery)) return 8
+
+        if (normDomain.contains(normQuery)) return 9
+        if (entry.lemma.contains(upperQuery, ignoreCase = true)) return 10
+
+        val effectiveRelated = entry.relatedStrongs.ifBlank {
+            StrongFamilyCatalog.resolveRelatedCsv(canonCode)
+        }
+        if (canonQuery.isNotBlank() && effectiveRelated.contains(canonQuery, ignoreCase = true)) return 11
+
+        if (normalize(entry.detailedDef).contains(normQuery) ||
+            normalize(entry.bdbThayerDef).contains(normQuery)
+        ) {
+            return 12
+        }
+        return 13
     }
 
     fun applyFilters(

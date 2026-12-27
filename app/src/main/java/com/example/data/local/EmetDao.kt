@@ -263,6 +263,8 @@ interface EmetDao {
            OR abbottSmithNotes LIKE '%' || :query || '%'
            OR semanticDomain LIKE '%' || :query || '%'
            OR usageSummary LIKE '%' || :query || '%'
+           OR etymology LIKE '%' || :query || '%'
+           OR relatedStrongs LIKE '%' || :query || '%'
         ORDER BY CASE WHEN UPPER(code) = UPPER(:query) THEN 0 ELSE 1 END, code ASC
         LIMIT 120
         """
@@ -467,12 +469,13 @@ interface EmetDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCrossReferences(items: List<CrossReference>)
 
-    // Commentaries & Masoretic Notes
+    // Commentaries & Masoretic Notes (includes prior-chapter pericopes that may span into :chapter)
     @Query(
         """
         SELECT * FROM verse_commentaries
-        WHERE bookId = :bookId AND chapter = :chapter
-        ORDER BY verse ASC, type DESC, id ASC
+        WHERE bookId = :bookId
+          AND (chapter = :chapter OR (chapter < :chapter AND UPPER(type) LIKE '%PERICOPE%'))
+        ORDER BY chapter ASC, verse ASC, type DESC, id ASC
         """
     )
     fun observeChapterCommentaries(bookId: Int, chapter: Int): Flow<List<VerseCommentary>>

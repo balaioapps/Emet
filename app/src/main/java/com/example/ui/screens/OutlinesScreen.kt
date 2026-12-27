@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -803,7 +804,7 @@ fun OutlinesListScreen(
                 .align(Alignment.BottomEnd)
                 .padding(
                     end = 18.dp,
-                    bottom = if (luminaState.connectionStatus != LuminaConnectionStatus.DISCONNECTED) 88.dp else 18.dp
+                    bottom = if (luminaState.isOnline) 88.dp else 18.dp
                 )
                 .heightIn(min = 56.dp)
                 .indication(fabInteractionSource, ripple())
@@ -4192,6 +4193,8 @@ private fun LiveBibleReferencePane(
 
     var showPassagePickerSheet by remember { mutableStateOf(false) }
     var selectedVerses by remember(biblePane.translationId) { mutableStateOf<Map<String, BibleVerse>>(emptyMap()) }
+    var pendingBiblePaneScroll by remember { mutableStateOf<Triple<Int, Int, Int>?>(null) }
+    val biblePaneListState = rememberLazyListState()
 
     val loadedChapters = biblePane.availableChaptersByBook[biblePane.bookId].orEmpty().sorted()
         .ifEmpty { (1..(currentBook?.chapterCount ?: 1)).toList() }
@@ -4203,6 +4206,22 @@ private fun LiveBibleReferencePane(
         is OutlineInsertTarget.TOPIC -> "Tópico ${t.index + 1}"
     }
 
+    LaunchedEffect(isSearching, biblePane.bookId, biblePane.chapter, displayedVerses, pendingBiblePaneScroll) {
+        val pending = pendingBiblePaneScroll ?: return@LaunchedEffect
+        if (isSearching || biblePane.bookId != pending.first || biblePane.chapter != pending.second) {
+            return@LaunchedEffect
+        }
+        val firstV = displayedVerses.firstOrNull() ?: return@LaunchedEffect
+        if (firstV.bookId != pending.first || firstV.chapter != pending.second) {
+            return@LaunchedEffect
+        }
+        val targetIdx = displayedVerses.indexOfFirst { it.verse == pending.third }
+        if (targetIdx >= 0) {
+            biblePaneListState.animateScrollToItem(targetIdx)
+        }
+        pendingBiblePaneScroll = null
+    }
+
     if (showPassagePickerSheet && books.isNotEmpty()) {
         BookChapterVersePickerSheet(
             books = books,
@@ -4210,8 +4229,9 @@ private fun LiveBibleReferencePane(
             currentChapter = biblePane.chapter,
             completedChaptersSet = emptySet(),
             onDismiss = { showPassagePickerSheet = false },
-            onSelectPassage = { bId, ch, _ ->
+            onSelectPassage = { bId, ch, v ->
                 showPassagePickerSheet = false
+                pendingBiblePaneScroll = v?.takeIf { it > 0 }?.let { Triple(bId, ch, it) }
                 onChangeBibleChapter(biblePane.translationId, bId, ch)
             }
         )
@@ -4407,6 +4427,7 @@ private fun LiveBibleReferencePane(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             LazyColumn(
+                state = biblePaneListState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),

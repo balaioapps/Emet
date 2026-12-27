@@ -153,6 +153,26 @@ object MorphologyDecoder {
             label == "Advérbio"
     }
 
+    /**
+     * Retorna uma descrição curta e legível em português para exibir nas linhas de ocorrências
+     * (evitando códigos brutos como "G:V-AAI-3S" ou "Hc/Vqw3ms").
+     */
+    fun compactOccurrenceLabel(morphCode: String): String? {
+        val clean = morphCode.trim()
+        if (clean.isEmpty() || clean == "-") return null
+        val upper = clean.uppercase(Locale.ROOT)
+        if (upper == "HEB" || upper == "GRK" || upper == "ARAM") {
+            return when (upper) {
+                "HEB" -> "Hebraico"
+                "ARAM" -> "Aramaico"
+                else -> "Grego"
+            }
+        }
+        val analysis = decode(clean)
+        val compact = analysis.tags.take(3).joinToString(" · ")
+        return compact.ifBlank { shortPosLabel(clean) }
+    }
+
     fun decode(code: String): MorphologyAnalysis {
         val clean = code.trim()
         if (clean.isEmpty() || clean == "-") {

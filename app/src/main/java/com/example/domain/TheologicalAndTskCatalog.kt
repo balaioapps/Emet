@@ -1,13 +1,32 @@
 package com.example.domain
 
+import com.example.data.local.EmetSeedCatalog
 import com.example.data.model.BibleBook
 import com.example.data.model.ChapterReadProgress
 import com.example.data.model.CrossReference
 import com.example.data.model.InterlinearWord
 import com.example.data.model.StrongEntry
 import com.example.data.model.VerseCommentary
+import com.example.data.repository.EmetRepository
 import java.util.Calendar
 import java.util.Locale
+
+data class TheologicalWordHighlight(
+    val strongCode: String,
+    val originalText: String,
+    val transliteration: String,
+    val termTitlePt: String,
+    val glossPt: String = ""
+)
+
+data class TestamentConnectionLink(
+    val bookId: Int,
+    val chapter: Int,
+    val verse: Int,
+    val referenceLabel: String,
+    val relationLabel: String,
+    val summaryPt: String
+)
 
 data class StrongTheologicalSense(
     val title: String,
@@ -15,7 +34,9 @@ data class StrongTheologicalSense(
     val theologicalInsight: String,
     val applicationOrContext: String? = null,
     val relatedReferenceLabel: String? = null,
-    val sourceLabel: String = ""
+    val sourceLabel: String = "",
+    val combinedTerms: List<TheologicalWordHighlight> = emptyList(),
+    val testamentConnections: List<TestamentConnectionLink> = emptyList()
 )
 
 data class TheologicalReferenceLink(
@@ -799,16 +820,36 @@ object TheologicalAndTskCatalog {
         val showcase = findDailyHighlightByStrongCode(code)
 
         if (dict != null) {
-            val formattedCode = code.trim().uppercase(Locale.ROOT)
+            val formattedCode = EmetRepository.canonicalStrongCode(code)
+            val isHebrew = formattedCode.startsWith("H")
+            val connections = dict.keyPassages
+                .sortedByDescending { (it.bookId <= 39) != isHebrew }
+                .take(4)
+                .map { kp ->
+                    val cross = (kp.bookId <= 39) != isHebrew
+                    TestamentConnectionLink(
+                        bookId = kp.bookId,
+                        chapter = kp.chapter,
+                        verse = kp.verse,
+                        referenceLabel = kp.label,
+                        relationLabel = if (cross) {
+                            if (isHebrew) "Cumprimento / Eco no NT" else "Raiz no AT"
+                        } else {
+                            "Passagem-Chave"
+                        },
+                        summaryPt = kp.previewPt
+                    )
+                }
             return StrongTheologicalSense(
                 title = dict.termPt,
                 meaningSummary = dict.summary.trim().ifBlank {
-                    showcase?.originalMeaning ?: entry?.shortDef?.trim().orEmpty()
+                    showcase?.originalMeaning ?: ExegeticalFormatter.cleanStrongShortDef(entry?.shortDef.orEmpty())
                 },
                 theologicalInsight = dict.biblicalTheology,
                 applicationOrContext = dict.homileticalApplication,
                 relatedReferenceLabel = dict.keyPassages.firstOrNull()?.label,
-                sourceLabel = "Dicionário Teológico · $formattedCode"
+                sourceLabel = "Dicionário Teológico · $formattedCode",
+                testamentConnections = connections
             )
         }
 
@@ -818,23 +859,153 @@ object TheologicalAndTskCatalog {
                 meaningSummary = showcase.originalMeaning,
                 theologicalInsight = showcase.reflectionPt,
                 relatedReferenceLabel = showcase.referenceLabel,
-                sourceLabel = "Passagem-Chave · ${showcase.referenceLabel}"
+                sourceLabel = "Passagem-Chave · ${showcase.referenceLabel}",
+                testamentConnections = listOf(
+                    TestamentConnectionLink(
+                        bookId = showcase.bookId,
+                        chapter = showcase.chapter,
+                        verse = showcase.verse,
+                        referenceLabel = showcase.referenceLabel,
+                        relationLabel = "Passagem-Chave",
+                        summaryPt = showcase.reflectionPt
+                    )
+                )
             )
         }
 
         return null
     }
 
+    private fun formatBookVerseRef(bookId: Int, chapter: Int, verse: Int): String {
+        val bookName = EmetSeedCatalog.books.firstOrNull { it.id == bookId }?.name ?: "Livro $bookId"
+        return "$bookName $chapter:$verse"
+    }
+
+    /**
+     * Reúne todos os termos teológicos curados e distintos presentes no interlinear de um versículo
+     * (evitando vocábulos funcionais/genéricos), permitindo sínteses combinadas e inspeção rápida.
+     */
+    fun resolveCombinedTermsForVerse(
+        interlinearWords: List<InterlinearWord>,
+        limit: Int = 5
+    ): List<TheologicalWordHighlight> {
+        if (interlinearWords.isEmpty()) return emptyList()
+        val seenCodes = HashSet<String>()
+        val result = mutableListOf<TheologicalWordHighlight>()
+
+        for (w in interlinearWords) {
+            if (w.strongCode.isBlank() || w.originalText.isBlank()) continue
+            val norm = normalizeStrongCode(w.strongCode) ?: continue
+            if (norm in functionalStrongCodes || norm in verseLevelGenericStrongCodes) continue
+            val canonical = EmetRepository.canonicalStrongCode(w.strongCode)
+            if (!seenCodes.add(canonical)) continue
+
+            val dict = findDictionaryEntryByStrongCode(norm)
+            val showcase = findDailyHighlightByStrongCode(norm)
+            if (dict == null && showcase == null) continue
+
+            val titlePt = dict?.termPt?.substringBefore(" (")?.trim()
+                ?: showcase?.transliteration?.let { "$it ($canonical)" }
+                ?: w.glossPt.trim()
+
+            result.add(
+                TheologicalWordHighlight(
+                    strongCode = canonical,
+                    originalText = w.originalText.trim(),
+                    transliteration = w.transliteration.trim(),
+                    termTitlePt = titlePt,
+                    glossPt = w.glossPt.trim()
+                )
+            )
+            if (result.size >= limit) break
+        }
+        return result
+    }
+
+    /**
+     * Reúne conexões reais AT ↔ NT e paralelos canônicos para o versículo a partir de citações diretas
+     * (BiblicalCitationsCatalog) e passagens-chave dos termos originais do versículo.
+     */
+    fun resolveTestamentConnectionsForVerse(
+        bookId: Int,
+        chapter: Int,
+        verse: Int,
+        interlinearWords: List<InterlinearWord> = emptyList(),
+        limit: Int = 4
+    ): List<TestamentConnectionLink> {
+        val currentIsOt = bookId in 1..39
+        val seenTargets = HashSet<Triple<Int, Int, Int>>()
+        seenTargets.add(Triple(bookId, chapter, verse))
+        val connections = mutableListOf<TestamentConnectionLink>()
+
+        // 1. Citações e ecos bidirecionais diretos do versículo
+        val directCitations = BiblicalCitationsCatalog.findCitationsForVerse(bookId, chapter, verse)
+            .sortedByDescending { (it.toBookId in 1..39) != currentIsOt }
+        for (ref in directCitations) {
+            val key = Triple(ref.toBookId, ref.toChapter, ref.toVerse)
+            if (!seenTargets.add(key)) continue
+            connections.add(
+                TestamentConnectionLink(
+                    bookId = ref.toBookId,
+                    chapter = ref.toChapter,
+                    verse = ref.toVerse,
+                    referenceLabel = formatBookVerseRef(ref.toBookId, ref.toChapter, ref.toVerse),
+                    relationLabel = ref.category,
+                    summaryPt = ref.note
+                )
+            )
+            if (connections.size >= limit) return connections
+        }
+
+        // 2. Conexões do outro testamento vindas dos verbetes teológicos dos termos do versículo
+        val matchedDicts = interlinearWords
+            .mapNotNull { w ->
+                val norm = normalizeStrongCode(w.strongCode) ?: return@mapNotNull null
+                if (norm in functionalStrongCodes || norm in verseLevelGenericStrongCodes) return@mapNotNull null
+                findDictionaryEntryByStrongCode(norm)
+            }
+            .distinctBy { it.id }
+
+        val candidatePassages = matchedDicts.flatMap { dict ->
+            val shortTerm = dict.termPt.substringBefore(" (").trim()
+            dict.keyPassages.map { kp -> dict to shortTerm to kp }
+        }.sortedByDescending { (_, kp) -> (kp.bookId in 1..39) != currentIsOt }
+
+        for ((meta, kp) in candidatePassages) {
+            val (_, shortTerm) = meta
+            val key = Triple(kp.bookId, kp.chapter, kp.verse)
+            if (!seenTargets.add(key)) continue
+            val isCross = (kp.bookId in 1..39) != currentIsOt
+            val relation = when {
+                isCross && currentIsOt -> "Cumprimento / Eco no NT · $shortTerm"
+                isCross && !currentIsOt -> "Base no AT · $shortTerm"
+                else -> "Paralelo Temático · $shortTerm"
+            }
+            connections.add(
+                TestamentConnectionLink(
+                    bookId = kp.bookId,
+                    chapter = kp.chapter,
+                    verse = kp.verse,
+                    referenceLabel = kp.label,
+                    relationLabel = relation,
+                    summaryPt = kp.previewPt
+                )
+            )
+            if (connections.size >= limit) break
+        }
+
+        return connections
+    }
+
     /**
      * Motor unificado de Síntese Teológica do versículo — claramente separado da aba Comentários.
      * Ordem estrita de relevância doutrinária:
-     * 1. Passagem-chave curada exata (livro + capítulo + versículo) -> síntese doutrinária direta
-     * 2. Síntese doutrinária extraída exclusivamente de notas versículo a versículo (ignorando perícopes
-     *    e filtrando comentários meramente literários, históricos ou de pontuação)
-     * 3. Termo teológico distintivo do Dicionário Teológico presente no original do versículo
-     *    (excluindo vocábulos ultra-genéricos como "Deus"/"Senhor" em narrativas comuns)
-     * 4. Entrada Strong específica fornecida diretamente (quando rica e não-funcional)
-     * 5. Retorna null (ocultando o card) quando não houver síntese doutrinária específica.
+     * 1. Passagem-chave curada exata (livro + capítulo + versículo) com múltiplos termos & conexões AT↔NT
+     * 2. Síntese doutrinária completa extraída de notas específicas do versículo (nunca truncada no meio da frase)
+     * 3. Combinação de 1 ou mais termos teológicos distintivos presentes no original do versículo
+     * 4. Citação direta / conexão AT ↔ NT curada do versículo (quando aplicável)
+     * 5. Entrada Strong específica fornecida diretamente (quando rica e não-funcional)
+     * 6. Retorna null (ocultando o card) quando não houver síntese doutrinária específica.
      */
     fun resolveVerseTheologicalSense(
         bookId: Int,
@@ -845,20 +1016,39 @@ object TheologicalAndTskCatalog {
         commentaries: List<VerseCommentary> = emptyList(),
         primaryEntry: StrongEntry? = null
     ): StrongTheologicalSense? {
-        // 1. Passagem-chave curada exata (síntese doutrinária objetiva e fiel ao texto)
+        val combinedTerms = resolveCombinedTermsForVerse(interlinearWords)
+        val connections = resolveTestamentConnectionsForVerse(bookId, chapter, verse, interlinearWords)
+
+        // 1. Passagem-chave curada exata (síntese doutrinária objetiva, integral e conectada)
         findKeyVerseExact(bookId, chapter, verse)?.let { kv ->
             val dict = findDictionaryEntryByStrongCode(kv.strongCode)
+            val secondaryTerms = combinedTerms.filterNot {
+                EmetRepository.canonicalStrongCode(it.strongCode) == EmetRepository.canonicalStrongCode(kv.strongCode)
+            }
+            val title = if (secondaryTerms.isNotEmpty() && dict != null) {
+                "${dict.termPt.substringBefore(" (")} · ${secondaryTerms.first().termTitlePt}"
+            } else {
+                dict?.termPt ?: "${kv.transliteration} (${kv.strongCode})"
+            }
+            val insight = buildString {
+                append("${kv.originalWord} (${kv.transliteration} · ${kv.strongCode}): ${kv.originalMeaning}.")
+                if (dict != null && !kv.reflectionPt.contains(dict.biblicalTheology.take(28), ignoreCase = true)) {
+                    append("\n\n").append(dict.biblicalTheology)
+                }
+            }
             return StrongTheologicalSense(
-                title = dict?.termPt ?: "${kv.transliteration} (${kv.strongCode})",
+                title = title,
                 meaningSummary = kv.reflectionPt,
-                theologicalInsight = "${kv.originalWord} (${kv.transliteration} · ${kv.strongCode}): ${kv.originalMeaning}.",
+                theologicalInsight = insight,
                 applicationOrContext = dict?.homileticalApplication,
                 relatedReferenceLabel = kv.referenceLabel,
-                sourceLabel = "Síntese Teológica · ${kv.referenceLabel}"
+                sourceLabel = "Síntese Teológica · ${kv.referenceLabel}",
+                combinedTerms = combinedTerms,
+                testamentConnections = connections
             )
         }
 
-        // 2. Síntese doutrinária extraída de notas específicas deste versículo (nunca de perícopes!)
+        // 2. Síntese doutrinária extraída de notas específicas deste versículo (nunca de perícopes e sem cortes)
         val verseOnlyCommentaries = commentaries
             .filter {
                 it.bookId == bookId &&
@@ -872,16 +1062,61 @@ object TheologicalAndTskCatalog {
                     .thenByDescending { it.content.length }
             )
 
+        val fallbackTermTitle = combinedTerms.firstOrNull()?.termTitlePt
         for (note in verseOnlyCommentaries) {
-            extractDoctrinalSynthesisFromNote(note)?.let { return it }
+            extractDoctrinalSynthesisFromNote(
+                note = note,
+                fallbackTitle = fallbackTermTitle,
+                combinedTerms = combinedTerms,
+                testamentConnections = connections
+            )?.let { return it }
         }
 
-        // 3. Termo teológico distintivo presente no interlinear deste versículo (ignora termos ultra-genéricos)
+        // 3. Termos teológicos distintivos presentes no interlinear deste versículo (combinando múltiplos termos!)
+        val distinctDictMatches = mutableListOf<Pair<InterlinearWord, TheologicalDictionaryEntry>>()
+        val seenDictIds = HashSet<String>()
         for (w in interlinearWords) {
             val norm = normalizeStrongCode(w.strongCode) ?: continue
             if (norm in functionalStrongCodes || norm in verseLevelGenericStrongCodes) continue
             val dict = findDictionaryEntryByStrongCode(norm) ?: continue
-            val formattedCode = w.strongCode.trim().uppercase(Locale.ROOT)
+            if (seenDictIds.add(dict.id)) {
+                distinctDictMatches.add(w to dict)
+            }
+        }
+
+        if (distinctDictMatches.size >= 2) {
+            val topMatches = distinctDictMatches.take(3)
+            val combinedTitle = topMatches.joinToString(" · ") { (_, d) ->
+                d.termPt.substringBefore(" (").trim()
+            }
+            val combinedSummary = topMatches.joinToString("\n\n") { (w, d) ->
+                val wordLabel = buildString {
+                    if (w.originalText.isNotBlank()) append(w.originalText).append(" ")
+                    if (w.transliteration.isNotBlank()) append("(${w.transliteration})")
+                }.trim()
+                val glossDetail = w.glossPt.trim().takeIf { it.isNotBlank() }?.let { "“$it” — " }.orEmpty()
+                if (wordLabel.isNotBlank()) "$wordLabel: $glossDetail${d.summary}" else "${d.termPt}: ${d.summary}"
+            }
+            val combinedInsight = topMatches.take(2).joinToString("\n\n") { (_, d) ->
+                d.biblicalTheology
+            }
+            val codesLabel = topMatches.joinToString(" + ") { (w, _) ->
+                EmetRepository.canonicalStrongCode(w.strongCode)
+            }
+            return StrongTheologicalSense(
+                title = combinedTitle,
+                meaningSummary = combinedSummary,
+                theologicalInsight = combinedInsight,
+                applicationOrContext = topMatches.first().second.homileticalApplication,
+                relatedReferenceLabel = connections.firstOrNull()?.referenceLabel
+                    ?: topMatches.first().second.keyPassages.firstOrNull()?.label,
+                sourceLabel = "Síntese Combinada · $codesLabel",
+                combinedTerms = combinedTerms,
+                testamentConnections = connections
+            )
+        } else if (distinctDictMatches.size == 1) {
+            val (w, dict) = distinctDictMatches.first()
+            val formattedCode = EmetRepository.canonicalStrongCode(w.strongCode)
             val wordLabel = buildString {
                 if (w.originalText.isNotBlank()) append(w.originalText).append(" ")
                 if (w.transliteration.isNotBlank()) append("(${w.transliteration})")
@@ -892,22 +1127,54 @@ object TheologicalAndTskCatalog {
                 meaningSummary = if (wordLabel.isNotBlank()) "$wordLabel: $glossDetail${dict.summary}" else dict.summary,
                 theologicalInsight = dict.biblicalTheology,
                 applicationOrContext = dict.homileticalApplication,
-                relatedReferenceLabel = dict.keyPassages.firstOrNull()?.label,
-                sourceLabel = "Termo-Chave · $formattedCode"
+                relatedReferenceLabel = connections.firstOrNull()?.referenceLabel
+                    ?: dict.keyPassages.firstOrNull()?.label,
+                sourceLabel = "Termo-Chave · $formattedCode",
+                combinedTerms = combinedTerms,
+                testamentConnections = connections
             )
         }
 
-        // 4. Entrada Strong primária fornecida diretamente (apenas se rica e não-funcional)
-        if (primaryEntry != null) {
-            resolveTheologicalSense(primaryEntry, primaryEntry.code)?.let { return it }
+        // 4. Citação direta ou eco AT ↔ NT curado quando houver conexão bíblica explícita neste versículo
+        val directCitations = BiblicalCitationsCatalog.findCitationsForVerse(bookId, chapter, verse)
+        if (directCitations.isNotEmpty()) {
+            val firstCitation = directCitations.first()
+            return StrongTheologicalSense(
+                title = firstCitation.category,
+                meaningSummary = directCitations.take(2).joinToString(" ") { it.note },
+                theologicalInsight = "",
+                relatedReferenceLabel = formatBookVerseRef(firstCitation.toBookId, firstCitation.toChapter, firstCitation.toVerse),
+                sourceLabel = "Conexão Bíblica AT ↔ NT",
+                combinedTerms = combinedTerms,
+                testamentConnections = connections
+            )
         }
 
-        // 5. Sem síntese teológica específica: ocultar o card (as notas completas continuam na aba Comentários)
+        // 5. Entrada Strong primária fornecida diretamente (apenas se rica e não-funcional)
+        if (primaryEntry != null) {
+            resolveTheologicalSense(primaryEntry, primaryEntry.code)?.let { resolved ->
+                return resolved.copy(
+                    combinedTerms = combinedTerms,
+                    testamentConnections = if (connections.isNotEmpty()) connections else resolved.testamentConnections
+                )
+            }
+        }
+
+        // 6. Sem síntese teológica específica: ocultar o card (as notas completas continuam na aba Comentários)
         return null
     }
 
-    private fun extractDoctrinalSynthesisFromNote(note: VerseCommentary): StrongTheologicalSense? {
-        val rawBody = ExegeticalFormatter.normalizeHtmlPreservingParagraphs(note.content).trim()
+    private val verseRefOnlyTitleRegex = Regex(
+        """^(?:[123]\s+)?[A-Za-zÁÉÍÓÚÂÊÔÃÕÇáéíóúâêôãõç]{2,20}\s+\d+(?:[:.]\d+(?:[–\-]\d+(?:[:.]\d+)?)?)?$"""
+    )
+
+    private fun extractDoctrinalSynthesisFromNote(
+        note: VerseCommentary,
+        fallbackTitle: String? = null,
+        combinedTerms: List<TheologicalWordHighlight> = emptyList(),
+        testamentConnections: List<TestamentConnectionLink> = emptyList()
+    ): StrongTheologicalSense? {
+        val rawBody = ExegeticalFormatter.cleanCommentaryText(note.content)
         if (rawBody.length < 45) return null
 
         // Remove prefixo inicial que repete literalmente o texto do versículo antes de ":"
@@ -916,22 +1183,36 @@ object TheologicalAndTskCatalog {
         if (sentences.isEmpty()) return null
 
         val doctrinalSentences = sentences.filter { s ->
-            s.length >= 36 && !isNonDoctrinalTriviaSentence(s) && hasDoctrinalWeight(s)
+            s.length >= 30 && !isNonDoctrinalTriviaSentence(s) && hasDoctrinalWeight(s)
         }
         if (doctrinalSentences.isEmpty()) return null
 
-        val primary = truncateAtWordBoundary(doctrinalSentences.first(), 240)
-        val secondary = doctrinalSentences.drop(1).firstOrNull()?.let { truncateAtWordBoundary(it, 240) }.orEmpty()
-        val cleanTitle = ExegeticalFormatter.normalizeHtmlPreservingParagraphs(note.title)
+        // Preserva sentenças completas e íntegras sem truncamento no meio da frase
+        val primary = doctrinalSentences.first()
+        val secondary = doctrinalSentences
+            .drop(1)
+            .take(2)
+            .filterNot { it.equals(primary, ignoreCase = true) }
+            .joinToString(" ")
+            .trim()
+
+        val rawTitle = ExegeticalFormatter.normalizeHtmlPreservingParagraphs(note.title)
             .replace(Regex("(?i)^nota(?:s)?\\s+de\\s+estudo\\s*[:\\-·]?\\s*"), "")
             .trim()
-            .takeIf { it.length in 4..60 && !it.contains("…") }
+        val cleanTitle = rawTitle.takeIf {
+            it.length in 4..64 &&
+                !it.contains("…") &&
+                !verseRefOnlyTitleRegex.matches(it)
+        }
 
         return StrongTheologicalSense(
-            title = cleanTitle ?: "Síntese Teológica do Versículo",
+            title = cleanTitle ?: fallbackTitle ?: "Síntese Teológica do Versículo",
             meaningSummary = primary,
-            theologicalInsight = if (secondary.equals(primary, ignoreCase = true)) "" else secondary,
-            sourceLabel = "Síntese Teológica"
+            theologicalInsight = secondary,
+            relatedReferenceLabel = testamentConnections.firstOrNull()?.referenceLabel,
+            sourceLabel = if (combinedTerms.size >= 2) "Síntese Teológica · Termos Combinados" else "Síntese Teológica",
+            combinedTerms = combinedTerms,
+            testamentConnections = testamentConnections
         )
     }
 
@@ -1028,19 +1309,8 @@ object TheologicalAndTskCatalog {
             .replace(Regex("\\s+"), " ")
             .trim()
         if (normalized.isEmpty()) return emptyList()
-        val rawParts = normalized.split(Regex("(?<=[.!?])\\s+"))
-        val merged = mutableListOf<String>()
-        val abbrevEnd = Regex("(?i)(?:^|\\s)(?:cp|cf|v|vv|cap|caps|ex|p|n|s|art)\\.$")
-        for (part in rawParts) {
-            val cleaned = part.trim()
-            if (cleaned.isEmpty()) continue
-            if (merged.isNotEmpty() && abbrevEnd.containsMatchIn(merged.last())) {
-                merged[merged.lastIndex] = "${merged.last()} $cleaned"
-            } else {
-                merged.add(cleaned)
-            }
-        }
-        return merged.filter { it.length >= 12 }
+        return ExegeticalFormatter.splitSentencesSafely(normalized)
+            .filter { it.length >= 12 }
     }
 
     fun conciseTheologicalSenseForImage(sense: StrongTheologicalSense?): String {

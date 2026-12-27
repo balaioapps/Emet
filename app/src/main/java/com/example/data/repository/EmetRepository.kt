@@ -396,22 +396,32 @@ class EmetRepository(
             }
             val sqlHits = dao.searchStrongEntries(trimmed)
             val combined = LinkedHashMap<String, StrongEntry>()
-            exactCodeMatch?.let { combined[it.code] = it }
-            sqlHits.forEach { combined.putIfAbsent(it.code, it) }
+            exactCodeMatch?.let { combined[canonicalStrongCode(it.code)] = it }
+            sqlHits.forEach { combined.putIfAbsent(canonicalStrongCode(it.code), it) }
 
             val normalizedNeedle = BibleSearchNormalizer.normalizeForBibleSearch(trimmed)
+            val canonicalQueryCode = canonicalStrongCode(trimmed)
             if (normalizedNeedle.length >= 2 && combined.size < 40) {
                 val pool = allCached.ifEmpty { dao.observeAllStrongEntries().first() }
                 for (entry in pool) {
                     if (combined.size >= 120) break
-                    if (entry.code in combined) continue
+                    val canonKey = canonicalStrongCode(entry.code)
+                    if (canonKey in combined) continue
+                    val effectiveRelated = entry.relatedStrongs.ifBlank {
+                        com.example.domain.StrongFamilyCatalog.resolveRelatedCsv(entry.code)
+                    }
                     val matches = BibleSearchNormalizer.normalizeForBibleSearch(entry.code).contains(normalizedNeedle) ||
                         BibleSearchNormalizer.normalizeForBibleSearch(entry.transliteration).contains(normalizedNeedle) ||
                         BibleSearchNormalizer.normalizeForBibleSearch(entry.shortDef).contains(normalizedNeedle) ||
+                        BibleSearchNormalizer.normalizeForBibleSearch(entry.semanticDomain).contains(normalizedNeedle) ||
                         BibleSearchNormalizer.normalizeForBibleSearch(entry.detailedDef).contains(normalizedNeedle) ||
-                        BibleSearchNormalizer.normalizeForBibleSearch(entry.semanticDomain).contains(normalizedNeedle)
+                        BibleSearchNormalizer.normalizeForBibleSearch(entry.bdbThayerDef).contains(normalizedNeedle) ||
+                        BibleSearchNormalizer.normalizeForBibleSearch(entry.abbottSmithNotes).contains(normalizedNeedle) ||
+                        BibleSearchNormalizer.normalizeForBibleSearch(entry.etymology).contains(normalizedNeedle) ||
+                        BibleSearchNormalizer.normalizeForBibleSearch(entry.usageSummary).contains(normalizedNeedle) ||
+                        (canonicalQueryCode.length >= 2 && effectiveRelated.contains(canonicalQueryCode, ignoreCase = true))
                     if (matches) {
-                        combined[entry.code] = entry
+                        combined[canonKey] = entry
                     }
                 }
             }

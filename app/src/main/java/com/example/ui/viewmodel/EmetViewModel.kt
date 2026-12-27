@@ -117,10 +117,14 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     private var chapterTranslationJob: Job? = null
 
     // Back / Forward Passage History Stack (in-session + persisted recent list)
-    private val historyStack = mutableListOf<Pair<Int, Int>>()
+    private val historyStack = mutableListOf<Triple<Int, Int, Int?>>()
     private var historyIndex = -1
     private val _historyNavState = MutableStateFlow(HistoryNavigationState())
     val historyNavState: StateFlow<HistoryNavigationState> = _historyNavState.asStateFlow()
+
+    private var nextVerseScrollRequestId = 1L
+    private val _pendingVerseScroll = MutableStateFlow<PendingVerseScroll?>(null)
+    val pendingVerseScroll: StateFlow<PendingVerseScroll?> = _pendingVerseScroll.asStateFlow()
 
     // Multi-Translation Chapter Comparator
     private val _comparatorState = MutableStateFlow(ChapterComparatorState())
@@ -247,6 +251,17 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         books,
         chapterContentFlow
     ) { seeded, prefs, trans, bookList, (p1, p2, p3) ->
+        val maxVerse = maxOf(
+            p1.primaryVerses.maxOfOrNull { it.verse } ?: 0,
+            p3.commentaries.filter { it.chapter == prefs.chapter }.maxOfOrNull { it.verse } ?: 0,
+            1
+        )
+        val resolvedCommentariesMap = com.example.domain.PericopeRangeResolver.resolveChapterCommentaries(
+            bookId = prefs.bookId,
+            chapter = prefs.chapter,
+            rawCommentaries = p3.commentaries,
+            maxVerseInChapter = maxVerse
+        )
         ReaderUiState(
             isReady = seeded && bookList.isNotEmpty(),
             preferences = prefs,
@@ -263,7 +278,8 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
             highlightsByVerse = p1.highlights.associateBy { it.verse },
             notesByVerse = p2.notes.groupBy { it.verse },
             crossRefsByVerse = p2.crossRefs.groupBy { it.fromVerse },
-            commentariesByVerse = p3.commentaries.groupBy { it.verse }
+            commentariesByVerse = resolvedCommentariesMap.mapValues { (_, items) -> items.map { it.commentary } },
+            commentaryContextByVerse = resolvedCommentariesMap
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ReaderUiState())
 
@@ -405,7 +421,7 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
             _isSeeded.value = true
             lexiconCoordinator.refreshLexiconSearch()
             if (historyStack.isEmpty()) {
-                historyStack.add(prefs.bookId to prefs.chapter)
+                historyStack.add(Triple(prefs.bookId, prefs.chapter, null))
                 historyIndex = 0
                 syncHistoryNavState()
             }
@@ -481,7 +497,7 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
                     Triple(
                         state.isReady,
                         state.preferences.bookId to state.preferences.chapter,
-                        state.commentariesByVerse.values.sumOf { it.size }
+                        state.commentariesByVerse.values.flatten().distinctBy { it.id }.size
                     )
                 }
                 .collect { state ->
@@ -497,7 +513,7 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
                         return@collect
                     }
 
-                    val allComm = state.commentariesByVerse.values.flatten()
+                    val allComm = state.commentariesByVerse.values.flatten().distinctBy { it.id }
                     if (allComm.isEmpty()) return@collect
 
                     val englishComm = allComm.filter { c ->
@@ -653,12 +669,34 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun navigateToPassage(bookId: Int, chapter: Int, recordHistory: Boolean = true) {
+    fun consumePendingVerseScroll(requestId: Long) {
+        if (_pendingVerseScroll.value?.requestId == requestId) {
+            _pendingVerseScroll.value = null
+        }
+    }
+
+    fun navigateToPassage(
+        bookId: Int,
+        chapter: Int,
+        targetVerse: Int? = null,
+        recordHistory: Boolean = true
+    ) {
         lexiconCoordinator.dismissVerseStudy()
+        val normalizedVerse = targetVerse?.takeIf { it > 0 }
+        if (normalizedVerse != null) {
+            _pendingVerseScroll.value = PendingVerseScroll(
+                bookId = bookId,
+                chapter = chapter,
+                verse = normalizedVerse,
+                requestId = nextVerseScrollRequestId++
+            )
+        } else {
+            _pendingVerseScroll.value = null
+        }
         viewModelScope.launch {
             val prefs = readerPrefs.value
             if (recordHistory) {
-                val target = bookId to chapter
+                val target = Triple(bookId, chapter, normalizedVerse)
                 val current = historyStack.getOrNull(historyIndex)
                 if (current != target) {
                     if (historyIndex in 0 until historyStack.lastIndex) {
@@ -674,7 +712,7 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
                 repository.recordPassageVisit(
                     bookId = bookId,
                     chapter = chapter,
-                    verse = 0,
+                    verse = normalizedVerse ?: 0,
                     translationId = prefs.primaryTranslationId
                 )
             }
@@ -700,8 +738,8 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         if (historyIndex > 0) {
             historyIndex--
             syncHistoryNavState()
-            val (b, c) = historyStack[historyIndex]
-            navigateToPassage(b, c, recordHistory = false)
+            val (b, c, v) = historyStack[historyIndex]
+            navigateToPassage(b, c, targetVerse = v, recordHistory = false)
         }
     }
 
@@ -709,8 +747,8 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         if (historyIndex in 0 until historyStack.lastIndex) {
             historyIndex++
             syncHistoryNavState()
-            val (b, c) = historyStack[historyIndex]
-            navigateToPassage(b, c, recordHistory = false)
+            val (b, c, v) = historyStack[historyIndex]
+            navigateToPassage(b, c, targetVerse = v, recordHistory = false)
         }
     }
 
@@ -719,7 +757,7 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
             repository.clearPassageHistory()
             val prefs = readerPrefs.value
             historyStack.clear()
-            historyStack.add(prefs.bookId to prefs.chapter)
+            historyStack.add(Triple(prefs.bookId, prefs.chapter, null))
             historyIndex = 0
             syncHistoryNavState()
             _snackbarMessage.value = "Histórico de passagens limpo"

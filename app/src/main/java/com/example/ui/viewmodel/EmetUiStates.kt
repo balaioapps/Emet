@@ -21,6 +21,7 @@ import com.example.data.model.VerseVersionComparison
 import com.example.data.repository.ReaderPreferences
 import com.example.domain.DailyDevotionalEntry
 import com.example.domain.MorphologyAnalysis
+import com.example.domain.ResolvedVerseCommentary
 import com.example.domain.TheologicalAndTskCatalog
 import com.example.domain.TheologicalDictionaryEntry
 
@@ -34,8 +35,8 @@ enum class EmetNavTab(val label: String) {
 
 enum class ReferenceTab(val label: String) {
     VERSES("Versículos"),
-    LEXICONS("Léxicos Strong"),
-    THEOLOGICAL_DICTIONARY("Sentido Teológico")
+    LEXICONS("Dicionário Strong"),
+    THEOLOGICAL_DICTIONARY("Temas Teológicos")
 }
 
 enum class OutlinesHubTab(val label: String) {
@@ -47,6 +48,13 @@ enum class OutlinesHubTab(val label: String) {
 data class HistoryNavigationState(
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false
+)
+
+data class PendingVerseScroll(
+    val bookId: Int,
+    val chapter: Int,
+    val verse: Int,
+    val requestId: Long
 )
 
 data class ReaderUiState(
@@ -65,7 +73,8 @@ data class ReaderUiState(
     val highlightsByVerse: Map<Int, VerseHighlight> = emptyMap(),
     val notesByVerse: Map<Int, List<VerseNote>> = emptyMap(),
     val crossRefsByVerse: Map<Int, List<CrossReference>> = emptyMap(),
-    val commentariesByVerse: Map<Int, List<VerseCommentary>> = emptyMap()
+    val commentariesByVerse: Map<Int, List<VerseCommentary>> = emptyMap(),
+    val commentaryContextByVerse: Map<Int, List<ResolvedVerseCommentary>> = emptyMap()
 )
 
 data class StrongSheetState(
@@ -78,7 +87,8 @@ data class StrongSheetState(
     val bookDistribution: List<StrongBookDistribution> = emptyList(),
     val topGlosses: List<StrongGlossStat> = emptyList(),
     val selectedBookFilterId: Int? = null,
-    val navigationTrail: List<String> = emptyList()
+    val navigationTrail: List<String> = emptyList(),
+    val relatedEntries: List<StrongEntry> = emptyList()
 )
 
 data class ChapterComparatorState(

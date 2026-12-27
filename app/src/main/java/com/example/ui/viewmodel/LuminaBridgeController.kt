@@ -142,9 +142,6 @@ class LuminaBridgeController(
                 val ensuredClientId = repository.ensureLuminaClientId()
                 currentClientId = ensuredClientId
                 _state.update { it.copy(clientId = ensuredClientId) }
-                if (cleanUrl.isNotBlank()) {
-                    testAndConnect(cleanUrl, silent = true)
-                }
             }
         }
     }

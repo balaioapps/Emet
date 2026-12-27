@@ -134,17 +134,23 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -181,6 +187,7 @@ import com.example.data.model.VerseCommentary
 import com.example.data.model.VerseHighlight
 import com.example.domain.GrammarCategory
 import com.example.domain.GrammarVisualTheme
+import com.example.domain.InterlinearCompactTextBuilder
 import com.example.domain.InterlinearGrammarColors
 import com.example.domain.MorphologyDecoder
 import com.example.data.model.VerseNote
@@ -206,6 +213,7 @@ import com.example.ui.theme.toFontFamily
 import com.example.ui.viewmodel.HistoryNavigationState
 import com.example.ui.viewmodel.LuminaConnectionStatus
 import com.example.ui.viewmodel.LuminaUiState
+import com.example.ui.viewmodel.PendingVerseScroll
 import com.example.ui.viewmodel.ReaderUiState
 import com.example.ui.viewmodel.StrongSheetState
 
@@ -217,7 +225,7 @@ fun BibleReaderScreen(
     selectedStudyVerse: BibleVerse?,
     selectedVerseVersions: List<VerseVersionComparison>,
     strongSheet: StrongSheetState?,
-    onSelectPassage: (Int, Int) -> Unit,
+    onSelectPassage: (Int, Int, Int?) -> Unit,
     onSelectReadingMode: (ReadingMode) -> Unit,
     onSelectPrimaryTranslation: (String) -> Unit,
     onSelectTranslations: (String, String) -> Unit,
@@ -297,6 +305,8 @@ fun BibleReaderScreen(
     onProjectReferenceToLumina: (String) -> Unit = {},
     onSendLuminaCommand: (LuminaCommandAction, Int?) -> Unit = { _, _ -> },
     onToggleLuminaRemoteBar: () -> Unit = {},
+    pendingVerseScroll: PendingVerseScroll? = null,
+    onConsumePendingVerseScroll: (Long) -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -330,7 +340,30 @@ fun BibleReaderScreen(
     val dailyVerse = remember { TheologicalAndTskCatalog.getDailyVerseForToday() }
     var panoramaInitialBookId by remember { mutableIntStateOf(state.preferences.bookId) }
     var panoramaInitialTab by remember { mutableIntStateOf(0) }
-    var pendingTargetVerse by remember { mutableStateOf<Int?>(null) }
+    var localPendingScroll by remember { mutableStateOf<PendingVerseScroll?>(null) }
+    val nextLocalScrollId = remember { longArrayOf(-1L) }
+    LaunchedEffect(pendingVerseScroll?.requestId) {
+        if (pendingVerseScroll != null) {
+            localPendingScroll = null
+        }
+    }
+    val effectivePendingScroll = localPendingScroll ?: pendingVerseScroll
+    fun queueLocalVerseScroll(bookId: Int, chapter: Int, verse: Int) {
+        localPendingScroll = PendingVerseScroll(
+            bookId = bookId,
+            chapter = chapter,
+            verse = verse,
+            requestId = nextLocalScrollId[0]--
+        )
+    }
+    fun consumeScrollRequest(requestId: Long) {
+        if (pendingVerseScroll?.requestId == requestId) {
+            onConsumePendingVerseScroll(requestId)
+        }
+        if (localPendingScroll?.requestId == requestId) {
+            localPendingScroll = null
+        }
+    }
     var focusedTargetVerse by remember(state.preferences.bookId, state.preferences.chapter) {
         mutableStateOf<Int?>(null)
     }
@@ -989,7 +1022,10 @@ fun BibleReaderScreen(
                         label = "reader_content"
                     ) { targetList ->
                         val mode = targetList[0] as ReadingMode
+                        val branchBookId = targetList[1] as Int
+                        val branchChapter = targetList[2] as Int
                         val fullscreenActive = targetList[3] as Boolean
+                        val isLiveBranch = branchBookId == state.preferences.bookId && branchChapter == state.preferences.chapter
                         if (state.primaryVerses.isEmpty()) {
                             val fallbackChapters = state.availableChaptersByBook[state.preferences.bookId].orEmpty().sorted()
                             EmptyPassageCard(
@@ -997,13 +1033,17 @@ fun BibleReaderScreen(
                                 chapter = state.preferences.chapter,
                                 translationName = primaryTrans?.shortName ?: "versão atual",
                                 availableBookChapters = fallbackChapters,
-                                onJumpToChapter = { ch -> onSelectPassage(state.preferences.bookId, ch) },
+                                onJumpToChapter = { ch -> onSelectPassage(state.preferences.bookId, ch, null) },
                                 onOpenPicker = { showBookPicker = true },
                                 onOpenTranslationPicker = { showTranslationPicker = true }
                             )
                         } else if (fullscreenActive) {
                             // DISTRACTION-FREE FULLSCREEN CONTINUOUS READING MODE
                             // Verses flow as continuous literary text (NOT divided into separate card blocks)
+                            val activeTtsVerse = if ((ttsState.isPlaying || ttsState.isPaused) &&
+                                ttsState.bookId == state.preferences.bookId &&
+                                ttsState.chapter == state.preferences.chapter
+                            ) ttsState.currentVerseNumber else null
                             FullscreenContinuousChapterView(
                                 book = currentBook,
                                 chapter = state.preferences.chapter,
@@ -1018,6 +1058,14 @@ fun BibleReaderScreen(
                                 highlightsByVerse = state.highlightsByVerse,
                                 notesByVerse = state.notesByVerse,
                                 bookmarkedVerseKeys = bookmarkedVerseKeys,
+                                highlightedVerseNumber = activeTtsVerse ?: focusedTargetVerse,
+                                pendingVerseScroll = if (isLiveBranch) effectivePendingScroll else null,
+                                onFocusedVerseResolved = { resolvedVerse, requestId ->
+                                    if (resolvedVerse != null) {
+                                        focusedTargetVerse = resolvedVerse
+                                    }
+                                    consumeScrollRequest(requestId)
+                                },
                                 isCurrentChapterRead = isCurrentChapterRead,
                                 onSelectVerse = onSelectStudyVerse,
                                 onToggleChapterRead = { onToggleChapterRead(!isCurrentChapterRead) },
@@ -1032,6 +1080,14 @@ fun BibleReaderScreen(
                                     state.preferences.bookId,
                                     state.preferences.chapter
                                 )
+                            }
+                            val isCleanReadingMode = mode == ReadingMode.READING &&
+                                state.preferences.readerLayoutStyle == ReaderLayoutStyle.CLEAN_VERSES
+                            val isInlineProseMode = mode == ReadingMode.READING &&
+                                state.preferences.readerLayoutStyle == ReaderLayoutStyle.CONTINUOUS_PROSE &&
+                                !isSelectionActive
+                            var inlineProseLayout by remember(branchBookId, branchChapter, isInlineProseMode) {
+                                mutableStateOf<Triple<Pair<Int, Int>, AnnotatedString, TextLayoutResult>?>(null)
                             }
 
                             LaunchedEffect(readerListState, state.preferences.bookId, state.preferences.chapter) {
@@ -1071,24 +1127,59 @@ fun BibleReaderScreen(
                             }
 
                             LaunchedEffect(
+                                isLiveBranch,
                                 state.preferences.bookId,
                                 state.preferences.chapter,
-                                state.primaryVerses.size,
-                                pendingTargetVerse
+                                state.primaryVerses,
+                                effectivePendingScroll,
+                                isInlineProseMode,
+                                inlineProseLayout
                             ) {
-                                val targetV = pendingTargetVerse ?: return@LaunchedEffect
-                                if (state.primaryVerses.isEmpty()) return@LaunchedEffect
-                                val verseIdx = state.primaryVerses.indexOfFirst { it.verse == targetV }
-                                if (verseIdx >= 0) {
-                                    val headerItemsCount = 1 + if (chapterHarmonyEvents.isNotEmpty()) 1 else 0
-                                    val targetItemIndex = (verseIdx + headerItemsCount).coerceAtLeast(0)
-                                    readerListState.animateScrollToItem(targetItemIndex)
-                                    focusedTargetVerse = targetV
-                                    pendingTargetVerse = null
-                                } else if (targetV == 1) {
-                                    readerListState.animateScrollToItem(0)
-                                    focusedTargetVerse = 1
-                                    pendingTargetVerse = null
+                                if (!isLiveBranch) return@LaunchedEffect
+                                val target = effectivePendingScroll ?: return@LaunchedEffect
+                                if (target.bookId != state.preferences.bookId || target.chapter != state.preferences.chapter) {
+                                    return@LaunchedEffect
+                                }
+                                val firstVerse = state.primaryVerses.firstOrNull() ?: return@LaunchedEffect
+                                if (firstVerse.bookId != target.bookId || firstVerse.chapter != target.chapter) {
+                                    return@LaunchedEffect
+                                }
+                                val headerItemsCount = 1 + if (chapterHarmonyEvents.isNotEmpty()) 1 else 0
+                                if (isInlineProseMode) {
+                                    val layoutEntry = inlineProseLayout
+                                    if (layoutEntry == null || layoutEntry.first != (target.bookId to target.chapter)) {
+                                        readerListState.scrollToItem(headerItemsCount)
+                                        return@LaunchedEffect
+                                    }
+                                    val annotatedText = layoutEntry.second
+                                    val layout = layoutEntry.third
+                                    val span = annotatedText
+                                        .getStringAnnotations(tag = "VERSE_NUM", start = 0, end = annotatedText.length)
+                                        .firstOrNull { it.item.toIntOrNull() == target.verse }
+                                    if (span != null) {
+                                        val line = layout.getLineForOffset(span.start)
+                                        val lineTopPx = layout.getLineTop(line).toInt()
+                                        readerListState.animateScrollToItem(
+                                            index = headerItemsCount,
+                                            scrollOffset = (lineTopPx - 24).coerceAtLeast(0)
+                                        )
+                                        focusedTargetVerse = target.verse
+                                    } else if (target.verse == 1) {
+                                        readerListState.animateScrollToItem(0)
+                                        focusedTargetVerse = 1
+                                    }
+                                    consumeScrollRequest(target.requestId)
+                                } else {
+                                    val verseIdx = state.primaryVerses.indexOfFirst { it.verse == target.verse }
+                                    if (verseIdx >= 0) {
+                                        val targetItemIndex = (verseIdx + headerItemsCount).coerceAtLeast(0)
+                                        readerListState.animateScrollToItem(targetItemIndex)
+                                        focusedTargetVerse = target.verse
+                                    } else if (target.verse == 1) {
+                                        readerListState.animateScrollToItem(0)
+                                        focusedTargetVerse = 1
+                                    }
+                                    consumeScrollRequest(target.requestId)
                                 }
                             }
 
@@ -1150,12 +1241,6 @@ fun BibleReaderScreen(
                                     )
                                 }
 
-                                val isCleanReadingMode = mode == ReadingMode.READING &&
-                                    state.preferences.readerLayoutStyle == ReaderLayoutStyle.CLEAN_VERSES
-                                val isInlineProseMode = mode == ReadingMode.READING &&
-                                    state.preferences.readerLayoutStyle == ReaderLayoutStyle.CONTINUOUS_PROSE &&
-                                    !isSelectionActive
-
                                 LazyColumn(
                                     state = readerListState,
                                     modifier = Modifier
@@ -1210,8 +1295,7 @@ fun BibleReaderScreen(
                                             currentChapter = state.preferences.chapter,
                                             harmonyEvents = chapterHarmonyEvents,
                                             onJumpToParallel = { bId, ch, vStart ->
-                                                pendingTargetVerse = vStart
-                                                onSelectPassage(bId, ch)
+                                                onSelectPassage(bId, ch, vStart)
                                             },
                                             onOpenFullHarmony = {
                                                 panoramaInitialBookId = state.preferences.bookId
@@ -1239,6 +1323,12 @@ fun BibleReaderScreen(
                                             notesByVerse = state.notesByVerse,
                                             bookmarkedVerseKeys = bookmarkedVerseKeys,
                                             highlightedVerseNumber = activeTtsVerse ?: focusedTargetVerse,
+                                            onLayoutReady = { text, layout ->
+                                                val fv = state.primaryVerses.firstOrNull()
+                                                if (fv != null) {
+                                                    inlineProseLayout = Triple(fv.bookId to fv.chapter, text, layout)
+                                                }
+                                            },
                                             onSelectVerse = { verse ->
                                                 verseStudyInitialTab = 0
                                                 onSelectStudyVerse(verse)
@@ -1249,6 +1339,28 @@ fun BibleReaderScreen(
                                         )
                                     }
                                 } else {
+                                    val psalmSuperscription = state.interlinearByVerse[0].orEmpty()
+                                    if (state.preferences.readingMode == ReadingMode.INTERLINEAR && psalmSuperscription.isNotEmpty()) {
+                                        val psFirst = psalmSuperscription.first()
+                                        item(key = "interlinear_psalm_superscription_${psFirst.bookId}_${psFirst.chapter}") {
+                                            InterlinearPsalmSuperscriptionCard(
+                                                words = psalmSuperscription,
+                                                compactMode = state.preferences.interlinearCompactMode,
+                                                grammarColorsEnabled = state.preferences.interlinearGrammarColors,
+                                                showTranslit = state.preferences.interlinearShowTranslit,
+                                                showMorphTags = state.preferences.interlinearShowMorphTags,
+                                                fontSizeSp = state.preferences.fontSizeSp,
+                                                fontFamily = readerFontFamily,
+                                                lineHeightMultiplier = readerLineMultiplier,
+                                                activeRepetitionCode = activeRepetitionCode,
+                                                chapterWordFrequencyByCode = chapterWordFrequencyByCode,
+                                                onClickWord = { word ->
+                                                    activeQuickWord = word
+                                                    activeRepetitionCode = word.strongCode.trim()
+                                                }
+                                            )
+                                        }
+                                    }
                                     items(state.primaryVerses, key = { "${it.translationId}_${it.bookId}_${it.chapter}_${it.verse}" }) { verse ->
                                         val highlight = state.highlightsByVerse[verse.verse]
                                         val notes = state.notesByVerse[verse.verse].orEmpty()
@@ -1745,9 +1857,9 @@ fun BibleReaderScreen(
                                     detail = strongSheet,
                                     booksById = booksById,
                                     outlines = outlines,
-                                    onJumpToOccurrence = { bId, ch ->
+                                    onJumpToOccurrence = { bId, ch, v ->
                                         onDismissStrongSheet()
-                                        onSelectPassage(bId, ch)
+                                        onSelectPassage(bId, ch, v)
                                     },
                                     onSendTermToOutline = { outlineId ->
                                         val word = strongSheet.clickedWord
@@ -1803,6 +1915,7 @@ fun BibleReaderScreen(
                                     notes = state.notesByVerse[selectedStudyVerse.verse].orEmpty(),
                                     crossRefs = state.crossRefsByVerse[selectedStudyVerse.verse].orEmpty(),
                                     commentaries = state.commentariesByVerse[selectedStudyVerse.verse].orEmpty(),
+                                    resolvedCommentaries = state.commentaryContextByVerse[selectedStudyVerse.verse].orEmpty(),
                                     versionComparisons = selectedVerseVersions,
                                     outlines = outlines,
                                     onSetHighlight = { theme ->
@@ -1810,7 +1923,7 @@ fun BibleReaderScreen(
                                     },
                                     onSaveNote = onSaveNote,
                                     onDeleteNote = onDeleteNote,
-                                    onJumpToPassage = { bId, ch -> onSelectPassage(bId, ch) },
+                                    onJumpToPassage = { bId, ch, v -> onSelectPassage(bId, ch, v) },
                                     onSendToOutline = { outlineId ->
                                         onSendVerseToOutline(
                                             outlineId,
@@ -2026,8 +2139,7 @@ fun BibleReaderScreen(
                 completedChaptersSet = completedChaptersSet,
                 onSelectPassage = { bId, ch, v ->
                     showBookPicker = false
-                    pendingTargetVerse = v ?: 1
-                    onSelectPassage(bId, ch)
+                    onSelectPassage(bId, ch, v)
                 },
                 onOpenPanoramaForBook = { bookId ->
                     panoramaInitialBookId = bookId
@@ -2047,8 +2159,7 @@ fun BibleReaderScreen(
                 initialTab = panoramaInitialTab,
                 onJumpToPassage = { bId, ch, v ->
                     showPanoramaSheet = false
-                    pendingTargetVerse = v ?: 1
-                    onSelectPassage(bId, ch)
+                    onSelectPassage(bId, ch, v)
                 },
                 onDismiss = { showPanoramaSheet = false }
             )
@@ -2105,14 +2216,15 @@ fun BibleReaderScreen(
                     notes = state.notesByVerse[verse.verse].orEmpty(),
                     crossRefs = state.crossRefsByVerse[verse.verse].orEmpty(),
                     commentaries = state.commentariesByVerse[verse.verse].orEmpty(),
+                    resolvedCommentaries = state.commentaryContextByVerse[verse.verse].orEmpty(),
                     versionComparisons = selectedVerseVersions,
                     outlines = outlines,
                     onSetHighlight = { theme -> onSetHighlight(verse.bookId, verse.chapter, verse.verse, theme) },
                     onSaveNote = onSaveNote,
                     onDeleteNote = onDeleteNote,
-                    onJumpToPassage = { bId, ch ->
+                    onJumpToPassage = { bId, ch, v ->
                         onDismissStudyVerse()
-                        onSelectPassage(bId, ch)
+                        onSelectPassage(bId, ch, v)
                     },
                     onSendToOutline = { outlineId ->
                         onSendVerseToOutline(outlineId, verse.bookId, verse.chapter, verse.verse, verse.text, null)
@@ -2171,9 +2283,9 @@ fun BibleReaderScreen(
                     detail = detail,
                     booksById = booksById,
                     outlines = outlines,
-                    onJumpToOccurrence = { bId, ch ->
+                    onJumpToOccurrence = { bId, ch, v ->
                         onDismissStrongSheet()
-                        onSelectPassage(bId, ch)
+                        onSelectPassage(bId, ch, v)
                     },
                     onSendTermToOutline = { outlineId ->
                         val word = detail.clickedWord
@@ -2228,8 +2340,8 @@ fun BibleReaderScreen(
                     grammarColorsEnabled = state.preferences.interlinearGrammarColors,
                     repetitionsInChapter = activeWordOccurrences,
                     onSelectOccurrenceVerse = { vNum ->
-                        pendingTargetVerse = vNum
                         activeQuickWord = null
+                        queueLocalVerseScroll(state.preferences.bookId, state.preferences.chapter, vNum)
                     },
                     onOpenStrongLexicon = {
                         activeQuickWord = null
@@ -2515,7 +2627,7 @@ private fun ChapterStudySummaryPane(
     onSelectVerse: (BibleVerse) -> Unit
 ) {
     val bookName = state.currentBook?.name ?: "Capítulo"
-    val totalComments = state.commentariesByVerse.values.sumOf { it.size }
+    val totalComments = state.commentariesByVerse.values.flatten().distinctBy { it.id }.size
     val totalCrossRefs = state.crossRefsByVerse.values.sumOf { it.size }
     val totalNotes = state.notesByVerse.values.sumOf { it.size }
     val totalInterlinear = state.interlinearByVerse.values.sumOf { it.size }
@@ -2968,10 +3080,9 @@ private fun InterlinearQuickControlBar(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = "Controle Rápido do Interlinear",
@@ -2980,7 +3091,11 @@ private fun InterlinearQuickControlBar(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "Toque na palavra para ver detalhes",
+                    text = if (compactMode) {
+                        "Toque na palavra original para abrir o Strong · Blocos e filtros no modo Completo"
+                    } else {
+                        "Toque na palavra para ver detalhes"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.outline
                 )
@@ -2992,7 +3107,8 @@ private fun InterlinearQuickControlBar(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 FilterChip(
-                    selected = grammarColorsEnabled,
+                    selected = grammarColorsEnabled && !compactMode,
+                    enabled = !compactMode,
                     onClick = onToggleGrammarColors,
                     label = { Text("Cores Gramaticais", style = MaterialTheme.typography.labelSmall) },
                     leadingIcon = {
@@ -3011,7 +3127,8 @@ private fun InterlinearQuickControlBar(
                 )
 
                 FilterChip(
-                    selected = showTransliteration,
+                    selected = showTransliteration && !compactMode,
+                    enabled = !compactMode,
                     onClick = onToggleTransliteration,
                     label = { Text("Transliteração", style = MaterialTheme.typography.labelSmall) },
                     leadingIcon = {
@@ -3030,7 +3147,8 @@ private fun InterlinearQuickControlBar(
                 )
 
                 FilterChip(
-                    selected = showMorphologyTags,
+                    selected = showMorphologyTags && !compactMode,
+                    enabled = !compactMode,
                     onClick = onToggleMorphologyTags,
                     label = { Text("Morfologia", style = MaterialTheme.typography.labelSmall) },
                     leadingIcon = {
@@ -3361,6 +3479,7 @@ private fun InlineContinuousProseBlock(
     notesByVerse: Map<Int, List<VerseNote>>,
     bookmarkedVerseKeys: Set<String>,
     highlightedVerseNumber: Int?,
+    onLayoutReady: (AnnotatedString, TextLayoutResult) -> Unit = { _, _ -> },
     onSelectVerse: (BibleVerse) -> Unit,
     onLongClickVerse: (BibleVerse) -> Unit
 ) {
@@ -3430,7 +3549,10 @@ private fun InlineContinuousProseBlock(
             lineHeight = (fontSizeSp * lineHeightMultiplier).sp,
             textAlign = if (isRtl) TextAlign.Start else textAlign,
             color = onSurfaceColor,
-            onTextLayout = { textLayoutResult = it },
+            onTextLayout = {
+                textLayoutResult = it
+                onLayoutReady(proseText, it)
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 4.dp)
@@ -3631,10 +3753,18 @@ private fun InterlinearVerseCard(
         theme != null -> theme.accentColor.copy(alpha = 0.6f)
         else -> MaterialTheme.colorScheme.outlineVariant
     }
+    val isCompactReading = compactMode && words.isNotEmpty()
     Card(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = cardBg),
-        border = BorderStroke(if (isMultiSelected || isSelected) 2.dp else 1.dp, borderColor)
+        border = BorderStroke(if (isMultiSelected || isSelected) 2.dp else 1.dp, borderColor),
+        modifier = if (isCompactReading) {
+            Modifier
+                .fillMaxWidth()
+                .testTag("interlinear_compact_verse_${verse.verse}")
+        } else {
+            Modifier.fillMaxWidth()
+        }
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(
@@ -3646,8 +3776,8 @@ private fun InterlinearVerseCard(
                         onClick = onClickVerse,
                         onLongClick = onLongClickVerse
                     )
-                    .padding(6.dp),
-                verticalAlignment = Alignment.Top,
+                    .padding(horizontal = 4.dp, vertical = if (isCompactReading) 2.dp else 6.dp),
+                verticalAlignment = if (isCompactReading) Alignment.CenterVertically else Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
@@ -3675,17 +3805,19 @@ private fun InterlinearVerseCard(
                     }
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    CompositionLocalProvider(LocalLayoutDirection provides if (primaryIsRtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-                        Text(
-                            text = verse.text,
-                            fontFamily = if (primaryIsRtl) MaterialTheme.typography.bodyLarge.fontFamily else fontFamily,
-                            fontSize = (fontSizeSp - 1f).coerceAtLeast(15f).sp,
-                            lineHeight = ((fontSizeSp - 1f).coerceAtLeast(15f) * lineHeightMultiplier).sp,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                    if (!isCompactReading) {
+                        CompositionLocalProvider(LocalLayoutDirection provides if (primaryIsRtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+                            Text(
+                                text = verse.text,
+                                fontFamily = if (primaryIsRtl) MaterialTheme.typography.bodyLarge.fontFamily else fontFamily,
+                                fontSize = (fontSizeSp - 1f).coerceAtLeast(15f).sp,
+                                lineHeight = ((fontSizeSp - 1f).coerceAtLeast(15f) * lineHeightMultiplier).sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -3705,43 +3837,67 @@ private fun InterlinearVerseCard(
             }
 
             if (words.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                Spacer(modifier = Modifier.height(10.dp))
+                AnimatedContent(
+                    targetState = compactMode,
+                    transitionSpec = { fadeIn(spring()) togetherWith fadeOut(spring()) },
+                    label = "interlinear_mode_content"
+                ) { isCompact ->
+                    if (isCompact) {
+                        InterlinearCompactComparisonBody(
+                            verseNumber = verse.verse,
+                            isHebrew = isHebrew,
+                            fontSizeSp = fontSizeSp,
+                            fontFamily = fontFamily,
+                            lineHeightMultiplier = lineHeightMultiplier,
+                            words = words,
+                            activeRepetitionCode = activeRepetitionCode,
+                            onClickWord = onClickWord,
+                            onClickGlossArea = onClickVerse,
+                            onLongClickGlossArea = onLongClickVerse
+                        )
+                    } else {
+                        Column {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                            Spacer(modifier = Modifier.height(10.dp))
 
-                if (isHebrew) {
-                    Text(
-                        text = if (compactMode) "← Leitura hebraica (dir. → esq.)" else "Leitura Hebraica (direita → esquerda)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = if (compactMode) 4.dp else 6.dp)
-                    )
-                }
-
-                val direction = if (isHebrew) LayoutDirection.Rtl else LayoutDirection.Ltr
-                CompositionLocalProvider(LocalLayoutDirection provides direction) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(if (compactMode) 6.dp else 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (compactMode) 6.dp else 8.dp)
-                    ) {
-                        words.forEach { word ->
-                            val strongClean = word.strongCode.trim()
-                            val isMatch = !activeRepetitionCode.isNullOrBlank() && strongClean.equals(activeRepetitionCode, ignoreCase = true)
-                            val freq = chapterWordFrequencyByCode[strongClean] ?: 0
-
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                InterlinearWordTile(
-                                    word = word,
-                                    isHebrew = isHebrew,
-                                    compactMode = compactMode,
-                                    grammarColorsEnabled = grammarColorsEnabled,
-                                    showTranslit = showTranslit,
-                                    showMorphTags = showMorphTags,
-                                    isRepetitionMatch = isMatch,
-                                    repetitionCount = freq,
-                                    onClick = { onClickWord(word) }
+                            if (isHebrew) {
+                                Text(
+                                    text = "Leitura Hebraica (direita → esquerda)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 6.dp)
                                 )
+                            }
+
+                            val direction = if (isHebrew) LayoutDirection.Rtl else LayoutDirection.Ltr
+                            CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    words.forEach { word ->
+                                        val strongClean = word.strongCode.trim()
+                                        val isMatch = !activeRepetitionCode.isNullOrBlank() &&
+                                            strongClean.equals(activeRepetitionCode, ignoreCase = true)
+                                        val freq = chapterWordFrequencyByCode[strongClean] ?: 0
+
+                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                            InterlinearWordTile(
+                                                word = word,
+                                                isHebrew = isHebrew,
+                                                compactMode = false,
+                                                grammarColorsEnabled = grammarColorsEnabled,
+                                                showTranslit = showTranslit,
+                                                showMorphTags = showMorphTags,
+                                                isRepetitionMatch = isMatch,
+                                                repetitionCount = freq,
+                                                onClick = { onClickWord(word) }
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -3778,6 +3934,221 @@ private fun InterlinearVerseCard(
                     )
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun InterlinearPsalmSuperscriptionCard(
+    words: List<InterlinearWord>,
+    compactMode: Boolean,
+    grammarColorsEnabled: Boolean,
+    showTranslit: Boolean,
+    showMorphTags: Boolean,
+    fontSizeSp: Float,
+    fontFamily: FontFamily,
+    lineHeightMultiplier: Float,
+    activeRepetitionCode: String?,
+    chapterWordFrequencyByCode: Map<String, Int>,
+    onClickWord: (InterlinearWord) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 6.dp)
+            .testTag("interlinear_psalm_superscription")
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text(
+                text = "SOBRESCRITO · TÍTULO DO SALMO",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            if (compactMode) {
+                InterlinearCompactComparisonBody(
+                    verseNumber = 0,
+                    isHebrew = true,
+                    fontSizeSp = fontSizeSp,
+                    fontFamily = fontFamily,
+                    lineHeightMultiplier = lineHeightMultiplier,
+                    words = words,
+                    activeRepetitionCode = activeRepetitionCode,
+                    onClickWord = onClickWord,
+                    onClickGlossArea = {},
+                    onLongClickGlossArea = {}
+                )
+            } else {
+                Spacer(modifier = Modifier.height(8.dp))
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        words.forEach { word ->
+                            val strongClean = word.strongCode.trim()
+                            val isMatch = !activeRepetitionCode.isNullOrBlank() &&
+                                strongClean.equals(activeRepetitionCode, ignoreCase = true)
+                            val freq = chapterWordFrequencyByCode[strongClean] ?: 0
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                InterlinearWordTile(
+                                    word = word,
+                                    isHebrew = true,
+                                    compactMode = false,
+                                    grammarColorsEnabled = grammarColorsEnabled,
+                                    showTranslit = showTranslit,
+                                    showMorphTags = showMorphTags,
+                                    isRepetitionMatch = isMatch,
+                                    repetitionCount = freq,
+                                    onClick = { onClickWord(word) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun InterlinearCompactComparisonBody(
+    verseNumber: Int,
+    isHebrew: Boolean,
+    fontSizeSp: Float,
+    fontFamily: FontFamily,
+    lineHeightMultiplier: Float,
+    words: List<InterlinearWord>,
+    activeRepetitionCode: String?,
+    onClickWord: (InterlinearWord) -> Unit,
+    onClickGlossArea: () -> Unit,
+    onLongClickGlossArea: () -> Unit
+) {
+    val compactLine = remember(words) { InterlinearCompactTextBuilder.build(words) }
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val primaryContainer = MaterialTheme.colorScheme.primaryContainer
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+    val secondaryColor = MaterialTheme.colorScheme.secondary
+
+    val originalFontSize = if (isHebrew) {
+        (fontSizeSp + 4f).coerceIn(20f, 30f)
+    } else {
+        (fontSizeSp + 1f).coerceIn(17f, 26f)
+    }
+    val originalLineHeight = if (isHebrew) {
+        (originalFontSize * 1.62f)
+    } else {
+        (originalFontSize * lineHeightMultiplier.coerceAtLeast(1.48f))
+    }
+    val glossFontSize = (fontSizeSp - 1f).coerceAtLeast(14f)
+    val glossLineHeight = glossFontSize * lineHeightMultiplier.coerceAtLeast(1.48f)
+
+    val originalAnnotated = remember(compactLine, activeRepetitionCode, primaryColor, primaryContainer, onSurface) {
+        buildAnnotatedString {
+            compactLine.originalSpans.forEachIndexed { index, span ->
+                if (index > 0) append(" ")
+                val strongClean = span.word.strongCode.trim()
+                val isMatch = !activeRepetitionCode.isNullOrBlank() &&
+                    strongClean.isNotEmpty() &&
+                    strongClean.equals(activeRepetitionCode, ignoreCase = true)
+                val baseStyle = if (isMatch) {
+                    SpanStyle(
+                        color = primaryColor,
+                        background = primaryContainer.copy(alpha = 0.72f),
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = TextDecoration.Underline
+                    )
+                } else {
+                    SpanStyle(color = onSurface)
+                }
+                val pressedStyle = SpanStyle(
+                    color = primaryColor,
+                    background = primaryContainer.copy(alpha = 0.55f)
+                )
+                withLink(
+                    LinkAnnotation.Clickable(
+                        tag = "interlinear_compact_word_${span.word.strongCode}_${span.word.wordOrder}",
+                        styles = TextLinkStyles(
+                            style = baseStyle,
+                            pressedStyle = pressedStyle
+                        ),
+                        linkInteractionListener = { onClickWord(span.word) }
+                    )
+                ) {
+                    append(span.word.originalText.trim())
+                }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = when {
+                    verseNumber == 0 && isHebrew -> "HEBRAICO · Título"
+                    isHebrew -> "HEBRAICO · v.$verseNumber"
+                    else -> "GREGO · v.$verseNumber"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = primaryColor
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            CompositionLocalProvider(
+                LocalLayoutDirection provides if (isHebrew) LayoutDirection.Rtl else LayoutDirection.Ltr
+            ) {
+                Text(
+                    text = originalAnnotated,
+                    fontFamily = if (isHebrew) MaterialTheme.typography.bodyLarge.fontFamily else fontFamily,
+                    fontSize = originalFontSize.sp,
+                    lineHeight = originalLineHeight.sp,
+                    textAlign = TextAlign.Start,
+                    color = onSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("interlinear_compact_original_$verseNumber")
+                )
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .combinedClickable(
+                    onClick = onClickGlossArea,
+                    onLongClick = onLongClickGlossArea
+                )
+        ) {
+            Text(
+                text = "TRADUÇÃO LITERAL",
+                style = MaterialTheme.typography.labelSmall,
+                color = secondaryColor
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = compactLine.glossSequence,
+                fontFamily = fontFamily,
+                fontSize = glossFontSize.sp,
+                lineHeight = glossLineHeight.sp,
+                color = onSurfaceVariant,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("interlinear_compact_gloss_$verseNumber")
+            )
         }
     }
 }
@@ -3883,7 +4254,7 @@ private fun InterlinearWordTile(
                 }
                 Spacer(modifier = Modifier.height(if (compactMode) 2.dp else 3.dp))
                 Text(
-                    text = word.glossPt,
+                    text = InterlinearCompactTextBuilder.formatFullModeGloss(word.glossPt),
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                     color = visualTheme.onContainerColor,
@@ -4020,7 +4391,7 @@ private fun InterlinearWordQuickCardDialog(
                         }
                         if (word.glossPt.isNotBlank()) {
                             Text(
-                                text = "“${word.glossPt}”",
+                                text = "“${InterlinearCompactTextBuilder.formatFullModeGloss(word.glossPt)}”",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = grammarTheme.onContainerColor,
@@ -4243,7 +4614,7 @@ private fun InterlinearWordQuickCardDialog(
                         appendLine("Palavra Original: ${word.originalText}")
                         if (word.transliteration.isNotBlank()) appendLine("Transliteração: ${word.transliteration}")
                         appendLine("Código Strong: ${word.strongCode}")
-                        appendLine("Significado: ${word.glossPt}")
+                        appendLine("Significado: ${InterlinearCompactTextBuilder.formatFullModeGloss(word.glossPt)}")
                         appendLine("Classe: ${category.label}")
                         if (decodedMorph.tags.isNotEmpty()) {
                             appendLine("Morfologia: ${decodedMorph.tags.joinToString(", ")}")
@@ -4704,6 +5075,9 @@ private fun FullscreenContinuousChapterView(
     highlightsByVerse: Map<Int, VerseHighlight>,
     notesByVerse: Map<Int, List<VerseNote>>,
     bookmarkedVerseKeys: Set<String>,
+    highlightedVerseNumber: Int? = null,
+    pendingVerseScroll: PendingVerseScroll? = null,
+    onFocusedVerseResolved: (Int?, Long) -> Unit = { _, _ -> },
     isCurrentChapterRead: Boolean,
     onSelectVerse: (BibleVerse) -> Unit,
     onToggleChapterRead: () -> Unit,
@@ -4713,6 +5087,7 @@ private fun FullscreenContinuousChapterView(
 ) {
     val versesByNumber = remember(verses) { verses.associateBy { it.verse } }
     val primaryColor = MaterialTheme.colorScheme.primary
+    val primaryContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
     val secondaryColor = MaterialTheme.colorScheme.secondary
     val tertiaryColor = MaterialTheme.colorScheme.tertiary
     val onSurfaceColor = MaterialTheme.colorScheme.onSurface
@@ -4723,7 +5098,9 @@ private fun FullscreenContinuousChapterView(
         highlightsByVerse,
         notesByVerse,
         bookmarkedVerseKeys,
+        highlightedVerseNumber,
         primaryColor,
+        primaryContainerColor,
         secondaryColor,
         tertiaryColor,
         onSurfaceColor
@@ -4733,6 +5110,7 @@ private fun FullscreenContinuousChapterView(
                 val highlightTheme = HighlightTheme.fromId(highlightsByVerse[verse.verse]?.themeId)
                 val hasNotes = notesByVerse[verse.verse].orEmpty().isNotEmpty()
                 val isBookmarked = "${verse.bookId}:${verse.chapter}:${verse.verse}" in bookmarkedVerseKeys
+                val isFocused = highlightedVerseNumber == verse.verse
 
                 pushStringAnnotation(tag = "VERSE_NUM", annotation = verse.verse.toString())
 
@@ -4756,7 +5134,11 @@ private fun FullscreenContinuousChapterView(
                 withStyle(
                     SpanStyle(
                         color = onSurfaceColor,
-                        background = highlightTheme?.backgroundColor ?: Color.Transparent
+                        background = when {
+                            isFocused -> primaryContainerColor
+                            highlightTheme != null -> highlightTheme.backgroundColor
+                            else -> Color.Transparent
+                        }
                     )
                 ) {
                     append(verse.text.trim())
@@ -4771,7 +5153,30 @@ private fun FullscreenContinuousChapterView(
         }
     }
 
-    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val scrollState = rememberScrollState()
+    var textLayoutResult by remember(book?.id, chapter) { mutableStateOf<TextLayoutResult?>(null) }
+    var proseTopPx by remember(book?.id, chapter) { mutableIntStateOf(0) }
+
+    LaunchedEffect(book?.id, chapter, verses, pendingVerseScroll, textLayoutResult, proseTopPx) {
+        val target = pendingVerseScroll ?: return@LaunchedEffect
+        val firstV = verses.firstOrNull() ?: return@LaunchedEffect
+        if (firstV.bookId != target.bookId || firstV.chapter != target.chapter) {
+            return@LaunchedEffect
+        }
+        val layout = textLayoutResult ?: return@LaunchedEffect
+        val span = continuousAnnotatedText
+            .getStringAnnotations(tag = "VERSE_NUM", start = 0, end = continuousAnnotatedText.length)
+            .firstOrNull { it.item.toIntOrNull() == target.verse }
+        if (span != null) {
+            val line = layout.getLineForOffset(span.start)
+            val lineTopPx = layout.getLineTop(line).toInt()
+            scrollState.animateScrollTo((proseTopPx + lineTopPx - 24).coerceAtLeast(0))
+            onFocusedVerseResolved(target.verse, target.requestId)
+        } else {
+            scrollState.animateScrollTo(0)
+            onFocusedVerseResolved(if (target.verse == 1) 1 else null, target.requestId)
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -4783,7 +5188,7 @@ private fun FullscreenContinuousChapterView(
             modifier = Modifier
                 .widthIn(max = 760.dp)
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(start = horizontalMarginDp, end = horizontalMarginDp, top = 18.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -4861,6 +5266,9 @@ private fun FullscreenContinuousChapterView(
                     onTextLayout = { textLayoutResult = it },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onGloballyPositioned { coords ->
+                            proseTopPx = coords.positionInParent().y.toInt()
+                        }
                         .testTag("fullscreen_continuous_prose_text")
                         .pointerInput(continuousAnnotatedText) {
                             detectTapGestures(

@@ -98,7 +98,7 @@ fun HistoryAndBookmarksSheet(
     currentChapter: Int,
     isCurrentChapterBookmarked: Boolean,
     onToggleCurrentChapterBookmark: () -> Unit,
-    onJumpToPassage: (Int, Int) -> Unit,
+    onJumpToPassage: (Int, Int, Int?) -> Unit,
     onClearHistory: () -> Unit,
     onDeleteBookmark: (String) -> Unit,
     onDismiss: () -> Unit
@@ -226,7 +226,7 @@ fun HistoryAndBookmarksSheet(
                             val isCurrent = entry.bookId == currentBookId && entry.chapter == currentChapter
                             Surface(
                                 onClick = {
-                                    onJumpToPassage(entry.bookId, entry.chapter)
+                                    onJumpToPassage(entry.bookId, entry.chapter, entry.verse.takeIf { it > 0 })
                                     onDismiss()
                                 },
                                 shape = RoundedCornerShape(12.dp),
@@ -292,7 +292,7 @@ fun HistoryAndBookmarksSheet(
                             val label = if (bm.verse > 0) "$bookName ${bm.chapter}:${bm.verse}" else "$bookName ${bm.chapter}"
                             Surface(
                                 onClick = {
-                                    onJumpToPassage(bm.bookId, bm.chapter)
+                                    onJumpToPassage(bm.bookId, bm.chapter, bm.verse.takeIf { it > 0 })
                                     onDismiss()
                                 },
                                 shape = RoundedCornerShape(12.dp),

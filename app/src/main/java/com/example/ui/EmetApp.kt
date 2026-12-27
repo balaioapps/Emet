@@ -149,7 +149,7 @@ private fun EmetNavTab.iconPair(): Pair<ImageVector, ImageVector> = when (this) 
 fun EmetApp(
     incomingStudyUri: Uri? = null,
     onConsumeIncomingStudyUri: () -> Unit = {},
-    incomingReminderTarget: Pair<Int, Int>? = null,
+    incomingReminderTarget: Triple<Int, Int, Int?>? = null,
     onConsumeIncomingReminderTarget: () -> Unit = {},
     onThemeChanged: (isLightTheme: Boolean) -> Unit = {},
     viewModel: EmetViewModel = viewModel()
@@ -268,7 +268,7 @@ fun EmetApp(
     LaunchedEffect(incomingReminderTarget, readerState.isReady) {
         val target = incomingReminderTarget
         if (target != null && readerState.isReady) {
-            viewModel.navigateToPassage(target.first, target.second)
+            viewModel.navigateToPassage(target.first, target.second, target.third)
             viewModel.selectTab(EmetNavTab.READER)
             onConsumeIncomingReminderTarget()
         }
@@ -1055,8 +1055,8 @@ private fun HomeRouteSlot(
         onToggleTodayDevotionalRead = viewModel::toggleDevotionalRead,
         onEditUserName = onEditUserName,
         onContinueReading = { viewModel.selectTab(EmetNavTab.READER) },
-        onJumpToPassage = { bId, ch ->
-            viewModel.navigateToPassage(bId, ch)
+        onJumpToPassage = { bId, ch, v ->
+            viewModel.navigateToPassage(bId, ch, v)
             viewModel.selectTab(EmetNavTab.READER)
         },
         onOpenDailyVerseStudio = { dailyVerse, format ->
@@ -1104,9 +1104,9 @@ private fun DevotionalReaderOverlaySlot(
         onSetMonthFilter = viewModel::setDevotionalMonthFilter,
         onSearchQueryChange = viewModel::updateDevotionalSearchQuery,
         onToggleRead = viewModel::toggleDevotionalRead,
-        onOpenAnchorChapter = { bookId, chapter ->
+        onOpenAnchorChapter = { bookId, chapter, verse ->
             viewModel.dismissDevotionalReader()
-            viewModel.navigateToPassage(bookId, chapter)
+            viewModel.navigateToPassage(bookId, chapter, verse)
             viewModel.selectTab(EmetNavTab.READER)
         },
         onShareDevotionalText = { entry, resolvedVerseText, transShort ->
@@ -1164,6 +1164,7 @@ private fun ReaderRouteSlot(
     val allBookmarks by viewModel.allBookmarks.collectAsStateWithLifecycle()
     val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
     val luminaState by viewModel.luminaState.collectAsStateWithLifecycle()
+    val pendingVerseScroll by viewModel.pendingVerseScroll.collectAsStateWithLifecycle()
 
     val completedChaptersSet = remember(completedChapters) {
         completedChapters.map { it.bookId to it.chapter }.toSet()
@@ -1179,7 +1180,9 @@ private fun ReaderRouteSlot(
         selectedStudyVerse = selectedStudyVerse,
         selectedVerseVersions = selectedVerseVersions,
         strongSheet = strongSheet,
-        onSelectPassage = viewModel::navigateToPassage,
+        onSelectPassage = { bId, ch, v -> viewModel.navigateToPassage(bId, ch, v) },
+        pendingVerseScroll = pendingVerseScroll,
+        onConsumePendingVerseScroll = viewModel::consumePendingVerseScroll,
         onSelectReadingMode = viewModel::setReadingMode,
         onSelectPrimaryTranslation = viewModel::setPrimaryTranslation,
         onSelectTranslations = viewModel::setTranslations,
@@ -1371,8 +1374,8 @@ private fun LexiconRouteSlot(
         onToggleFavoriteStrong = viewModel::toggleFavoriteStrong,
         onTheologicalCategoryChange = viewModel::updateTheologicalCategoryFilter,
         onSelectStrong = { code -> viewModel.inspectStrongCode(code, pushToTrail = false) },
-        onJumpToVerse = { bookId, ch ->
-            viewModel.navigateToPassage(bookId, ch)
+        onJumpToVerse = { bookId, ch, v ->
+            viewModel.navigateToPassage(bookId, ch, v)
             viewModel.selectTab(EmetNavTab.READER)
         },
         onSendVerseToOutline = { outlineId, verse ->
@@ -1580,8 +1583,8 @@ private fun NotebookRouteSlot(
             viewModel.openStudyExportSheet(scope = StudyExportScope.ALL_STUDIES)
         },
         onImportCollaborativeStudy = onImportCollaborativeStudy,
-        onJumpToPassage = { bookId, ch ->
-            viewModel.navigateToPassage(bookId, ch)
+        onJumpToPassage = { bookId, ch, v ->
+            viewModel.navigateToPassage(bookId, ch, v)
             viewModel.selectTab(EmetNavTab.READER)
         },
         onDeleteNote = viewModel::deleteVerseNote,
@@ -1661,9 +1664,9 @@ private fun StrongComparisonOverlay(
         onInspectStrong = { code ->
             viewModel.inspectStrongCode(code, pushToTrail = false)
         },
-        onJumpToVerse = { bId, ch ->
+        onJumpToVerse = { bId, ch, v ->
             viewModel.closeStrongComparison()
-            viewModel.navigateToPassage(bId, ch)
+            viewModel.navigateToPassage(bId, ch, v)
             viewModel.selectTab(EmetNavTab.READER)
         },
         onSendComparisonToOutline = viewModel::sendStrongComparisonToOutline,
@@ -1726,8 +1729,8 @@ private fun HistoryAndBookmarksOverlay(
                 label = "$currentBookName ${readerState.preferences.chapter}"
             )
         },
-        onJumpToPassage = { bId, ch ->
-            viewModel.navigateToPassage(bId, ch)
+        onJumpToPassage = { bId, ch, v ->
+            viewModel.navigateToPassage(bId, ch, v)
             viewModel.selectTab(EmetNavTab.READER)
         },
         onClearHistory = viewModel::clearPassageHistory,
@@ -1792,10 +1795,10 @@ private fun GlobalStrongSheetOverlay(
             detail = detail,
             booksById = booksById,
             outlines = allOutlines,
-            onJumpToOccurrence = { bId, ch ->
+            onJumpToOccurrence = { bId, ch, v ->
                 viewModel.dismissStrongSheet()
                 viewModel.closePulpitMode()
-                viewModel.navigateToPassage(bId, ch)
+                viewModel.navigateToPassage(bId, ch, v)
                 viewModel.selectTab(EmetNavTab.READER)
             },
             onSendTermToOutline = { outlineId ->

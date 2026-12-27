@@ -36,6 +36,7 @@ object DailyReadingReminderScheduler {
 
     const val EXTRA_REMINDER_BOOK_ID = "extra_reminder_book_id"
     const val EXTRA_REMINDER_CHAPTER = "extra_reminder_chapter"
+    const val EXTRA_REMINDER_VERSE = "extra_reminder_verse"
     private const val REQUEST_CODE = 4107
     private const val VERSE_OF_DAY_REQUEST_CODE = 4108
 
@@ -257,6 +258,7 @@ class DailyReadingReminderReceiver : BroadcastReceiver() {
                             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                             putExtra(DailyReadingReminderScheduler.EXTRA_REMINDER_BOOK_ID, dailyVerse.bookId)
                             putExtra(DailyReadingReminderScheduler.EXTRA_REMINDER_CHAPTER, dailyVerse.chapter)
+                            putExtra(DailyReadingReminderScheduler.EXTRA_REMINDER_VERSE, dailyVerse.verse)
                         }
                         val contentIntent = PendingIntent.getActivity(
                             context,
