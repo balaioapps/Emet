@@ -1050,9 +1050,12 @@ private fun HomeRouteSlot(
         completedChaptersSet = completedChaptersSet,
         devotionalEntry = todayDevotional,
         devotionalReadCount = devotionalState.readCount,
-        isTodayDevotionalRead = todayDevotional?.dateKey?.let { it in devotionalState.readDateKeys } == true,
+        devotionalEveningReadCount = devotionalState.eveningReadCount,
+        nightVigilEnabled = devotionalState.nightVigilEnabled,
+        isTodayDevotionalRead = todayDevotional?.let { devotionalState.isEntryRead(it) } == true,
         onOpenDevotional = { viewModel.openDevotionalReader() },
-        onToggleTodayDevotionalRead = viewModel::toggleDevotionalRead,
+        onOpenDevotionalPeriod = { period -> viewModel.openDevotionalReader(period = period) },
+        onToggleTodayDevotionalRead = { dateKey, period -> viewModel.toggleDevotionalRead(dateKey, period) },
         onEditUserName = onEditUserName,
         onContinueReading = { viewModel.selectTab(EmetNavTab.READER) },
         onJumpToPassage = { bId, ch, v ->
@@ -1097,13 +1100,18 @@ private fun DevotionalReaderOverlaySlot(
     DevotionalReaderOverlay(
         state = devotionalState,
         onDismiss = viewModel::dismissDevotionalReader,
+        onSelectPeriod = viewModel::selectDevotionalPeriod,
         onPreviousDay = { viewModel.navigateDevotionalDay(-1) },
         onNextDay = { viewModel.navigateDevotionalDay(1) },
         onJumpToToday = viewModel::jumpDevotionalToToday,
-        onSelectDateKey = viewModel::selectDevotionalDate,
+        onSelectEntry = viewModel::selectDevotionalEntry,
         onSetMonthFilter = viewModel::setDevotionalMonthFilter,
+        onSetExplorerPeriodFilter = viewModel::setDevotionalExplorerPeriodFilter,
         onSearchQueryChange = viewModel::updateDevotionalSearchQuery,
         onToggleRead = viewModel::toggleDevotionalRead,
+        onAcceptNightVigilSuggestion = viewModel::acceptNightVigilSuggestion,
+        onDismissNightVigilSuggestion = viewModel::dismissNightVigilSuggestion,
+        onAdjustFontSize = viewModel::adjustDevotionalFontSize,
         onOpenAnchorChapter = { bookId, chapter, verse ->
             viewModel.dismissDevotionalReader()
             viewModel.navigateToPassage(bookId, chapter, verse)
@@ -1111,7 +1119,7 @@ private fun DevotionalReaderOverlaySlot(
         },
         onShareDevotionalText = { entry, resolvedVerseText, transShort ->
             val formatted = buildString {
-                appendLine("Manhã e Noite — C. H. Spurgeon (${entry.dateLabelPt})")
+                appendLine("Manhã e Noite (${entry.period.labelPt}) — C. H. Spurgeon (${entry.dateLabelPt})")
                 appendLine(entry.titlePt)
                 appendLine()
                 appendLine("“$resolvedVerseText” — ${entry.scriptureRefPt} ($transShort)")

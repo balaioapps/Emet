@@ -16,6 +16,7 @@ import com.example.data.model.ReaderLayoutStyle
 import com.example.data.model.ReaderLineSpacing
 import com.example.data.model.ReaderTextAlignment
 import com.example.data.model.ReadingMode
+import com.example.domain.DevotionalPeriod
 import com.example.domain.LuminaTokenCipher
 import com.example.domain.OwnVoiceCatalog
 import com.example.domain.ReadingPlanCatalog
@@ -67,6 +68,10 @@ internal class ReaderPreferencesStore(private val context: Context) {
         val FAVORITE_STRONG_CODES = stringPreferencesKey("favorite_strong_codes")
         val RECENT_STRONG_CODES = stringPreferencesKey("recent_strong_codes")
         val DEVOTIONAL_READ_KEYS = stringPreferencesKey("devotional_read_date_keys")
+        val DEVOTIONAL_EVENING_READ_KEYS = stringPreferencesKey("devotional_evening_read_date_keys")
+        val DEVOTIONAL_NIGHT_VIGIL_ENABLED = booleanPreferencesKey("devotional_night_vigil_enabled")
+        val DEVOTIONAL_NIGHT_VIGIL_PROMPT_DISMISSED = booleanPreferencesKey("devotional_night_vigil_prompt_dismissed")
+        val DEVOTIONAL_FONT_SIZE_SP = floatPreferencesKey("devotional_font_size_sp")
         val IMG_ASPECT_RATIO = stringPreferencesKey("img_studio_aspect_ratio")
         val IMG_THEME = stringPreferencesKey("img_studio_theme")
         val IMG_FONT_STYLE = stringPreferencesKey("img_studio_font_style")
@@ -171,6 +176,15 @@ internal class ReaderPreferencesStore(private val context: Context) {
                 ?.filter { it.length == 5 && it[2] == '-' }
                 ?.toSet()
                 ?: emptySet(),
+            readEveningDevotionalKeys = prefs[PrefKeys.DEVOTIONAL_EVENING_READ_KEYS]
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.length == 5 && it[2] == '-' }
+                ?.toSet()
+                ?: emptySet(),
+            nightVigilEnabled = prefs[PrefKeys.DEVOTIONAL_NIGHT_VIGIL_ENABLED] ?: false,
+            nightVigilPromptDismissed = prefs[PrefKeys.DEVOTIONAL_NIGHT_VIGIL_PROMPT_DISMISSED] ?: false,
+            devotionalFontSizeSp = (prefs[PrefKeys.DEVOTIONAL_FONT_SIZE_SP] ?: 18f).coerceIn(15f, 24f),
             imageStudio = ImageStudioPreferences(
                 aspectRatioName = prefs[PrefKeys.IMG_ASPECT_RATIO] ?: "STORY_9_16",
                 themeName = prefs[PrefKeys.IMG_THEME] ?: "DARK_SCHOLAR",
@@ -383,12 +397,20 @@ internal class ReaderPreferencesStore(private val context: Context) {
         }
     }
 
-    suspend fun toggleDevotionalDayRead(dateKey: String): Boolean {
+    suspend fun toggleDevotionalDayRead(
+        dateKey: String,
+        period: DevotionalPeriod = DevotionalPeriod.MORNING
+    ): Boolean {
         val normalized = dateKey.trim()
         if (normalized.length != 5 || normalized[2] != '-') return false
+        val prefKey = if (period == DevotionalPeriod.EVENING) {
+            PrefKeys.DEVOTIONAL_EVENING_READ_KEYS
+        } else {
+            PrefKeys.DEVOTIONAL_READ_KEYS
+        }
         var nowRead = false
         context.emetDataStore.edit { prefs ->
-            val current = prefs[PrefKeys.DEVOTIONAL_READ_KEYS]
+            val current = prefs[prefKey]
                 ?.split(",")
                 ?.map { it.trim() }
                 ?.filter { it.length == 5 && it[2] == '-' }
@@ -401,9 +423,27 @@ internal class ReaderPreferencesStore(private val context: Context) {
                 current.add(normalized)
                 nowRead = true
             }
-            prefs[PrefKeys.DEVOTIONAL_READ_KEYS] = current.sorted().joinToString(",")
+            prefs[prefKey] = current.sorted().joinToString(",")
         }
         return nowRead
+    }
+
+    suspend fun setNightVigilEnabled(enabled: Boolean) {
+        context.emetDataStore.edit { prefs ->
+            prefs[PrefKeys.DEVOTIONAL_NIGHT_VIGIL_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setNightVigilPromptDismissed(dismissed: Boolean) {
+        context.emetDataStore.edit { prefs ->
+            prefs[PrefKeys.DEVOTIONAL_NIGHT_VIGIL_PROMPT_DISMISSED] = dismissed
+        }
+    }
+
+    suspend fun updateDevotionalFontSize(sizeSp: Float) {
+        context.emetDataStore.edit { prefs ->
+            prefs[PrefKeys.DEVOTIONAL_FONT_SIZE_SP] = sizeSp.coerceIn(15f, 24f)
+        }
     }
 
     suspend fun updateImageStudioPreferences(studioPrefs: ImageStudioPreferences) {

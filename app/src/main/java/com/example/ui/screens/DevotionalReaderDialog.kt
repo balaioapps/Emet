@@ -1,9 +1,14 @@
 package com.example.ui.screens
 
-import com.example.ui.components.FullScreenModalSurface
-
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,15 +28,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -38,18 +43,15 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AutoStories
-import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.EditNote
-import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.RecordVoiceOver
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.NightsStay
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.Today
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -57,20 +59,14 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -82,31 +78,41 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.OutlineWithTopics
 import com.example.domain.DailyDevotionalEntry
-import com.example.domain.DevotionalCatalog
+import com.example.domain.DevotionalEditorialFormatter
+import com.example.domain.DevotionalPeriod
 import com.example.ui.theme.EditorialSerifFamily
 import com.example.ui.theme.ScholarMonoFamily
 import com.example.ui.viewmodel.DevotionalUiState
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DevotionalReaderOverlay(
     state: DevotionalUiState,
     onDismiss: () -> Unit,
+    onSelectPeriod: (DevotionalPeriod) -> Unit,
     onPreviousDay: () -> Unit,
     onNextDay: () -> Unit,
     onJumpToToday: () -> Unit,
-    onSelectDateKey: (String) -> Unit,
+    onSelectEntry: (String, DevotionalPeriod) -> Unit,
     onSetMonthFilter: (Int?) -> Unit,
+    onSetExplorerPeriodFilter: (DevotionalPeriod?) -> Unit,
     onSearchQueryChange: (String) -> Unit,
-    onToggleRead: (String) -> Unit,
+    onToggleRead: (String, DevotionalPeriod) -> Unit,
+    onAcceptNightVigilSuggestion: () -> Unit,
+    onDismissNightVigilSuggestion: () -> Unit,
+    onAdjustFontSize: (Float) -> Unit,
     onOpenAnchorChapter: (bookId: Int, chapter: Int, verse: Int?) -> Unit,
     onShareDevotionalText: (entry: DailyDevotionalEntry, resolvedVerseText: String, translationShort: String) -> Unit,
     onGeneratePreviewOutline: (DailyDevotionalEntry) -> Unit,
@@ -120,8 +126,22 @@ fun DevotionalReaderOverlay(
     var showExplorerSheet by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
     val entry = state.selectedEntry
+    val isEvening = state.selectedPeriod == DevotionalPeriod.EVENING
 
-    LaunchedEffect(entry?.dateKey) {
+    val accentColor by animateColorAsState(
+        targetValue = if (isEvening) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+        label = "devotional_accent"
+    )
+    val accentContainer by animateColorAsState(
+        targetValue = if (isEvening) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer,
+        label = "devotional_accent_container"
+    )
+    val onAccentContainer by animateColorAsState(
+        targetValue = if (isEvening) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+        label = "devotional_on_accent_container"
+    )
+
+    LaunchedEffect(entry?.uniqueKey) {
         scrollState.scrollTo(0)
     }
 
@@ -140,7 +160,11 @@ fun DevotionalReaderOverlay(
             .windowInsetsPadding(WindowInsets.displayCutout)
             .testTag("devotional_reader_overlay")
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+        ) {
             // Top Editorial Header
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -150,7 +174,7 @@ fun DevotionalReaderOverlay(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -171,15 +195,20 @@ fun DevotionalReaderOverlay(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Manhã e Noite",
+                                    text = if (isEvening) {
+                                        stringResource(R.string.devotional_period_evening)
+                                    } else {
+                                        stringResource(R.string.devotional_title_main)
+                                    },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontFamily = EditorialSerifFamily,
                                     fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "C. H. Spurgeon · ${state.readCount}/366 dias lidos",
+                                    text = "C. H. Spurgeon · ${state.readCount}/366 manhã · ${state.eveningReadCount}/366 vigília",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -223,18 +252,56 @@ fun DevotionalReaderOverlay(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("366 Dias", style = MaterialTheme.typography.labelMedium)
+                                Text("Acervo", style = MaterialTheme.typography.labelMedium)
                             }
                         }
                     }
 
-                    // Day Switcher Strip
+                    // Period Switcher: Manhã | Vigília da Noite
                     if (entry != null) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                        val isMorningDone = state.selectedDateKey in state.readDateKeys
+                        val isEveningDone = state.selectedDateKey in state.readEveningDateKeys
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DevotionalPeriodPill(
+                                label = stringResource(R.string.devotional_period_morning),
+                                icon = Icons.Rounded.WbSunny,
+                                selected = !isEvening,
+                                completed = isMorningDone,
+                                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                activeBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                                onClick = { onSelectPeriod(DevotionalPeriod.MORNING) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("devotional_period_morning_tab")
+                            )
+                            DevotionalPeriodPill(
+                                label = stringResource(R.string.devotional_period_evening),
+                                icon = Icons.Rounded.NightsStay,
+                                selected = isEvening,
+                                completed = isEveningDone,
+                                activeContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                activeContentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                                activeBorderColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.50f),
+                                onClick = { onSelectPeriod(DevotionalPeriod.EVENING) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("devotional_period_evening_tab")
+                            )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.40f))
+
+                        // Day Switcher Strip
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -263,14 +330,14 @@ fun DevotionalReaderOverlay(
                                     fontFamily = ScholarMonoFamily,
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = accentColor
                                 )
                                 val isToday = entry.dateKey == state.todayDateKey
                                 if (isToday) {
                                     Text(
-                                        text = "Leitura de hoje",
+                                        text = if (isEvening) "Vigília de hoje" else "Leitura de hoje",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.secondary
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -300,7 +367,7 @@ fun DevotionalReaderOverlay(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        CircularProgressIndicator(color = accentColor)
                         Text(
                             text = "Carregando devocional offline...",
                             style = MaterialTheme.typography.bodyMedium,
@@ -309,9 +376,15 @@ fun DevotionalReaderOverlay(
                     }
                 }
             } else {
-                val isRead = entry.dateKey in state.readDateKeys
+                val isRead = state.isEntryRead(entry)
                 val displayVerseText = state.resolvedBibleVerseText.ifBlank { entry.keyVerseQuotePt }
                 val transShort = state.resolvedTranslationShortName.ifBlank { "KJF" }
+                val fontSizeSp = state.devotionalFontSizeSp.coerceIn(15f, 24f)
+                val editorialBlocks = remember(entry.uniqueKey) {
+                    DevotionalEditorialFormatter.formatBlocks(entry.paragraphsPt)
+                }
+                val cdDecreaseFont = stringResource(R.string.cd_devotional_font_decrease)
+                val cdIncreaseFont = stringResource(R.string.cd_devotional_font_increase)
 
                 Box(
                     modifier = Modifier
@@ -320,144 +393,335 @@ fun DevotionalReaderOverlay(
                 ) {
                     Column(
                         modifier = Modifier
-                            .widthIn(max = 820.dp)
+                            .widthIn(max = 680.dp)
                             .align(Alignment.TopCenter)
                             .fillMaxHeight()
                             .verticalScroll(scrollState)
-                            .padding(horizontal = 20.dp, vertical = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                            .padding(horizontal = 22.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(20.dp)
                     ) {
-                        // Theme tags + Read pill
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        // Editorial Reading Bar: Reading time + Typography size controls (A- / A+)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (isRead) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer
+                                    color = accentContainer
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.CheckCircle,
+                                            imageVector = if (isEvening) Icons.Rounded.NightsStay else Icons.Rounded.WbSunny,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(14.dp)
+                                            tint = onAccentContainer,
+                                            modifier = Modifier.size(13.dp)
                                         )
                                         Text(
-                                            text = "Concluído",
+                                            text = entry.period.labelPt.uppercase(),
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            letterSpacing = 0.5.sp,
+                                            color = onAccentContainer
                                         )
                                     }
                                 }
-                            }
-                            entry.themeTags.forEach { tag ->
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Text(
-                                        text = tag,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    Icon(
+                                        imageVector = Icons.Rounded.Schedule,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
                                     )
+                                    Text(
+                                        text = "${entry.estimatedReadingMinutes} min",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            // Font Size Adjuster (48dp touch targets)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = { onAdjustFontSize(-1f) },
+                                        enabled = fontSizeSp > 15f,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .semantics { contentDescription = cdDecreaseFont }
+                                            .testTag("devotional_font_decrease_button")
+                                    ) {
+                                        Text(
+                                            text = "A-",
+                                            fontFamily = EditorialSerifFamily,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (fontSizeSp > 15f) {
+                                                MaterialTheme.colorScheme.onSurface
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                                            }
+                                        )
+                                    }
+                                    Text(
+                                        text = "${fontSizeSp.roundToInt()}",
+                                        fontFamily = ScholarMonoFamily,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = accentColor,
+                                        modifier = Modifier.padding(horizontal = 2.dp)
+                                    )
+                                    IconButton(
+                                        onClick = { onAdjustFontSize(1f) },
+                                        enabled = fontSizeSp < 24f,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .semantics { contentDescription = cdIncreaseFont }
+                                            .testTag("devotional_font_increase_button")
+                                    ) {
+                                        Text(
+                                            text = "A+",
+                                            fontFamily = EditorialSerifFamily,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (fontSizeSp < 24f) {
+                                                MaterialTheme.colorScheme.onSurface
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
 
                         // Devotional Headline
-                        Text(
-                            text = entry.titlePt,
-                            fontFamily = EditorialSerifFamily,
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = FontWeight.Bold,
-                            lineHeight = 34.sp,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = entry.titlePt,
+                                fontFamily = EditorialSerifFamily,
+                                fontSize = (fontSizeSp + 8f).coerceIn(24f, 31f).sp,
+                                lineHeight = ((fontSizeSp + 8f).coerceIn(24f, 31f) * 1.26f).sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
 
-                        // Anchor Scripture Card
+                            // Theme tags + Read pill
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (isRead) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = accentContainer
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CheckCircle,
+                                                contentDescription = null,
+                                                tint = accentColor,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "Concluído",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = onAccentContainer
+                                            )
+                                        }
+                                    }
+                                }
+                                entry.themeTags.forEach { tag ->
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    ) {
+                                        Text(
+                                            text = tag,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Anchor Scripture Epigraph Card (Editorial Classic left accent rule)
                         Card(
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                             ),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.25f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                Box(
+                                    modifier = Modifier
+                                        .width(4.dp)
+                                        .fillMaxHeight()
+                                        .background(accentColor)
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Text(
                                         text = "${entry.scriptureRefPt} · $transShort",
                                         fontFamily = ScholarMonoFamily,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = accentColor
                                     )
-                                }
-                                Text(
-                                    text = "“$displayVerseText”",
-                                    fontFamily = EditorialSerifFamily,
-                                    fontStyle = FontStyle.Italic,
-                                    fontSize = 18.sp,
-                                    lineHeight = 27.sp,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                TextButton(
-                                    onClick = { onOpenAnchorChapter(entry.bookId, entry.chapter, entry.verseStart) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    modifier = Modifier
-                                        .align(Alignment.End)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("devotional_open_bible_chapter_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
+                                    Text(
+                                        text = "“$displayVerseText”",
+                                        fontFamily = EditorialSerifFamily,
+                                        fontStyle = FontStyle.Italic,
+                                        fontSize = (fontSizeSp + 0.5f).sp,
+                                        lineHeight = ((fontSizeSp + 0.5f) * 1.54f).sp,
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Abrir capítulo na Bíblia", style = MaterialTheme.typography.labelLarge)
+                                    TextButton(
+                                        onClick = { onOpenAnchorChapter(entry.bookId, entry.chapter, entry.verseStart) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .align(Alignment.End)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("devotional_open_bible_chapter_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                                            contentDescription = null,
+                                            tint = accentColor,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Abrir capítulo na Bíblia",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = accentColor
+                                        )
+                                    }
                                 }
                             }
                         }
 
-                        // Meditation Body Paragraphs
-                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            entry.paragraphsPt.forEach { paragraph ->
-                                Text(
-                                    text = paragraph,
-                                    style = MaterialTheme.typography.bodyLarge.copy(
-                                        fontSize = 17.sp,
-                                        lineHeight = 28.sp
-                                    ),
-                                    color = MaterialTheme.colorScheme.onBackground
-                                )
+                        // Classic Editorial Meditation Body (Short serif paragraphs + poetic hymn stanzas)
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(18.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("devotional_editorial_body")
+                        ) {
+                            editorialBlocks.forEach { block ->
+                                if (block.isPoetic) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            .height(IntrinsicSize.Min)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(2.5.dp)
+                                                .fillMaxHeight()
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(accentColor.copy(alpha = 0.55f))
+                                        )
+                                        Spacer(modifier = Modifier.width(14.dp))
+                                        Text(
+                                            text = block.text,
+                                            fontFamily = EditorialSerifFamily,
+                                            fontStyle = FontStyle.Italic,
+                                            fontSize = (fontSizeSp - 0.5f).coerceAtLeast(14.5f).sp,
+                                            lineHeight = ((fontSizeSp - 0.5f).coerceAtLeast(14.5f) * 1.56f).sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = block.text,
+                                        fontFamily = EditorialSerifFamily,
+                                        fontSize = fontSizeSp.sp,
+                                        lineHeight = (fontSizeSp * 1.62f).sp,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                             }
                         }
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        // Subtle Classic Editorial End-Mark
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            HorizontalDivider(
+                                modifier = Modifier.weight(1f),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                            )
+                            Text(
+                                text = "✦  C. H. SPURGEON  ✦",
+                                fontFamily = ScholarMonoFamily,
+                                style = MaterialTheme.typography.labelSmall,
+                                letterSpacing = 1.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                textAlign = TextAlign.Center
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.weight(1f),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                            )
+                        }
 
-                        // Reading Completion + Share + Sermon Conversion Controls
+                        // Reading Completion + Share Controls
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            OutlinedButton(
-                                onClick = { onToggleRead(entry.dateKey) },
+                            val readButtonColors = if (isRead) {
+                                ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = accentContainer,
+                                    contentColor = onAccentContainer
+                                )
+                            } else {
+                                ButtonDefaults.filledTonalButtonColors()
+                            }
+                            FilledTonalButton(
+                                onClick = { onToggleRead(entry.dateKey, entry.period) },
+                                colors = readButtonColors,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .weight(1f)
@@ -471,9 +735,14 @@ fun DevotionalReaderOverlay(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (isRead) "Lido" else "Marcar lido",
+                                    text = when {
+                                        isRead -> "Concluído"
+                                        isEvening -> "Concluir vigília"
+                                        else -> "Concluir manhã"
+                                    },
                                     style = MaterialTheme.typography.labelLarge,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
 
@@ -499,10 +768,28 @@ fun DevotionalReaderOverlay(
                             }
                         }
 
+                        // Discreet Post-Morning "Vigília da Noite" Suggestion Card
+                        AnimatedVisibility(
+                            visible = state.showNightVigilSuggestion,
+                            enter = expandVertically(
+                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                            ) + fadeIn(),
+                            exit = shrinkVertically() + fadeOut()
+                        ) {
+                            NightVigilSuggestionCard(
+                                eveningPreview = state.selectedDayEveningEntry,
+                                onAccept = onAcceptNightVigilSuggestion,
+                                onDismiss = onDismissNightVigilSuggestion
+                            )
+                        }
+
                         if (state.previewOutline == null) {
                             Button(
                                 onClick = { onGeneratePreviewOutline(entry) },
                                 shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = accentColor
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 52.dp)
@@ -548,11 +835,12 @@ fun DevotionalReaderOverlay(
     if (showExplorerSheet) {
         DevotionalExplorerBottomSheet(
             state = state,
-            onSelectDate = { dateKey ->
-                onSelectDateKey(dateKey)
+            onSelectEntry = { dateKey, period ->
+                onSelectEntry(dateKey, period)
                 showExplorerSheet = false
             },
             onSetMonthFilter = onSetMonthFilter,
+            onSetPeriodFilter = onSetExplorerPeriodFilter,
             onSearchQueryChange = onSearchQueryChange,
             onDismiss = { showExplorerSheet = false }
         )
@@ -560,378 +848,183 @@ fun DevotionalReaderOverlay(
 }
 
 @Composable
-private fun DevotionalSermonPreviewCard(
-    entry: DailyDevotionalEntry,
-    preview: OutlineWithTopics,
-    onDismissPreview: () -> Unit,
-    onSavePdf: () -> Unit,
-    onSharePdf: () -> Unit,
-    onOpenPulpit: () -> Unit,
-    onEditDraft: () -> Unit,
-    onSendToOutlinesTab: () -> Unit
+private fun DevotionalPeriodPill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    completed: Boolean,
+    activeContainerColor: androidx.compose.ui.graphics.Color,
+    activeContentColor: androidx.compose.ui.graphics.Color,
+    activeBorderColor: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("devotional_sermon_preview_card")
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) activeContainerColor else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = if (selected) 1.2.dp else 0.75.dp,
+            color = if (selected) activeBorderColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
+        modifier = modifier.heightIn(min = 48.dp)
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "ROTEIRO HOMILÉTICO ESTRUTURADO",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "Modo temporário · não polui sua aba Esboços",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(
-                    onClick = onDismissPreview,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Fechar prévia do esboço"
-                    )
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer
-            ) {
-                Column(
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) activeContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) activeContentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (completed) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = preview.outline.title,
-                        fontFamily = EditorialSerifFamily,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Texto-Base: ${preview.outline.baseReference} · ~${preview.outline.targetDurationMinutes} min",
-                        fontFamily = ScholarMonoFamily,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                    Text(
-                        text = "1. Introdução & Texto-Áureo (${entry.dateLabelPt})",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    preview.sortedTopics.forEach { topic ->
-                        Text(
-                            text = "• ${topic.title}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Text(
-                        text = "• Conclusão & Aplicação Pastoral",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            // Primary Direct Export / Preach Actions (Zero writes to Esboços tab)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = onSavePdf,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("devotional_save_pdf_button")
-                ) {
-                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Salvar PDF", style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                }
-
-                FilledTonalButton(
-                    onClick = onSharePdf,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("devotional_share_pdf_button")
-                ) {
-                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Enviar PDF", style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = onOpenPulpit,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("devotional_pulpit_button")
-                ) {
-                    Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Modo Púlpito", style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                }
-
-                OutlinedButton(
-                    onClick = onEditDraft,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("devotional_edit_draft_button")
-                ) {
-                    Icon(Icons.Rounded.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Editar Rascunho", style = MaterialTheme.typography.labelLarge, maxLines = 1)
-                }
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-
-            // Explicit Opt-In to Persist Into Esboços Tab
-            FilledTonalButton(
-                onClick = onSendToOutlinesTab,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("devotional_send_to_outlines_button")
-            ) {
-                Icon(Icons.Rounded.BookmarkAdded, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Enviar para Aba Esboços",
-                    style = MaterialTheme.typography.labelLarge
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (selected) activeContentColor else MaterialTheme.colorScheme.primary)
                 )
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DevotionalExplorerBottomSheet(
-    state: DevotionalUiState,
-    onSelectDate: (String) -> Unit,
-    onSetMonthFilter: (Int?) -> Unit,
-    onSearchQueryChange: (String) -> Unit,
+private fun NightVigilSuggestionCard(
+    eveningPreview: DailyDevotionalEntry?,
+    onAccept: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    FullScreenModalSurface(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("devotional_night_vigil_suggestion_card")
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp)
-                .padding(top = 12.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.18f),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.NightsStay,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Devocional Anual (366 Dias)",
-                        style = MaterialTheme.typography.titleLarge,
+                        text = stringResource(R.string.devotional_night_vigil_prompt_title),
                         fontFamily = EditorialSerifFamily,
-                        fontWeight = FontWeight.Bold
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "${state.readCount} de 366 meditações concluídas",
+                        text = stringResource(R.string.devotional_night_vigil_prompt_body),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(48.dp)
+            }
+
+            if (eveningPreview != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_close))
-                }
-            }
-
-            LinearProgressIndicator(
-                progress = { (state.readCount.toFloat() / 366f).coerceIn(0f, 1f) },
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(999.dp))
-            )
-
-            OutlinedTextField(
-                value = state.searchQuery,
-                onValueChange = onSearchQueryChange,
-                placeholder = { Text("Buscar por tema, livro bíblico ou palavra...") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (state.searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchQueryChange("") }) {
-                            Icon(Icons.Rounded.Clear, contentDescription = "Limpar busca")
-                        }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Meditação noturna · ${eveningPreview.scriptureRefPt}",
+                            fontFamily = ScholarMonoFamily,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                        Text(
+                            text = eveningPreview.titlePt,
+                            fontFamily = EditorialSerifFamily,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("devotional_search_input")
-            )
-
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                item(key = "month_all") {
-                    FilterChip(
-                        selected = state.monthFilter == null,
-                        onClick = { onSetMonthFilter(null) },
-                        label = { Text("Todos") }
-                    )
-                }
-                items((1..12).toList(), key = { it }) { m ->
-                    FilterChip(
-                        selected = state.monthFilter == m,
-                        onClick = { onSetMonthFilter(if (state.monthFilter == m) null else m) },
-                        label = { Text(DevotionalCatalog.monthShortLabel(m)) }
-                    )
                 }
             }
 
-            if (state.filteredEntries.isEmpty()) {
-                Box(
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = onAccept,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.tertiary,
+                        contentColor = MaterialTheme.colorScheme.onTertiary
+                    ),
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center
+                        .heightIn(min = 48.dp)
+                        .testTag("devotional_accept_night_vigil_button")
                 ) {
                     Text(
-                        text = "Nenhum devocional encontrado para esse filtro.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = stringResource(R.string.devotional_night_vigil_prompt_accept),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp)
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("devotional_dismiss_night_vigil_button")
                 ) {
-                    items(state.filteredEntries, key = { it.dateKey }) { item ->
-                        val isRead = item.dateKey in state.readDateKeys
-                        val isSelected = item.dateKey == state.selectedDateKey
-                        val isToday = item.dateKey == state.todayDateKey
-                        Surface(
-                            onClick = { onSelectDate(item.dateKey) },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainer
-                            },
-                            border = if (isSelected) {
-                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
-                            } else null,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("devotional_list_item_${item.dateKey}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (isToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh
-                                ) {
-                                    Text(
-                                        text = item.dateKey,
-                                        fontFamily = ScholarMonoFamily,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isToday) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
-                                    )
-                                }
-
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = item.titlePt,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${item.dateLabelPt} · ${item.scriptureRefPt}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-
-                                if (isRead) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CheckCircle,
-                                        contentDescription = "Devocional lido",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    Text(
+                        text = stringResource(R.string.devotional_night_vigil_prompt_dismiss),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

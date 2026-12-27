@@ -50,6 +50,7 @@ import com.example.domain.DailyVerseShowcase
 import com.example.domain.DeviceCalendarUiState
 import com.example.domain.DevotionalCatalog
 import com.example.domain.DevotionalOutlineConverter
+import com.example.domain.DevotionalPeriod
 import com.example.domain.GitHubCatalogItem
 import com.example.domain.ImportOutcome
 import com.example.domain.LexicalDiffEngine
@@ -381,25 +382,39 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     ) { internal, prefs, (resolvedText, resolvedTrans) ->
         val selectedEntry = DevotionalCatalog.findEntryForDate(
             entries = internal.allEntries,
-            dateKey = internal.selectedDateKey
+            dateKey = internal.selectedDateKey,
+            period = internal.selectedPeriod
         )
         val filtered = DevotionalCatalog.filterEntries(
             entries = internal.allEntries,
             monthFilter = internal.monthFilter,
-            query = internal.searchQuery
+            query = internal.searchQuery,
+            periodFilter = internal.explorerPeriodFilter
         )
         val fallbackQuote = selectedEntry?.keyVerseQuotePt.orEmpty()
+        val effectiveDateKey = selectedEntry?.dateKey ?: internal.selectedDateKey
+        val canShowSuggestion = internal.showNightVigilSuggestion &&
+            internal.selectedPeriod == DevotionalPeriod.MORNING &&
+            !prefs.nightVigilPromptDismissed &&
+            effectiveDateKey !in prefs.readEveningDevotionalKeys
         DevotionalUiState(
             isOpen = internal.isOpen,
             isLoading = internal.isLoading,
             allEntries = internal.allEntries,
             todayDateKey = internal.todayDateKey,
-            selectedDateKey = selectedEntry?.dateKey ?: internal.selectedDateKey,
+            selectedDateKey = effectiveDateKey,
+            selectedPeriod = selectedEntry?.period ?: internal.selectedPeriod,
             selectedEntry = selectedEntry,
             resolvedBibleVerseText = resolvedText.ifBlank { fallbackQuote },
             resolvedTranslationShortName = resolvedTrans.ifBlank { "KJF" },
             readDateKeys = prefs.readDevotionalKeys,
+            readEveningDateKeys = prefs.readEveningDevotionalKeys,
+            nightVigilEnabled = prefs.nightVigilEnabled,
+            nightVigilPromptDismissed = prefs.nightVigilPromptDismissed,
+            showNightVigilSuggestion = canShowSuggestion,
+            devotionalFontSizeSp = prefs.devotionalFontSizeSp,
             monthFilter = internal.monthFilter,
+            explorerPeriodFilter = internal.explorerPeriodFilter,
             searchQuery = internal.searchQuery,
             filteredEntries = filtered,
             previewOutline = internal.previewOutline
@@ -429,26 +444,40 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val loadedEntries = runCatching { DevotionalCatalog.loadAll(application) }.getOrDefault(emptyList())
             val todayKey = DevotionalCatalog.todayDateKey()
+            val prefs = repository.readerPreferences.first()
+            val initialPeriod = DevotionalCatalog.defaultPeriodForNow(
+                nightVigilEnabled = prefs.nightVigilEnabled,
+                isTodayMorningRead = todayKey in prefs.readDevotionalKeys
+            )
             _devotionalInternal.update {
                 it.copy(
                     isLoading = false,
                     allEntries = loadedEntries,
                     todayDateKey = todayKey,
-                    selectedDateKey = todayKey
+                    selectedDateKey = todayKey,
+                    selectedPeriod = initialPeriod
                 )
             }
         }
         viewModelScope.launch {
             combine(
                 _isSeeded,
-                _devotionalInternal.distinctUntilChangedBy { it.allEntries.size to it.selectedDateKey },
+                _devotionalInternal.distinctUntilChangedBy {
+                    Triple(it.allEntries.size, it.selectedDateKey, it.selectedPeriod)
+                },
                 readerPrefs.distinctUntilChangedBy { it.primaryTranslationId },
                 translations
             ) { seeded, internal, prefs, transList ->
-                Tuple4(seeded, internal.allEntries, internal.selectedDateKey, prefs.primaryTranslationId to transList)
-            }.collect { (seeded, entries, dateKey, transPair) ->
+                Tuple4(
+                    seeded,
+                    internal.allEntries,
+                    internal.selectedDateKey to internal.selectedPeriod,
+                    prefs.primaryTranslationId to transList
+                )
+            }.collect { (seeded, entries, keyAndPeriod, transPair) ->
                 if (!seeded || entries.isEmpty()) return@collect
-                val entry = DevotionalCatalog.findEntryForDate(entries, dateKey) ?: return@collect
+                val (dateKey, period) = keyAndPeriod
+                val entry = DevotionalCatalog.findEntryForDate(entries, dateKey, period) ?: return@collect
                 val (primaryId, transList) = transPair
                 val transMeta = transList.firstOrNull { it.id == primaryId }
                 val effectiveTransId = if (transMeta != null && !transMeta.isOriginal) {
@@ -1478,37 +1507,71 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     fun reopenPreachingScheduleEntry(entry: PreachingScheduleEntry) =
         seriesAndScheduleCoordinator.reopenPreachingScheduleEntry(entry)
 
-    // Offline 366-Day Spurgeon Devotional Actions (ephemeral unless explicitly sent to Esboços)
-    fun openDevotionalReader(dateKey: String? = null) {
+    // Offline 366-Day Spurgeon Devotional Actions (Morning + Vigília da Noite; ephemeral unless explicitly sent to Esboços)
+    fun openDevotionalReader(dateKey: String? = null, period: DevotionalPeriod? = null) {
+        val fallbackPeriod = devotionalState.value.homeActivePeriod
         _devotionalInternal.update { current ->
             val targetKey = dateKey ?: current.todayDateKey.ifBlank { DevotionalCatalog.todayDateKey() }
+            val targetPeriod = period ?: fallbackPeriod
             current.copy(
                 isOpen = true,
                 selectedDateKey = targetKey,
+                selectedPeriod = targetPeriod,
+                showNightVigilSuggestion = false,
                 previewOutline = null
             )
         }
     }
 
     fun dismissDevotionalReader() {
-        _devotionalInternal.update { it.copy(isOpen = false, previewOutline = null) }
+        _devotionalInternal.update {
+            it.copy(isOpen = false, showNightVigilSuggestion = false, previewOutline = null)
+        }
+    }
+
+    fun selectDevotionalPeriod(period: DevotionalPeriod) {
+        _devotionalInternal.update {
+            it.copy(
+                selectedPeriod = period,
+                showNightVigilSuggestion = false,
+                previewOutline = null
+            )
+        }
     }
 
     fun selectDevotionalDate(dateKey: String) {
-        _devotionalInternal.update { it.copy(selectedDateKey = dateKey, previewOutline = null) }
+        _devotionalInternal.update {
+            it.copy(selectedDateKey = dateKey, showNightVigilSuggestion = false, previewOutline = null)
+        }
+    }
+
+    fun selectDevotionalEntry(dateKey: String, period: DevotionalPeriod) {
+        _devotionalInternal.update {
+            it.copy(
+                selectedDateKey = dateKey,
+                selectedPeriod = period,
+                showNightVigilSuggestion = false,
+                previewOutline = null
+            )
+        }
     }
 
     fun navigateDevotionalDay(delta: Int) {
         _devotionalInternal.update { current ->
             val nextKey = DevotionalCatalog.adjacentDateKey(current.allEntries, current.selectedDateKey, delta)
-            current.copy(selectedDateKey = nextKey, previewOutline = null)
+            current.copy(selectedDateKey = nextKey, showNightVigilSuggestion = false, previewOutline = null)
         }
     }
 
     fun jumpDevotionalToToday() {
         val today = DevotionalCatalog.todayDateKey()
         _devotionalInternal.update {
-            it.copy(todayDateKey = today, selectedDateKey = today, previewOutline = null)
+            it.copy(
+                todayDateKey = today,
+                selectedDateKey = today,
+                showNightVigilSuggestion = false,
+                previewOutline = null
+            )
         }
     }
 
@@ -1516,18 +1579,62 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         _devotionalInternal.update { it.copy(monthFilter = month) }
     }
 
+    fun setDevotionalExplorerPeriodFilter(period: DevotionalPeriod?) {
+        _devotionalInternal.update { it.copy(explorerPeriodFilter = period) }
+    }
+
     fun updateDevotionalSearchQuery(query: String) {
         _devotionalInternal.update { it.copy(searchQuery = query) }
     }
 
-    fun toggleDevotionalRead(dateKey: String) {
+    fun toggleDevotionalRead(
+        dateKey: String,
+        period: DevotionalPeriod = devotionalState.value.selectedPeriod
+    ) {
         viewModelScope.launch {
-            val isNowRead = repository.toggleDevotionalDayRead(dateKey)
-            _snackbarMessage.value = if (isNowRead) {
-                "Devocional marcado como lido!"
+            val isNowRead = repository.toggleDevotionalDayRead(dateKey, period)
+            val prefs = readerPrefs.value
+            if (isNowRead && period == DevotionalPeriod.MORNING) {
+                val shouldSuggest = !prefs.nightVigilPromptDismissed &&
+                    dateKey !in prefs.readEveningDevotionalKeys
+                _devotionalInternal.update { it.copy(showNightVigilSuggestion = shouldSuggest) }
             } else {
-                "Marcação de leitura removida"
+                _devotionalInternal.update { it.copy(showNightVigilSuggestion = false) }
             }
+            _snackbarMessage.value = when {
+                isNowRead && period == DevotionalPeriod.EVENING -> "Vigília da Noite concluída!"
+                isNowRead -> "Devocional da manhã concluído!"
+                else -> "Marcação de leitura removida"
+            }
+        }
+    }
+
+    fun acceptNightVigilSuggestion() {
+        viewModelScope.launch {
+            repository.setNightVigilEnabled(true)
+            repository.setNightVigilPromptDismissed(false)
+            _devotionalInternal.update {
+                it.copy(
+                    selectedPeriod = DevotionalPeriod.EVENING,
+                    showNightVigilSuggestion = false,
+                    previewOutline = null
+                )
+            }
+            _snackbarMessage.value = "Vigília da Noite ativada!"
+        }
+    }
+
+    fun dismissNightVigilSuggestion() {
+        viewModelScope.launch {
+            repository.setNightVigilPromptDismissed(true)
+            _devotionalInternal.update { it.copy(showNightVigilSuggestion = false) }
+        }
+    }
+
+    fun adjustDevotionalFontSize(deltaSp: Float) {
+        viewModelScope.launch {
+            val next = (readerPrefs.value.devotionalFontSizeSp + deltaSp).coerceIn(15f, 24f)
+            repository.updateDevotionalFontSize(next)
         }
     }
 
@@ -1546,7 +1653,7 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             st.resolvedTranslationShortName.ifBlank { "KJF" }
         }
-        val verseText = if (st.selectedEntry?.dateKey == entry.dateKey) {
+        val verseText = if (st.selectedEntry?.uniqueKey == entry.uniqueKey) {
             st.resolvedBibleVerseText.ifBlank { entry.keyVerseQuotePt }
         } else {
             entry.keyVerseQuotePt
@@ -1929,7 +2036,10 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         val allEntries: List<DailyDevotionalEntry> = emptyList(),
         val todayDateKey: String = DevotionalCatalog.todayDateKey(),
         val selectedDateKey: String = DevotionalCatalog.todayDateKey(),
+        val selectedPeriod: DevotionalPeriod = DevotionalPeriod.MORNING,
+        val showNightVigilSuggestion: Boolean = false,
         val monthFilter: Int? = null,
+        val explorerPeriodFilter: DevotionalPeriod? = null,
         val searchQuery: String = "",
         val previewOutline: OutlineWithTopics? = null
     )

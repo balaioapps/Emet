@@ -42,6 +42,7 @@ import com.example.domain.BundledBiblesIndexProgress
 import com.example.domain.BundledPortugueseStudyInstaller
 import com.example.domain.CollaborativeStudyPackage
 import com.example.domain.OfflineDbImporter
+import com.example.domain.DevotionalPeriod
 import com.example.domain.OwnVoiceCatalog
 import com.example.domain.ReadingPlanCatalog
 import com.example.domain.StudyImportResult
@@ -95,6 +96,10 @@ data class ReaderPreferences(
     val favoriteStrongCodes: Set<String> = emptySet(),
     val recentStrongCodes: List<String> = emptyList(),
     val readDevotionalKeys: Set<String> = emptySet(),
+    val readEveningDevotionalKeys: Set<String> = emptySet(),
+    val nightVigilEnabled: Boolean = false,
+    val nightVigilPromptDismissed: Boolean = false,
+    val devotionalFontSizeSp: Float = 18f,
     val imageStudio: ImageStudioPreferences = ImageStudioPreferences(),
     val luminaServerUrl: String = "",
     val luminaAutoConnect: Boolean = true,
@@ -234,7 +239,13 @@ class EmetRepository(
     suspend fun updateTtsAutoAdvanceChapter(autoAdvance: Boolean) = preferencesStore.updateTtsAutoAdvanceChapter(autoAdvance)
     suspend fun toggleFavoriteStrongCode(rawCode: String): Boolean = preferencesStore.toggleFavoriteStrongCode(rawCode)
     suspend fun recordRecentStrongCode(rawCode: String) = preferencesStore.recordRecentStrongCode(rawCode)
-    suspend fun toggleDevotionalDayRead(dateKey: String): Boolean = preferencesStore.toggleDevotionalDayRead(dateKey)
+    suspend fun toggleDevotionalDayRead(
+        dateKey: String,
+        period: DevotionalPeriod = DevotionalPeriod.MORNING
+    ): Boolean = preferencesStore.toggleDevotionalDayRead(dateKey, period)
+    suspend fun setNightVigilEnabled(enabled: Boolean) = preferencesStore.setNightVigilEnabled(enabled)
+    suspend fun setNightVigilPromptDismissed(dismissed: Boolean) = preferencesStore.setNightVigilPromptDismissed(dismissed)
+    suspend fun updateDevotionalFontSize(sizeSp: Float) = preferencesStore.updateDevotionalFontSize(sizeSp)
     suspend fun updateImageStudioPreferences(studioPrefs: ImageStudioPreferences) =
         preferencesStore.updateImageStudioPreferences(studioPrefs)
     suspend fun updateLuminaServerUrl(url: String) = preferencesStore.updateLuminaServerUrl(url)

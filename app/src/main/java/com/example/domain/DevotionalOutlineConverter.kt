@@ -58,13 +58,14 @@ object DevotionalOutlineConverter {
         val segments = segmentDevotionalParagraphs(entry.paragraphsPt)
         val firstSentence = extractLeadSentence(entry.paragraphsPt.firstOrNull().orEmpty())
 
+        val periodLabel = entry.period.labelPt
         val introductionRich = buildString {
             append("> **$baseReferenceWithTrans:** \"$anchorText\"")
             append("\n\n")
             if (firstSentence.isNotBlank()) {
-                append("**Foco da Meditação (${entry.dateLabelPt}):** $firstSentence")
+                append("**Foco da Meditação ($periodLabel · ${entry.dateLabelPt}):** $firstSentence")
             } else {
-                append("**Foco da Meditação (${entry.dateLabelPt}):** Reflexão expositiva inspirada em *Manhã e Noite* de Charles H. Spurgeon.")
+                append("**Foco da Meditação ($periodLabel · ${entry.dateLabelPt}):** Reflexão expositiva inspirada em *Manhã e Noite* de Charles H. Spurgeon.")
             }
             if (entry.themeTags.isNotEmpty()) {
                 append("\n\n- **Eixos temáticos:** ${entry.themeTags.joinToString(" • ")}")
@@ -110,7 +111,7 @@ object DevotionalOutlineConverter {
         val outline = SermonOutline(
             id = 0L,
             title = entry.titlePt.ifBlank { "Meditação em $baseRefShort" },
-            subtitle = "Manhã e Noite · C. H. Spurgeon (${entry.dateLabelPt})",
+            subtitle = "Manhã e Noite · $periodLabel · C. H. Spurgeon (${entry.dateLabelPt})",
             category = "Devocional",
             baseReference = baseReferenceWithTrans,
             defaultTranslationId = effectiveTransId,
@@ -122,7 +123,7 @@ object DevotionalOutlineConverter {
         )
 
         val trayItem = OutlineVerseTrayItem(
-            id = -entry.dayOfYear.toLong().coerceAtLeast(1L),
+            id = -((entry.dayOfYear.toLong().coerceAtLeast(1L) * 2L) + entry.period.ordinal),
             outlineId = 0L,
             bookId = entry.bookId,
             chapter = entry.chapter,

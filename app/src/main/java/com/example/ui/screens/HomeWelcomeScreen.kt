@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.Today
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -100,6 +101,7 @@ import com.example.data.model.ReadingPlanDay
 import com.example.domain.DailyDevotionalEntry
 import com.example.domain.DailyVerseShowcase
 import com.example.domain.DeviceCalendarBridge
+import com.example.domain.DevotionalPeriod
 import com.example.domain.ReadingPlanCatalog
 import com.example.domain.TheologicalAndTskCatalog
 import com.example.domain.VerseImageOutputFormat
@@ -124,9 +126,12 @@ fun HomeWelcomeScreen(
     completedChaptersSet: Set<Pair<Int, Int>>,
     devotionalEntry: DailyDevotionalEntry? = null,
     devotionalReadCount: Int = 0,
+    devotionalEveningReadCount: Int = 0,
+    nightVigilEnabled: Boolean = false,
     isTodayDevotionalRead: Boolean = false,
     onOpenDevotional: () -> Unit = {},
-    onToggleTodayDevotionalRead: (String) -> Unit = {},
+    onOpenDevotionalPeriod: (DevotionalPeriod) -> Unit = { onOpenDevotional() },
+    onToggleTodayDevotionalRead: (String, DevotionalPeriod) -> Unit = { _, _ -> },
     onEditUserName: () -> Unit,
     onContinueReading: () -> Unit,
     onJumpToPassage: (bookId: Int, chapter: Int, verse: Int?) -> Unit,
@@ -250,9 +255,19 @@ fun HomeWelcomeScreen(
                         HomeDailyDevotionalCard(
                             entry = devotionalEntry,
                             readCount = devotionalReadCount,
+                            eveningReadCount = devotionalEveningReadCount,
+                            nightVigilEnabled = nightVigilEnabled,
                             isReadToday = isTodayDevotionalRead,
-                            onOpenDevotional = onOpenDevotional,
-                            onToggleRead = { onToggleTodayDevotionalRead(devotionalEntry.dateKey) }
+                            onOpenDevotional = { onOpenDevotionalPeriod(devotionalEntry.period) },
+                            onOpenOtherPeriod = {
+                                val other = if (devotionalEntry.period == DevotionalPeriod.EVENING) {
+                                    DevotionalPeriod.MORNING
+                                } else {
+                                    DevotionalPeriod.EVENING
+                                }
+                                onOpenDevotionalPeriod(other)
+                            },
+                            onToggleRead = { onToggleTodayDevotionalRead(devotionalEntry.dateKey, devotionalEntry.period) }
                         )
                     }
                 }
@@ -1027,21 +1042,24 @@ private fun HomeDailyVerseCard(
 private fun HomeDailyDevotionalCard(
     entry: DailyDevotionalEntry,
     readCount: Int,
+    eveningReadCount: Int,
+    nightVigilEnabled: Boolean,
     isReadToday: Boolean,
     onOpenDevotional: () -> Unit,
+    onOpenOtherPeriod: () -> Unit,
     onToggleRead: () -> Unit
 ) {
-    // Harmonious editorial secondary palette so Devotional integrates gracefully with Home
-    val accentColor = MaterialTheme.colorScheme.secondary
-    val onAccentColor = MaterialTheme.colorScheme.onSecondary
-    val accentContainer = MaterialTheme.colorScheme.secondaryContainer
-    val onAccentContainer = MaterialTheme.colorScheme.onSecondaryContainer
+    val isEvening = entry.period == DevotionalPeriod.EVENING
+    val accentColor = if (isEvening) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary
+    val onAccentColor = if (isEvening) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.onSecondary
+    val accentContainer = if (isEvening) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.secondaryContainer
+    val onAccentContainer = if (isEvening) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
     val surfaceColor = MaterialTheme.colorScheme.surfaceContainerLow
 
     val devotionalBrush = Brush.linearGradient(
         colors = listOf(
             MaterialTheme.colorScheme.surfaceContainer,
-            accentContainer.copy(alpha = 0.24f),
+            accentContainer.copy(alpha = 0.28f),
             surfaceColor
         )
     )
@@ -1066,7 +1084,7 @@ private fun HomeDailyDevotionalCard(
                 .drawBehind {
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(accentColor.copy(alpha = 0.08f), Color.Transparent),
+                            colors = listOf(accentColor.copy(alpha = 0.09f), Color.Transparent),
                             center = Offset(size.width * 0.90f, size.height * 0.16f),
                             radius = size.width * 0.48f
                         ),
@@ -1096,13 +1114,13 @@ private fun HomeDailyDevotionalCard(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.AutoStories,
+                                imageVector = if (isEvening) Icons.Rounded.NightsStay else Icons.Rounded.WbSunny,
                                 contentDescription = null,
                                 tint = onAccentContainer,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "DEVOCIONAL · SPURGEON",
+                                text = if (isEvening) "VIGÍLIA DA NOITE · SPURGEON" else "MANHÃ · SPURGEON",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 0.6.sp,
@@ -1145,7 +1163,7 @@ private fun HomeDailyDevotionalCard(
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.60f)
                     ) {
                         Text(
-                            text = "Manhã e Noite · ${entry.scriptureRefPt}",
+                            text = "${entry.period.labelPt} · ${entry.scriptureRefPt}",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = accentColor,
@@ -1158,18 +1176,26 @@ private fun HomeDailyDevotionalCard(
                 if (previewParagraph.isNotBlank()) {
                     Text(
                         text = previewParagraph,
+                        fontFamily = EditorialSerifFamily,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
-                        lineHeight = 19.5.sp
+                        lineHeight = 20.sp
                     )
                 }
 
-                if (readCount > 0) {
+                val totalDone = readCount + eveningReadCount
+                if (totalDone > 0) {
+                    val showBoth = nightVigilEnabled || eveningReadCount > 0
+                    val progressFraction = if (showBoth) {
+                        (totalDone.toFloat() / 732f).coerceIn(0f, 1f)
+                    } else {
+                        (readCount.toFloat() / 366f).coerceIn(0f, 1f)
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         LinearProgressIndicator(
-                            progress = { (readCount.toFloat() / 366f).coerceIn(0f, 1f) },
+                            progress = { progressFraction },
                             color = accentColor,
                             trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                             modifier = Modifier
@@ -1178,7 +1204,11 @@ private fun HomeDailyDevotionalCard(
                                 .clip(RoundedCornerShape(999.dp))
                         )
                         Text(
-                            text = "$readCount de 366 devocionais concluídos",
+                            text = if (showBoth) {
+                                "$readCount/366 manhãs · $eveningReadCount/366 vigílias concluídas"
+                            } else {
+                                "$readCount de 366 devocionais concluídos"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1201,7 +1231,11 @@ private fun HomeDailyDevotionalCard(
                             .heightIn(min = 48.dp)
                             .testTag("home_devotional_open_button")
                     ) {
-                        Text("Ler & Estruturar", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                        Text(
+                            text = if (isEvening) "Ler Vigília" else "Ler Meditação",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
@@ -1234,6 +1268,30 @@ private fun HomeDailyDevotionalCard(
                             text = if (isReadToday) "Lido" else "Concluir",
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1
+                        )
+                    }
+                }
+
+                if (nightVigilEnabled) {
+                    TextButton(
+                        onClick = onOpenOtherPeriod,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .heightIn(min = 48.dp)
+                            .testTag("home_devotional_switch_period_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isEvening) Icons.Rounded.WbSunny else Icons.Rounded.NightsStay,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isEvening) "Abrir leitura da Manhã" else "Abrir Vigília da Noite",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accentColor
                         )
                     }
                 }

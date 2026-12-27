@@ -34,6 +34,15 @@
     <string name="cd_next_chapter">Próximo capítulo</string>
     <string name="cd_devotional_prev_day">Devocional do dia anterior</string>
     <string name="cd_devotional_next_day">Devocional do próximo dia</string>
+    <string name="cd_devotional_font_decrease">Diminuir tamanho da fonte do devocional</string>
+    <string name="cd_devotional_font_increase">Aumentar tamanho da fonte do devocional</string>
+    <string name="devotional_title_main">Manhã e Noite</string>
+    <string name="devotional_period_morning">Manhã</string>
+    <string name="devotional_period_evening">Vigília da Noite</string>
+    <string name="devotional_night_vigil_prompt_title">Vigília da Noite</string>
+    <string name="devotional_night_vigil_prompt_body">Que tal encerrar o dia com a meditação noturna de C. H. Spurgeon?</string>
+    <string name="devotional_night_vigil_prompt_accept">Ativar e ler Vigília da Noite</string>
+    <string name="devotional_night_vigil_prompt_dismiss">Agora não</string>
 
     <string name="lumina_connect_title">Conectar ao Lumina Worship</string>
     <string name="lumina_test_connection">Testar conexão</string>

@@ -13,6 +13,29 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.zip.GZIPInputStream
 
+enum class DevotionalPeriod(
+    val code: String,
+    val labelPt: String,
+    val shortLabelPt: String
+) {
+    MORNING(code = "M", labelPt = "Manhã", shortLabelPt = "Manhã"),
+    EVENING(code = "E", labelPt = "Vigília da Noite", shortLabelPt = "Vigília da Noite");
+
+    companion object {
+        fun fromCode(raw: String?): DevotionalPeriod {
+            return when (raw?.trim()?.uppercase(Locale.ROOT)) {
+                "E", "EVENING", "NOITE", "PM" -> EVENING
+                else -> MORNING
+            }
+        }
+    }
+}
+
+data class DevotionalParagraphBlock(
+    val text: String,
+    val isPoetic: Boolean = false
+)
+
 data class DailyDevotionalEntry(
     val dayOfYear: Int,
     val month: Int,
@@ -28,12 +51,83 @@ data class DailyDevotionalEntry(
     val keyVerseQuotePt: String,
     val paragraphsPt: List<String>,
     val themeTags: List<String> = emptyList(),
+    val period: DevotionalPeriod = DevotionalPeriod.MORNING,
     val author: String = "Charles H. Spurgeon"
-)
+) {
+    val uniqueKey: String
+        get() = "${dateKey}_${period.code}"
+
+    val estimatedReadingMinutes: Int
+        get() {
+            val words = (keyVerseQuotePt + " " + paragraphsPt.joinToString(" "))
+                .split(Regex("\\s+"))
+                .count { it.isNotBlank() }
+            return ((words + 150) / 170).coerceIn(2, 8)
+        }
+}
+
+object DevotionalEditorialFormatter {
+
+    private val sentenceSplitRegex = Regex("(?<=[.!?])\\s+(?=[\"“‘A-ZÁÀÂÃÉÈÊÍÎÓÔÕÚÇ])")
+
+    fun formatBlocks(paragraphs: List<String>): List<DevotionalParagraphBlock> {
+        val out = ArrayList<DevotionalParagraphBlock>(paragraphs.size + 2)
+        for (raw in paragraphs) {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) continue
+
+            if ('\n' in trimmed) {
+                val lines = trimmed.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                if (lines.size >= 2 && lines.maxOf { it.length } <= 125) {
+                    out.add(DevotionalParagraphBlock(text = lines.joinToString("\n"), isPoetic = true))
+                    continue
+                }
+            }
+
+            val normalized = trimmed.replace(Regex("\\s+"), " ")
+            if (normalized.length <= 540) {
+                out.add(DevotionalParagraphBlock(text = normalized, isPoetic = false))
+            } else {
+                splitFallbackProse(normalized).forEach { chunk ->
+                    out.add(DevotionalParagraphBlock(text = chunk, isPoetic = false))
+                }
+            }
+        }
+        return out
+    }
+
+    private fun splitFallbackProse(text: String): List<String> {
+        val sentences = text.split(sentenceSplitRegex).map { it.trim() }.filter { it.isNotEmpty() }
+        if (sentences.size <= 1) return listOf(text)
+        val result = ArrayList<String>()
+        val buf = StringBuilder()
+        var sentenceCount = 0
+        for (sentence in sentences) {
+            if (buf.isNotEmpty() && ((buf.length + 1 + sentence.length > 440 && buf.length >= 180) || sentenceCount >= 3)) {
+                result.add(buf.toString().trim())
+                buf.setLength(0)
+                sentenceCount = 0
+            }
+            if (buf.isNotEmpty()) buf.append(' ')
+            buf.append(sentence)
+            sentenceCount++
+        }
+        if (buf.isNotEmpty()) {
+            val tail = buf.toString().trim()
+            if (result.isNotEmpty() && tail.length < 110 && result.last().length + 1 + tail.length <= 540) {
+                result[result.lastIndex] = "${result.last()} $tail"
+            } else {
+                result.add(tail)
+            }
+        }
+        return result
+    }
+}
 
 object DevotionalCatalog {
 
-    private const val ASSET_PATH = "estudos_ptbr/spurgeon_morning_evening_ptbr.json.gz"
+    private const val MORNING_ASSET_PATH = "estudos_ptbr/spurgeon_morning_evening_ptbr.json.gz"
+    private const val EVENING_ASSET_PATH = "estudos_ptbr/spurgeon_evening_ptbr.json.gz"
 
     private val monthShortNamesPt = mapOf(
         1 to "Jan",
@@ -59,21 +153,11 @@ object DevotionalCatalog {
         return loadMutex.withLock {
             cachedEntries?.let { return@withLock it }
             val loaded = withContext(Dispatchers.IO) {
-                val strippedPath = ASSET_PATH.removeSuffix(".gz")
-                val candidates = listOf(strippedPath, ASSET_PATH).distinct()
-                var lastError: Throwable? = null
-                var parsed: List<DailyDevotionalEntry>? = null
-                for (candidate in candidates) {
-                    try {
-                        parsed = context.assets.open(candidate).use { rawStream ->
-                            parseStream(rawStream)
-                        }
-                        if (parsed.isNotEmpty()) break
-                    } catch (t: Throwable) {
-                        lastError = t
-                    }
-                }
-                parsed ?: throw (lastError ?: IllegalStateException("Devocional não encontrado nos assets."))
+                val morning = loadAssetEntries(context, MORNING_ASSET_PATH, DevotionalPeriod.MORNING)
+                val evening = runCatching {
+                    loadAssetEntries(context, EVENING_ASSET_PATH, DevotionalPeriod.EVENING)
+                }.getOrDefault(emptyList())
+                morning + evening
             }
             if (loaded.isNotEmpty()) {
                 cachedEntries = loaded
@@ -82,7 +166,32 @@ object DevotionalCatalog {
         }
     }
 
-    fun parseStream(rawStream: java.io.InputStream): List<DailyDevotionalEntry> {
+    private fun loadAssetEntries(
+        context: Context,
+        assetPath: String,
+        defaultPeriod: DevotionalPeriod
+    ): List<DailyDevotionalEntry> {
+        val strippedPath = assetPath.removeSuffix(".gz")
+        val candidates = listOf(strippedPath, assetPath).distinct()
+        var lastError: Throwable? = null
+        var parsed: List<DailyDevotionalEntry>? = null
+        for (candidate in candidates) {
+            try {
+                parsed = context.assets.open(candidate).use { rawStream ->
+                    parseStream(rawStream, defaultPeriod = defaultPeriod)
+                }
+                if (parsed.isNotEmpty()) break
+            } catch (t: Throwable) {
+                lastError = t
+            }
+        }
+        return parsed ?: throw (lastError ?: IllegalStateException("Devocional não encontrado nos assets: $assetPath"))
+    }
+
+    fun parseStream(
+        rawStream: java.io.InputStream,
+        defaultPeriod: DevotionalPeriod = DevotionalPeriod.MORNING
+    ): List<DailyDevotionalEntry> {
         val bis = java.io.BufferedInputStream(rawStream, 16 * 1024)
         bis.mark(4)
         val b0 = bis.read()
@@ -91,12 +200,15 @@ object DevotionalCatalog {
         val isGzip = (b0 == 0x1f && b1 == 0x8b)
         val textStream = if (isGzip) GZIPInputStream(bis, 16 * 1024) else bis
         return BufferedReader(InputStreamReader(textStream, StandardCharsets.UTF_8), 32 * 1024).use { reader ->
-            parseJsonArray(reader.readText())
+            parseJsonArray(reader.readText(), defaultPeriod = defaultPeriod)
         }
     }
 
     @Suppress("UNCHECKED_CAST")
-    fun parseJsonArray(rawJson: String): List<DailyDevotionalEntry> {
+    fun parseJsonArray(
+        rawJson: String,
+        defaultPeriod: DevotionalPeriod = DevotionalPeriod.MORNING
+    ): List<DailyDevotionalEntry> {
         val parsed = MiniJsonReader(rawJson).parseValue() as? List<*> ?: return emptyList()
         val out = ArrayList<DailyDevotionalEntry>(parsed.size)
         for (i in parsed.indices) {
@@ -114,6 +226,8 @@ object DevotionalCatalog {
                 ?: String.format(Locale.ROOT, "%02d-%02d", month, md)
             val verseStart = ((obj["vs"] as? Number)?.toInt() ?: 1).coerceAtLeast(1)
             val verseEnd = ((obj["ve"] as? Number)?.toInt() ?: verseStart).coerceAtLeast(verseStart)
+            val periodRaw = obj["pr"]?.toString()?.trim()
+            val period = if (periodRaw.isNullOrBlank()) defaultPeriod else DevotionalPeriod.fromCode(periodRaw)
 
             out.add(
                 DailyDevotionalEntry(
@@ -130,7 +244,8 @@ object DevotionalCatalog {
                     verseEnd = verseEnd,
                     keyVerseQuotePt = obj["q"]?.toString()?.trim().orEmpty(),
                     paragraphsPt = pList,
-                    themeTags = tgList
+                    themeTags = tgList,
+                    period = period
                 )
             )
         }
@@ -143,14 +258,32 @@ object DevotionalCatalog {
         return String.format(Locale.ROOT, "%02d-%02d", month, day)
     }
 
+    fun defaultPeriodForNow(
+        nightVigilEnabled: Boolean,
+        isTodayMorningRead: Boolean,
+        calendar: Calendar = Calendar.getInstance()
+    ): DevotionalPeriod {
+        if (!nightVigilEnabled) return DevotionalPeriod.MORNING
+        val hour = calendar.get(Calendar.HOUR_OF_DAY)
+        return if (hour >= 18 || isTodayMorningRead) {
+            DevotionalPeriod.EVENING
+        } else {
+            DevotionalPeriod.MORNING
+        }
+    }
+
     fun monthShortLabel(month: Int): String = monthShortNamesPt[month] ?: "Mês $month"
 
     fun findEntryForDate(
         entries: List<DailyDevotionalEntry>,
-        dateKey: String
+        dateKey: String,
+        period: DevotionalPeriod = DevotionalPeriod.MORNING
     ): DailyDevotionalEntry? {
         if (entries.isEmpty()) return null
-        return entries.firstOrNull { it.dateKey == dateKey } ?: entries.first()
+        return entries.firstOrNull { it.dateKey == dateKey && it.period == period }
+            ?: entries.firstOrNull { it.dateKey == dateKey }
+            ?: entries.firstOrNull { it.period == period }
+            ?: entries.first()
     }
 
     fun adjacentDateKey(
@@ -159,37 +292,49 @@ object DevotionalCatalog {
         delta: Int
     ): String {
         if (entries.isEmpty()) return currentDateKey
-        val idx = entries.indexOfFirst { it.dateKey == currentDateKey }.let { if (it < 0) 0 else it }
-        val target = ((idx + delta) % entries.size + entries.size) % entries.size
-        return entries[target].dateKey
+        val calendarDays = entries.filter { it.period == DevotionalPeriod.MORNING }.ifEmpty { entries }
+        val idx = calendarDays.indexOfFirst { it.dateKey == currentDateKey }.let { if (it < 0) 0 else it }
+        val target = ((idx + delta) % calendarDays.size + calendarDays.size) % calendarDays.size
+        return calendarDays[target].dateKey
     }
 
     fun filterEntries(
         entries: List<DailyDevotionalEntry>,
         monthFilter: Int? = null,
-        query: String = ""
+        query: String = "",
+        periodFilter: DevotionalPeriod? = null
     ): List<DailyDevotionalEntry> {
-        val byMonth = if (monthFilter != null) {
-            entries.filter { it.month == monthFilter }
+        val byPeriod = if (periodFilter != null) {
+            entries.filter { it.period == periodFilter }
         } else {
             entries
         }
-        val cleanQuery = BibleSearchNormalizer.normalizeForBibleSearch(query)
-        if (cleanQuery.isBlank()) return byMonth
-        val tokens = cleanQuery.split(" ").filter { it.isNotBlank() }
-        return byMonth.filter { entry ->
-            val searchable = BibleSearchNormalizer.normalizeForBibleSearch(
-                buildString {
-                    append(entry.titlePt).append(' ')
-                    append(entry.scriptureRefPt).append(' ')
-                    append(entry.dateLabelPt).append(' ')
-                    append(entry.keyVerseQuotePt).append(' ')
-                    append(entry.themeTags.joinToString(" ")).append(' ')
-                    append(entry.paragraphsPt.joinToString(" "))
-                }
-            )
-            tokens.all { token -> token in searchable }
+        val byMonth = if (monthFilter != null) {
+            byPeriod.filter { it.month == monthFilter }
+        } else {
+            byPeriod
         }
+        val cleanQuery = BibleSearchNormalizer.normalizeForBibleSearch(query)
+        val matched = if (cleanQuery.isBlank()) {
+            byMonth
+        } else {
+            val tokens = cleanQuery.split(" ").filter { it.isNotBlank() }
+            byMonth.filter { entry ->
+                val searchable = BibleSearchNormalizer.normalizeForBibleSearch(
+                    buildString {
+                        append(entry.titlePt).append(' ')
+                        append(entry.scriptureRefPt).append(' ')
+                        append(entry.dateLabelPt).append(' ')
+                        append(entry.period.labelPt).append(' ')
+                        append(entry.keyVerseQuotePt).append(' ')
+                        append(entry.themeTags.joinToString(" ")).append(' ')
+                        append(entry.paragraphsPt.joinToString(" "))
+                    }
+                )
+                tokens.all { token -> token in searchable }
+            }
+        }
+        return matched.sortedWith(compareBy<DailyDevotionalEntry> { it.dayOfYear }.thenBy { it.period.ordinal })
     }
 
     private class MiniJsonReader(private val src: String) {

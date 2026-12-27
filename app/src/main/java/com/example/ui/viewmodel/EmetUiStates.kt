@@ -20,6 +20,8 @@ import com.example.data.model.VerseNote
 import com.example.data.model.VerseVersionComparison
 import com.example.data.repository.ReaderPreferences
 import com.example.domain.DailyDevotionalEntry
+import com.example.domain.DevotionalCatalog
+import com.example.domain.DevotionalPeriod
 import com.example.domain.MorphologyAnalysis
 import com.example.domain.ResolvedVerseCommentary
 import com.example.domain.TheologicalAndTskCatalog
@@ -219,19 +221,60 @@ data class DevotionalUiState(
     val allEntries: List<DailyDevotionalEntry> = emptyList(),
     val todayDateKey: String = "",
     val selectedDateKey: String = "",
+    val selectedPeriod: DevotionalPeriod = DevotionalPeriod.MORNING,
     val selectedEntry: DailyDevotionalEntry? = null,
     val resolvedBibleVerseText: String = "",
     val resolvedTranslationShortName: String = "",
     val readDateKeys: Set<String> = emptySet(),
+    val readEveningDateKeys: Set<String> = emptySet(),
+    val nightVigilEnabled: Boolean = false,
+    val nightVigilPromptDismissed: Boolean = false,
+    val showNightVigilSuggestion: Boolean = false,
+    val devotionalFontSizeSp: Float = 18f,
     val monthFilter: Int? = null,
+    val explorerPeriodFilter: DevotionalPeriod? = null,
     val searchQuery: String = "",
     val filteredEntries: List<DailyDevotionalEntry> = emptyList(),
     val previewOutline: OutlineWithTopics? = null
 ) {
+    val todayMorningEntry: DailyDevotionalEntry?
+        get() = DevotionalCatalog.findEntryForDate(allEntries, todayDateKey, DevotionalPeriod.MORNING)
+
+    val todayEveningEntry: DailyDevotionalEntry?
+        get() = DevotionalCatalog.findEntryForDate(allEntries, todayDateKey, DevotionalPeriod.EVENING)
+
+    val selectedDayEveningEntry: DailyDevotionalEntry?
+        get() = DevotionalCatalog.findEntryForDate(allEntries, selectedDateKey, DevotionalPeriod.EVENING)
+
+    val homeActivePeriod: DevotionalPeriod
+        get() = DevotionalCatalog.defaultPeriodForNow(
+            nightVigilEnabled = nightVigilEnabled,
+            isTodayMorningRead = todayDateKey in readDateKeys
+        )
+
     val todayEntry: DailyDevotionalEntry?
-        get() = allEntries.firstOrNull { it.dateKey == todayDateKey } ?: allEntries.firstOrNull()
+        get() = if (homeActivePeriod == DevotionalPeriod.EVENING) {
+            todayEveningEntry ?: todayMorningEntry
+        } else {
+            todayMorningEntry
+        }
+
     val readCount: Int
-        get() = readDateKeys.size.coerceAtMost(allEntries.size.coerceAtLeast(366))
+        get() = readDateKeys.size.coerceAtMost(366)
+
+    val eveningReadCount: Int
+        get() = readEveningDateKeys.size.coerceAtMost(366)
+
+    val totalReadCount: Int
+        get() = (readCount + eveningReadCount).coerceAtMost(732)
+
+    fun isEntryRead(entry: DailyDevotionalEntry): Boolean {
+        return if (entry.period == DevotionalPeriod.EVENING) {
+            entry.dateKey in readEveningDateKeys
+        } else {
+            entry.dateKey in readDateKeys
+        }
+    }
 }
 
 data class LibraryDownloadUiState(
