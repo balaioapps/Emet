@@ -974,8 +974,8 @@ fun NotebookAndBasesScreen(
                                             desc = "${stats.strongHebrewCount} verbetes de Strong Hebraico e ${stats.strongGreekCount} de Strong Grego integrados com transliteração e definições."
                                         )
                                         ScholarSourceItem(
-                                            title = "Notas de Estudo Aquifer / Tyndale (${stats.commentaryCount} registros)",
-                                            desc = "Notas reais versículo a versículo e por perícope em português (66 livros, CC BY-SA 4.0). Comentários clássicos adicionais podem ser baixados sob demanda."
+                                            title = "Comentários Bíblicos em PT-BR (${stats.commentaryCount} registros)",
+                                            desc = "Inclui Aquifer / Tyndale (66 livros, CC BY-SA 4.0) e Pais da Igreja · Catena em Atos e João (CC BY 4.0 · neuu-org, obras patrísticas em domínio público). Mais 12 clássicos (Calvino, Scofield, Genebra, Matthew Henry, Barnes, Lutero, etc.) disponíveis para download."
                                         )
                                         ScholarSourceItem(
                                             title = "Referências Cruzadas (${stats.crossRefCount} referências)",

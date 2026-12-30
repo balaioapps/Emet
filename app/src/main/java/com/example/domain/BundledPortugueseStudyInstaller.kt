@@ -58,13 +58,16 @@ object BundledPortugueseStudyInstaller {
     private const val KEY_COMPLETED_INTERLINEAR_BOOKS = "completed_interlinear_books_v15"
     private const val KEY_COMPLETED_BUNDLED_BIBLES = "completed_bundled_bibles_v2"
     private const val KEY_AQUIFER_NOTES_VERSION = "aquifer_study_notes_version"
+    private const val KEY_PATRISTIC_NOTES_VERSION = "patristic_catena_notes_version"
     private const val KEY_STRONG_CLEAN_VERSION = "bundled_strong_clean_version"
     private const val KEY_INTERLINEAR_CLEAN_VERSION = "bundled_interlinear_clean_version"
     private const val CURRENT_BUNDLED_VERSION = 10
     private const val CURRENT_AQUIFER_NOTES_VERSION = 3
-    private const val CURRENT_STRONG_CLEAN_VERSION = 14
+    private const val CURRENT_PATRISTIC_NOTES_VERSION = 1
+    private const val CURRENT_STRONG_CLEAN_VERSION = 15
     private const val CURRENT_INTERLINEAR_CLEAN_VERSION = 13
     private const val AQUIFER_SOURCE_NAME = "Aquifer / Tyndale (PT-BR)"
+    private const val PATRISTIC_SOURCE_NAME = "Pais da Igreja · Catena (PT-BR)"
     private const val TAG = "EmetBundledInstaller"
 
     private const val ASSET_DIR = "estudos_ptbr"
@@ -74,6 +77,7 @@ object BundledPortugueseStudyInstaller {
     private const val INTERLINEAR_BOOKS_DIR = "$ASSET_DIR/interlinear_books"
     private const val STRONG_ASSET = "$ASSET_DIR/strong_lexicon_ptbr.tsv.gz"
     private const val AQUIFER_STUDY_NOTES_ASSET = "$ASSET_DIR/aquifer_study_notes_ptbr.tsv.gz"
+    private const val PATRISTIC_CATENA_ASSET = "$ASSET_DIR/patristic_catena_ptbr.tsv.gz"
 
     val bundledExtraBibles: List<BundledBibleSpec> = listOf(
         BundledBibleSpec("NVI", "NVI", "Nova Versão Internacional (NVI)", "$BIBLES_ASSET_DIR/nvi_bible_ptbr.tsv.gz"),
@@ -300,7 +304,24 @@ object BundledPortugueseStudyInstaller {
             true
         }
 
-        if (kjfReady && originalsReady && strongReady && aquiferReady) {
+        // 5.6 Instala 861 versículos (1.955 citações) de Pais da Igreja · Catena em PT-BR (CC BY 4.0)
+        val installedPatristicVersion = prefs.getInt(KEY_PATRISTIC_NOTES_VERSION, 0)
+        val patristicCount = if (installedPatristicVersion >= CURRENT_PATRISTIC_NOTES_VERSION && !needsFullReplace) {
+            dao.countCommentariesBySource(PATRISTIC_SOURCE_NAME)
+        } else {
+            0
+        }
+        val patristicReady = if (needsFullReplace || installedPatristicVersion < CURRENT_PATRISTIC_NOTES_VERSION || patristicCount < 800) {
+            val installedCount = installBundledPatristicNotes(appCtx, dao)
+            if (installedCount > 0) {
+                prefs.edit().putInt(KEY_PATRISTIC_NOTES_VERSION, CURRENT_PATRISTIC_NOTES_VERSION).apply()
+            }
+            installedCount > 0
+        } else {
+            true
+        }
+
+        if (kjfReady && originalsReady && strongReady && aquiferReady && patristicReady) {
             prefs.edit().putInt(KEY_INSTALLED_VERSION, CURRENT_BUNDLED_VERSION).apply()
         }
 
@@ -772,11 +793,39 @@ object BundledPortugueseStudyInstaller {
     private suspend fun installBundledAquiferStudyNotes(
         context: Context,
         dao: EmetDao
+    ): Int = installBundledCommentaryTsv(
+        context = context,
+        dao = dao,
+        assetPath = AQUIFER_STUDY_NOTES_ASSET,
+        sourceName = AQUIFER_SOURCE_NAME,
+        defaultType = "ESTUDO_AOSN_VERSO_PT",
+        initialCapacity = 17_500
+    )
+
+    private suspend fun installBundledPatristicNotes(
+        context: Context,
+        dao: EmetDao
+    ): Int = installBundledCommentaryTsv(
+        context = context,
+        dao = dao,
+        assetPath = PATRISTIC_CATENA_ASSET,
+        sourceName = PATRISTIC_SOURCE_NAME,
+        defaultType = "PATRISTICO_CATENA_PT",
+        initialCapacity = 900
+    )
+
+    private suspend fun installBundledCommentaryTsv(
+        context: Context,
+        dao: EmetDao,
+        assetPath: String,
+        sourceName: String,
+        defaultType: String,
+        initialCapacity: Int
     ): Int {
-        val items = ArrayList<VerseCommentary>(17_500)
+        val items = ArrayList<VerseCommentary>(initialCapacity)
 
         runCatching {
-            openBundledTsvReader(context, AQUIFER_STUDY_NOTES_ASSET)?.use { reader ->
+            openBundledTsvReader(context, assetPath)?.use { reader ->
                 var line = reader.readLine()
                 while (line != null) {
                     val cols = line.split('\t')
@@ -784,8 +833,8 @@ object BundledPortugueseStudyInstaller {
                         val bookId = cols[0].toIntOrNull() ?: 0
                         val chapter = cols[1].toIntOrNull() ?: 0
                         val verse = cols[2].toIntOrNull() ?: 0
-                        val source = cols[3].trim().ifEmpty { AQUIFER_SOURCE_NAME }
-                        val type = cols[4].trim().ifEmpty { "ESTUDO_AOSN_VERSO_PT" }
+                        val source = cols[3].trim().ifEmpty { sourceName }
+                        val type = cols[4].trim().ifEmpty { defaultType }
                         val title = ExegeticalFormatter.normalizeHtmlPreservingParagraphs(cols[5].trim())
                         val content = ExegeticalFormatter.cleanCommentaryText(
                             cols[6].replace("\\n", "\n").trim()
@@ -809,11 +858,11 @@ object BundledPortugueseStudyInstaller {
                 }
             }
         }.onFailure { err ->
-            android.util.Log.e(TAG, "Erro ao instalar notas Aquifer/Tyndale PT-BR embutidas", err)
+            android.util.Log.e(TAG, "Erro ao instalar módulo de comentários embutido: $assetPath", err)
         }
 
         if (items.isNotEmpty()) {
-            dao.replaceCommentariesForSource(AQUIFER_SOURCE_NAME, items)
+            dao.replaceCommentariesForSource(sourceName, items)
         }
         return items.size
     }

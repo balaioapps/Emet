@@ -1610,18 +1610,31 @@ fun VerseStudyPanelContent(
                     SheetEmptyState(
                         icon = Icons.Rounded.AutoStories,
                         title = "Sem comentário bíblico neste versículo",
-                        subtitle = "Este versículo não possui comentário Aquifer / Tyndale (PT-BR). Módulos adicionais podem ser baixados na aba Caderno > Biblioteca."
+                        subtitle = "Este versículo não possui notas offline (Aquifer / Tyndale ou Pais da Igreja). Baixe clássicos como Matthew Henry, Calvino ou Scofield em Caderno > Biblioteca."
                     )
                 } else {
-                    var expandedCommentaryIds by remember(verse.bookId, verse.chapter, verse.verse, effectiveResolvedCommentaries) {
-                        val defaultExpanded = effectiveResolvedCommentaries
+                    val commentarySources = remember(effectiveResolvedCommentaries) {
+                        effectiveResolvedCommentaries.map { it.commentary.source }.distinct()
+                    }
+                    var selectedCommentarySource by remember(verse.bookId, verse.chapter, verse.verse, commentarySources) {
+                        mutableStateOf<String?>(null)
+                    }
+                    val visibleCommentaries = remember(effectiveResolvedCommentaries, selectedCommentarySource) {
+                        if (selectedCommentarySource == null) {
+                            effectiveResolvedCommentaries
+                        } else {
+                            effectiveResolvedCommentaries.filter { it.commentary.source == selectedCommentarySource }
+                        }
+                    }
+                    var expandedCommentaryIds by remember(verse.bookId, verse.chapter, verse.verse, visibleCommentaries) {
+                        val defaultExpanded = visibleCommentaries
                             .firstOrNull { !it.isPericopeContext }
                             ?.commentary?.id
-                            ?: effectiveResolvedCommentaries.firstOrNull()?.commentary?.id
+                            ?: visibleCommentaries.firstOrNull()?.commentary?.id
                         mutableStateOf(setOfNotNull(defaultExpanded))
                     }
-                    val hasUntranslated = remember(effectiveResolvedCommentaries) {
-                        effectiveResolvedCommentaries.any { item ->
+                    val hasUntranslated = remember(visibleCommentaries) {
+                        visibleCommentaries.any { item ->
                             val it = item.commentary
                             !PortugueseTranslator.isCommentaryTranslated(it.id) &&
                                 !it.type.endsWith("_PT") &&
@@ -1660,13 +1673,13 @@ fun VerseStudyPanelContent(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "Comentários Bíblicos (${effectiveResolvedCommentaries.size})",
+                                    text = "Comentários Bíblicos (${visibleCommentaries.size})",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.secondary
                                 )
                             }
-                            if (effectiveResolvedCommentaries.size > 1 && onSendAllCommentariesToOutline != null) {
+                            if (visibleCommentaries.size > 1 && onSendAllCommentariesToOutline != null) {
                                 Surface(
                                     onClick = { showAllCommentariesOutlinePicker = !showAllCommentariesOutlinePicker },
                                     shape = RoundedCornerShape(999.dp),
@@ -1691,7 +1704,7 @@ fun VerseStudyPanelContent(
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Text(
-                                            text = "+ Todos (${effectiveResolvedCommentaries.size})",
+                                            text = "+ Todos (${visibleCommentaries.size})",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.secondary
@@ -1701,23 +1714,62 @@ fun VerseStudyPanelContent(
                             }
                         }
 
+                        if (commentarySources.size > 1) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                item(key = "all_sources") {
+                                    FilterChip(
+                                        selected = selectedCommentarySource == null,
+                                        onClick = { selectedCommentarySource = null },
+                                        label = {
+                                            Text("Todos (${effectiveResolvedCommentaries.size})")
+                                        },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("commentary_source_chip_all")
+                                    )
+                                }
+                                items(commentarySources, key = { it }) { src ->
+                                    val count = effectiveResolvedCommentaries.count { it.commentary.source == src }
+                                    val shortLabel = src
+                                        .substringBefore(" (")
+                                        .trim()
+                                    val chipTag = shortLabel.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+                                    FilterChip(
+                                        selected = selectedCommentarySource == src,
+                                        onClick = {
+                                            selectedCommentarySource = if (selectedCommentarySource == src) null else src
+                                        },
+                                        label = {
+                                            Text("$shortLabel ($count)")
+                                        },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("commentary_source_chip_$chipTag")
+                                    )
+                                }
+                            }
+                        }
+
                         if (showAllCommentariesOutlinePicker && onSendAllCommentariesToOutline != null) {
                             OutlineDestinationPickerCard(
-                                title = "Enviar todos os ${effectiveResolvedCommentaries.size} comentários para:",
+                                title = "Enviar todos os ${visibleCommentaries.size} comentários para:",
                                 outlines = outlines,
                                 createNewLabel = "Criar novo esboço com todos os comentários",
                                 testTagPrefix = "all_commentaries_outline",
                                 onSelectOutlineId = { targetId ->
                                     onSendAllCommentariesToOutline(
                                         targetId,
-                                        effectiveResolvedCommentaries.map { it.commentary }
+                                        visibleCommentaries.map { it.commentary }
                                     )
                                     showAllCommentariesOutlinePicker = false
                                 }
                             )
                         }
 
-                        effectiveResolvedCommentaries.forEach { item ->
+                        visibleCommentaries.forEach { item ->
                             val comm = item.commentary
                             val accentColor = if (item.isPericopeContext) {
                                 MaterialTheme.colorScheme.tertiary
