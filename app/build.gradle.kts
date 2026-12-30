@@ -16,8 +16,8 @@ android {
     applicationId = "com.balaio.emet"
     minSdk = 24
     targetSdk = 36
-    versionCode = 70
-    versionName = "70.0"
+    versionCode = 71
+    versionName = "71.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -129,6 +129,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.mlkit.translate)
+  implementation(libs.mlkit.text.recognition)
   implementation("com.k2fsa.sherpa:sherpa-onnx:1.12.35@aar")
   implementation(libs.commons.compress)
   // implementation(libs.logging.interceptor)

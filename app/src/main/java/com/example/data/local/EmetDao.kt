@@ -492,6 +492,45 @@ interface EmetDao {
     @Query("SELECT DISTINCT source FROM verse_commentaries")
     fun observeCommentarySources(): Flow<List<String>>
 
+    @Query(
+        """
+        SELECT * FROM cross_references
+        WHERE fromBookId = :bookId AND fromChapter = :chapter AND fromVerse = :verse
+        ORDER BY id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getCrossReferencesForVerse(bookId: Int, chapter: Int, verse: Int, limit: Int = 12): List<CrossReference>
+
+    @Query(
+        """
+        SELECT * FROM verse_commentaries
+        WHERE bookId = :bookId AND chapter = :chapter AND verse = :verse
+        ORDER BY type DESC, id ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun getCommentariesForVerse(bookId: Int, chapter: Int, verse: Int, limit: Int = 10): List<VerseCommentary>
+
+    @Query(
+        """
+        SELECT * FROM verse_commentaries
+        WHERE content LIKE '%' || :query || '%' OR title LIKE '%' || :query || '%'
+        ORDER BY bookId ASC, chapter ASC, verse ASC
+        LIMIT :limit
+        """
+    )
+    suspend fun searchCommentaries(query: String, limit: Int = 20): List<VerseCommentary>
+
+    @Query(
+        """
+        SELECT * FROM interlinear_words
+        WHERE bookId = :bookId AND chapter = :chapter AND verse = :verse
+        ORDER BY wordOrder ASC
+        """
+    )
+    suspend fun getInterlinearForVerse(bookId: Int, chapter: Int, verse: Int): List<InterlinearWord>
+
     @Query("DELETE FROM verse_commentaries WHERE source = :source")
     suspend fun deleteCommentariesBySource(source: String)
 

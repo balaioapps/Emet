@@ -121,6 +121,11 @@ fun LexiconScreen(
     onOpenStrongComparisonPair: ((String, String) -> Unit)? = null,
     onSendDictionaryEntryToOutline: ((Long, TheologicalDictionaryEntry) -> Unit)? = null,
     onCreateVideoFromDictionaryEntry: ((TheologicalDictionaryEntry) -> Unit)? = null,
+    assistantMessages: List<com.example.domain.AssistantMessage> = emptyList(),
+    assistantBusy: Boolean = false,
+    onAskAssistant: (String) -> Unit = {},
+    onClearAssistant: () -> Unit = {},
+    onAssistantCopied: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showBookFilterDialog by remember { mutableStateOf(false) }
@@ -215,6 +220,7 @@ fun LexiconScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
+                if (searchState.activeTab != ReferenceTab.ASSISTANT) {
                 OutlinedTextField(
                     value = searchState.query,
                     onValueChange = onQueryChange,
@@ -224,6 +230,7 @@ fun LexiconScreen(
                                 ReferenceTab.VERSES -> "Buscar palavra ou frase em $activeTranslationName..."
                                 ReferenceTab.LEXICONS -> "Buscar Strong (H2617, G25 + G4102), domínio ou família..."
                                 ReferenceTab.THEOLOGICAL_DICTIONARY -> "Buscar tema ou doutrina (Graça, Aliança, Logos)..."
+                                ReferenceTab.ASSISTANT -> ""
                             },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -247,6 +254,7 @@ fun LexiconScreen(
                         .fillMaxWidth()
                         .testTag("lexicon_search_input")
                 )
+                }
 
                 // Unified Segmented Reference Tab Track
                 Surface(
@@ -268,11 +276,11 @@ fun LexiconScreen(
                                 color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 38.dp)
+                                    .heightIn(min = 40.dp)
                                     .testTag("ref_tab_${tab.name.lowercase()}")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.Center,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -291,6 +299,7 @@ fun LexiconScreen(
                 }
 
                 // Compact Filter Summary + Collapsible Filter Drawer Toggle
+                if (searchState.activeTab != ReferenceTab.ASSISTANT) {
                 val activeFilterSummary = when (searchState.activeTab) {
                     ReferenceTab.VERSES -> buildList {
                         searchState.bookFilterId?.let { id -> add(booksById[id]?.name ?: "Livro") }
@@ -314,6 +323,7 @@ fun LexiconScreen(
                     ReferenceTab.THEOLOGICAL_DICTIONARY -> buildList {
                         if (searchState.theologicalCategoryFilter != "Todos") add(searchState.theologicalCategoryFilter)
                     }
+                    ReferenceTab.ASSISTANT -> emptyList()
                 }
 
                 Row(
@@ -327,6 +337,7 @@ fun LexiconScreen(
                                 ReferenceTab.VERSES -> "Escopo: Toda a Bíblia ($activeTranslationName)"
                                 ReferenceTab.LEXICONS -> "Escopo: Todos os léxicos Strong"
                                 ReferenceTab.THEOLOGICAL_DICTIONARY -> "Categoria: Todas as doutrinas"
+                                ReferenceTab.ASSISTANT -> ""
                             }
                         } else {
                             "Filtros: ${activeFilterSummary.joinToString(" · ")}"
@@ -649,7 +660,9 @@ fun LexiconScreen(
                                 }
                             }
                         }
+                        ReferenceTab.ASSISTANT -> Unit
                     }
+                }
                 }
             }
         }
@@ -1326,6 +1339,18 @@ fun LexiconScreen(
                         }
                     }
                 }
+            }
+            ReferenceTab.ASSISTANT -> {
+                OfflineAssistantScreen(
+                    messages = assistantMessages,
+                    isBusy = assistantBusy,
+                    activeTranslationName = activeTranslationName,
+                    onAskQuestion = onAskAssistant,
+                    onClearConversation = onClearAssistant,
+                    onJumpToVerse = onJumpToVerse,
+                    onSelectStrong = onSelectStrong,
+                    onCopiedMessage = onAssistantCopied
+                )
             }
         }
     }

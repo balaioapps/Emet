@@ -548,6 +548,37 @@ class EmetRepository(
     suspend fun getChapterVersesOnce(translationId: String, bookId: Int, chapter: Int): List<BibleVerse> =
         dao.getChapterVersesOnce(translationId, bookId, chapter)
 
+    suspend fun getCrossReferencesForVerse(
+        bookId: Int,
+        chapter: Int,
+        verse: Int,
+        limit: Int = 12
+    ): List<CrossReference> = withContext(Dispatchers.IO) {
+        dao.getCrossReferencesForVerse(bookId, chapter, verse, limit)
+    }
+
+    suspend fun getCommentariesForVerse(
+        bookId: Int,
+        chapter: Int,
+        verse: Int,
+        limit: Int = 10
+    ): List<VerseCommentary> = withContext(Dispatchers.IO) {
+        dao.getCommentariesForVerse(bookId, chapter, verse, limit)
+    }
+
+    suspend fun searchCommentaries(query: String, limit: Int = 20): List<VerseCommentary> =
+        withContext(Dispatchers.IO) {
+            dao.searchCommentaries(query, limit)
+        }
+
+    suspend fun getInterlinearForVerse(
+        bookId: Int,
+        chapter: Int,
+        verse: Int
+    ): List<InterlinearWord> = withContext(Dispatchers.IO) {
+        dao.getInterlinearForVerse(bookId, chapter, verse)
+    }
+
     suspend fun getVerseAcrossAllVersions(
         bookId: Int,
         chapter: Int,

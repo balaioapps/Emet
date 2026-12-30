@@ -819,6 +819,9 @@ internal class LexiconAndStrongCoordinator(
                     )
                     _lexiconState.update { it.copy(theologicalResults = results) }
                 }
+                ReferenceTab.ASSISTANT -> {
+                    // Handled independently by OfflineBiblicalAssistantEngine inside EmetViewModel
+                }
             }
         }
     }

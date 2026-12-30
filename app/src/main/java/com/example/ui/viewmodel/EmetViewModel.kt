@@ -54,11 +54,17 @@ import com.example.domain.DevotionalPeriod
 import com.example.domain.GitHubCatalogItem
 import com.example.domain.ImportOutcome
 import com.example.domain.LexicalDiffEngine
+import com.example.domain.AssistantMessage
+import com.example.domain.ExtractedSourceKind
 import com.example.domain.LuminaCommandAction
+import com.example.domain.OfflineBiblicalAssistantEngine
+import com.example.domain.OfflineDocumentTextExtractor
+import com.example.domain.OfflineOutlineStructurer
 import com.example.domain.PortugueseTranslator
 import com.example.domain.RichTextEngine
 import com.example.domain.StrongComparisonUiState
 import com.example.domain.StrongImageInfo
+import com.example.domain.StructuredOutlinePreview
 import com.example.domain.StudyExportRequest
 import com.example.domain.StudyExportScope
 import com.example.domain.StudyImportPreview
@@ -134,6 +140,13 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     // Offline 366-Day Spurgeon Devotional State
     private val _devotionalInternal = MutableStateFlow(DevotionalInternalState())
     private val _resolvedDevotionalVerse = MutableStateFlow("" to "")
+
+    // Offline Biblical Study Assistant State (100% local, zero cloud)
+    private val _assistantMessages = MutableStateFlow<List<AssistantMessage>>(emptyList())
+    val assistantMessages: StateFlow<List<AssistantMessage>> = _assistantMessages.asStateFlow()
+    private val _assistantBusy = MutableStateFlow(false)
+    val assistantBusy: StateFlow<Boolean> = _assistantBusy.asStateFlow()
+    private var nextAssistantMsgId = 1L
 
     val books: StateFlow<List<BibleBook>> = repository.observeBooks()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -1699,6 +1712,204 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     fun sendDevotionalToOutlinesTab(entry: DailyDevotionalEntry, prebuilt: OutlineWithTopics? = null) {
         val ephemeral = prebuilt ?: buildEphemeralDevotionalOutline(entry)
         sermonCoordinator.saveEphemeralOutlineToOutlinesTab(ephemeral)
+    }
+
+    // 100% Offline Biblical Study Assistant & Smart Document -> Outline Importer
+    fun askOfflineAssistant(question: String) {
+        val trimmed = question.trim()
+        if (trimmed.isBlank() || _assistantBusy.value) return
+        val userMsg = AssistantMessage(
+            id = nextAssistantMsgId++,
+            isUser = true,
+            text = trimmed
+        )
+        _assistantMessages.update { it + userMsg }
+        _assistantBusy.value = true
+        viewModelScope.launch {
+            try {
+                val primaryId = readerPrefs.value.primaryTranslationId
+                val shortName = translations.value.firstOrNull { it.id == primaryId }?.shortName ?: "KJF"
+                val answer = OfflineBiblicalAssistantEngine.answer(
+                    context = getApplication(),
+                    repository = repository,
+                    question = trimmed,
+                    translationId = primaryId,
+                    translationShortName = shortName,
+                    books = books.value,
+                    allStrongEntries = allStrongEntries.value
+                )
+                val botMsg = AssistantMessage(
+                    id = nextAssistantMsgId++,
+                    isUser = false,
+                    text = answer.summary,
+                    answer = answer
+                )
+                _assistantMessages.update { it + botMsg }
+            } catch (e: Exception) {
+                val errMsg = AssistantMessage(
+                    id = nextAssistantMsgId++,
+                    isUser = false,
+                    text = "Não foi possível consultar a base local agora: ${e.message ?: "erro inesperado"}."
+                )
+                _assistantMessages.update { it + errMsg }
+            } finally {
+                _assistantBusy.value = false
+            }
+        }
+    }
+
+    fun clearOfflineAssistant() {
+        _assistantMessages.value = emptyList()
+    }
+
+    suspend fun extractAndStructureDocument(
+        uri: Uri,
+        applyProofreading: Boolean,
+        onStatus: (String) -> Unit
+    ): Result<StructuredOutlinePreview> = withContext(Dispatchers.IO) {
+        val extracted = OfflineDocumentTextExtractor.extractFromUri(
+            context = getApplication(),
+            uri = uri,
+            onStatus = onStatus
+        ).getOrElse { return@withContext Result.failure(it) }
+
+        onStatus("Estruturando em esboço e identificando versículos...")
+        val preview = buildAndResolveStructuredPreview(
+            rawText = extracted.text,
+            sourceName = extracted.sourceName,
+            sourceKind = extracted.sourceKind,
+            applyProofreading = applyProofreading,
+            truncatedPages = extracted.truncatedPages
+        )
+        Result.success(preview)
+    }
+
+    suspend fun structurePastedText(
+        rawText: String,
+        titleHint: String,
+        applyProofreading: Boolean
+    ): Result<StructuredOutlinePreview> = withContext(Dispatchers.IO) {
+        val clean = rawText.trim()
+        if (clean.length < 5) {
+            return@withContext Result.failure(IllegalArgumentException("Cole um texto com pelo menos algumas palavras."))
+        }
+        val combined = if (titleHint.isNotBlank() && !clean.startsWith(titleHint.trim(), ignoreCase = true)) {
+            "Título: ${titleHint.trim()}\n\n$clean"
+        } else {
+            clean
+        }
+        val sourceName = titleHint.trim().ifBlank { "Texto colado" }
+        val preview = buildAndResolveStructuredPreview(
+            rawText = combined,
+            sourceName = sourceName,
+            sourceKind = ExtractedSourceKind.PASTED,
+            applyProofreading = applyProofreading,
+            truncatedPages = false
+        )
+        Result.success(preview)
+    }
+
+    private suspend fun buildAndResolveStructuredPreview(
+        rawText: String,
+        sourceName: String,
+        sourceKind: ExtractedSourceKind,
+        applyProofreading: Boolean,
+        truncatedPages: Boolean
+    ): StructuredOutlinePreview {
+        val currentBooks = books.value
+        val structured = OfflineOutlineStructurer.structure(
+            rawText = rawText,
+            sourceName = sourceName,
+            sourceKind = sourceKind,
+            books = currentBooks,
+            applyProofreading = applyProofreading,
+            truncatedPages = truncatedPages
+        )
+        val primaryId = readerPrefs.value.primaryTranslationId
+        val shortName = translations.value.firstOrNull { it.id == primaryId }?.shortName ?: "KJF"
+        return OfflineOutlineStructurer.resolveDetectedVerses(
+            preview = structured,
+            translationId = primaryId,
+            translationShortName = shortName,
+            loadSingleVerse = { transId, bookId, ch, v ->
+                repository.getSingleVerse(transId, bookId, ch, v)
+                    ?: repository.getSingleVerse(EmetSeedCatalog.DEFAULT_TRANSLATION_ID, bookId, ch, v)
+            }
+        )
+    }
+
+    fun importStructuredOutline(preview: StructuredOutlinePreview) {
+        val primaryId = readerPrefs.value.primaryTranslationId
+        val shortName = translations.value.firstOrNull { it.id == primaryId }?.shortName ?: "KJF"
+        val now = System.currentTimeMillis()
+        val topicsDraft = if (preview.topics.isEmpty()) {
+            listOf(
+                OutlineTopicDraft(
+                    localKey = System.nanoTime(),
+                    title = "Conteúdo Importado",
+                    bodyRich = preview.processedText,
+                    linkedReferences = preview.detectedRefs.joinToString("; ") { it.ref.label },
+                    strongRefs = ""
+                )
+            )
+        } else {
+            preview.topics.mapIndexed { idx, t ->
+                OutlineTopicDraft(
+                    localKey = System.nanoTime() + idx,
+                    title = t.title.trim().ifBlank { "Tópico ${idx + 1}" },
+                    bodyRich = t.body.trim(),
+                    linkedReferences = t.linkedReferences,
+                    strongRefs = ""
+                )
+            }
+        }
+        val trayItems = preview.detectedRefs
+            .filter { it.resolvedText.isNotBlank() }
+            .distinctBy { it.ref.dedupeKey }
+            .take(20)
+            .mapIndexed { idx, item ->
+                val vStart = item.ref.startVerse ?: 1
+                val vEnd = (item.ref.endVerse ?: vStart).coerceAtMost(vStart + 3)
+                OutlineVerseTrayItem(
+                    outlineId = 0L,
+                    bookId = item.ref.book.id,
+                    chapter = item.ref.chapter,
+                    verseStart = vStart,
+                    verseEnd = vEnd,
+                    translationId = primaryId,
+                    translationShortName = item.translationShortName.ifBlank { shortName },
+                    referenceLabel = item.ref.label,
+                    verseText = item.resolvedText,
+                    createdAt = now + idx
+                )
+            }
+        val draft = OutlineEditorDraftState(
+            isOpen = true,
+            outlineId = 0L,
+            autoSaveEnabled = true,
+            createdAt = now,
+            title = preview.title.trim().ifBlank { "Esboço Importado" },
+            subtitle = preview.subtitle,
+            category = preview.category.ifBlank { "Temático" },
+            baseReference = preview.baseReference.trim(),
+            defaultTranslationId = primaryId,
+            targetDurationText = "35",
+            introductionRich = preview.introduction.trim(),
+            conclusionRich = preview.conclusion.trim(),
+            showIntroSection = preview.introduction.isNotBlank(),
+            showConclusionSection = preview.conclusion.isNotBlank(),
+            showVerseTraySection = true,
+            topics = topicsDraft,
+            trayItems = trayItems,
+            insertTarget = OutlineInsertTarget.TOPIC(0)
+        )
+        val anchorRef = preview.detectedRefs.firstOrNull()?.ref
+        sermonCoordinator.openEphemeralOutlineEditor(
+            ephemeralDraft = draft,
+            anchorBookId = anchorRef?.book?.id ?: 43,
+            anchorChapter = anchorRef?.chapter ?: 1
+        )
+        _snackbarMessage.value = "Esboço estruturado aberto! Toque em Salvar para guardar nos seus esboços."
     }
 
     // Studio Seed Builders

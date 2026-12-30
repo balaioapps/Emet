@@ -1373,6 +1373,8 @@ private fun LexiconRouteSlot(
     val lexiconState by viewModel.lexiconState.collectAsStateWithLifecycle()
     val allStrongEntries by viewModel.allStrongEntries.collectAsStateWithLifecycle()
     val allOutlines by viewModel.allOutlines.collectAsStateWithLifecycle()
+    val assistantMessages by viewModel.assistantMessages.collectAsStateWithLifecycle()
+    val assistantBusy by viewModel.assistantBusy.collectAsStateWithLifecycle()
 
     val activeTransName = readerState.translations
         .firstOrNull { it.id == readerState.preferences.primaryTranslationId }
@@ -1433,7 +1435,12 @@ private fun LexiconRouteSlot(
                     viewModel.showMessage("Não foi possível preparar o roteiro de vídeo para este verbete.")
                 }
             }
-        }
+        },
+        assistantMessages = assistantMessages,
+        assistantBusy = assistantBusy,
+        onAskAssistant = viewModel::askOfflineAssistant,
+        onClearAssistant = viewModel::clearOfflineAssistant,
+        onAssistantCopied = { msg -> viewModel.showMessage(msg) }
     )
 }
 
@@ -1460,6 +1467,23 @@ private fun OutlinesRouteSlot(
     val activeHubTab by viewModel.activeOutlinesHubTab.collectAsStateWithLifecycle()
     val deviceCalendarState by viewModel.deviceCalendarState.collectAsStateWithLifecycle()
     val luminaState by viewModel.luminaState.collectAsStateWithLifecycle()
+    var showSmartImporter by rememberSaveable { mutableStateOf(false) }
+
+    if (showSmartImporter) {
+        com.example.ui.screens.SmartOutlineImporterSheet(
+            onDismiss = { showSmartImporter = false },
+            onProcessDocumentUri = { uri, applyProof, onStatus ->
+                viewModel.extractAndStructureDocument(uri, applyProof, onStatus)
+            },
+            onProcessPastedText = { raw, titleHint, applyProof ->
+                viewModel.structurePastedText(raw, titleHint, applyProof)
+            },
+            onConfirmImport = { preview ->
+                showSmartImporter = false
+                viewModel.importStructuredOutline(preview)
+            }
+        )
+    }
 
     OutlinesListScreen(
         outlines = allOutlines,
@@ -1527,6 +1551,7 @@ private fun OutlinesRouteSlot(
             viewModel.openStudyExportSheet(scope = StudyExportScope.ALL_STUDIES)
         },
         onImportStudyFile = onLaunchStudyFilePicker,
+        onOpenSmartImporter = { showSmartImporter = true },
         onCreateMiniOutlineImage = {
             scope.launch {
                 val seed = viewModel.prepareMiniOutlineStudioSeed(null)

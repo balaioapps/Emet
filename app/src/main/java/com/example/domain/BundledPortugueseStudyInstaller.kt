@@ -63,8 +63,8 @@ object BundledPortugueseStudyInstaller {
     private const val KEY_STRONG_CLEAN_VERSION = "bundled_strong_clean_version"
     private const val KEY_INTERLINEAR_CLEAN_VERSION = "bundled_interlinear_clean_version"
     private const val CURRENT_BUNDLED_VERSION = 16
-    private const val CURRENT_AQUIFER_NOTES_VERSION = 11
-    private const val CURRENT_PATRISTIC_NOTES_VERSION = 8
+    private const val CURRENT_AQUIFER_NOTES_VERSION = 12
+    private const val CURRENT_PATRISTIC_NOTES_VERSION = 9
     private const val CURRENT_TSK_XREF_VERSION = 2
     private const val CURRENT_STRONG_CLEAN_VERSION = 23
     private const val CURRENT_INTERLINEAR_CLEAN_VERSION = 24
