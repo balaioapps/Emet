@@ -950,9 +950,13 @@ class EmetRepository(
         dao.deleteCommentariesBySource(source)
     }
 
-    // Collaborative Study Export / Import helpers
+    // Collaborative Study Export / Import & Complete Vault Backup helpers
     suspend fun getAllOutlinesOnce(): List<OutlineWithTopics> = withContext(Dispatchers.IO) {
         dao.getAllOutlinesOnce()
+    }
+
+    suspend fun getAllSermonSeriesOnce(): List<SermonSeries> = withContext(Dispatchers.IO) {
+        dao.getAllSermonSeriesOnce()
     }
 
     suspend fun getAllNotesOnce(): List<VerseNote> = withContext(Dispatchers.IO) {
@@ -961,6 +965,22 @@ class EmetRepository(
 
     suspend fun getAllHighlightsOnce(): List<VerseHighlight> = withContext(Dispatchers.IO) {
         dao.getAllHighlightsOnce()
+    }
+
+    suspend fun getAllBookmarksOnce(): List<VerseBookmark> = withContext(Dispatchers.IO) {
+        dao.getAllBookmarksOnce()
+    }
+
+    suspend fun getAllPreachingScheduleOnce(): List<PreachingScheduleEntry> = withContext(Dispatchers.IO) {
+        dao.getAllPreachingScheduleOnce()
+    }
+
+    suspend fun getAllReadingPlanDaysOnce(): List<ReadingPlanDay> = withContext(Dispatchers.IO) {
+        dao.getAllReadingPlanDaysOnce()
+    }
+
+    suspend fun getAllCompletedChaptersOnce(): List<ChapterReadProgress> = withContext(Dispatchers.IO) {
+        dao.getAllCompletedChaptersOnce()
     }
 
     suspend fun applyCollaborativeStudyPackage(

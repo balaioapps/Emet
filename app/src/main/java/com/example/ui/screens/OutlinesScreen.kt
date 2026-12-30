@@ -427,23 +427,6 @@ fun OutlinesListScreen(
                                     onClick = onOpenLuminaConnect,
                                     testTag = "outlines_lumina_pill"
                                 )
-                                FilledTonalButton(
-                                    onClick = onCreateMiniOutlineImage,
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                    modifier = Modifier
-                                        .heightIn(min = 40.dp)
-                                        .testTag("outlines_mini_outline_image_button")
-                                ) {
-                                    Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(5.dp))
-                                    Text(
-                                        text = "Mini Esboço",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1
-                                    )
-                                }
                                 Box {
                                     IconButton(
                                         onClick = { showHeaderOverflow = true },
@@ -451,7 +434,7 @@ fun OutlinesListScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.MoreVert,
-                                            contentDescription = "Mais opções de estudos",
+                                            contentDescription = "Mais opções de estudos e mídia",
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
@@ -467,6 +450,15 @@ fun OutlinesListScreen(
                                                 showCampaignBuilder = true
                                             },
                                             modifier = Modifier.testTag("outlines_new_campaign_menu_item")
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Mídia & Extras · Arte/Vídeo Mini Esboço") },
+                                            leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
+                                            onClick = {
+                                                showHeaderOverflow = false
+                                                onCreateMiniOutlineImage()
+                                            },
+                                            modifier = Modifier.testTag("outlines_mini_outline_image_button")
                                         )
                                         HorizontalDivider()
                                         DropdownMenuItem(

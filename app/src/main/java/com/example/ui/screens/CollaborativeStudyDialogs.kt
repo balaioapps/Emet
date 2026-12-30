@@ -501,9 +501,14 @@ fun StudyImportPreviewSheet(
         preview.matchingNotesCount > 0 ||
         preview.matchingHighlightsCount > 0
 
-    val canImport = (includeOutlines && pkg.outlines.isNotEmpty()) ||
+    val hasVaultExtras = preview.bookmarksCount > 0 ||
+        preview.scheduleEntriesCount > 0 ||
+        preview.readingProgressCount > 0
+
+    val canImport = (includeOutlines && (pkg.outlines.isNotEmpty() || pkg.series.isNotEmpty())) ||
         (includeNotes && pkg.notes.isNotEmpty()) ||
-        (includeHighlights && pkg.highlights.isNotEmpty())
+        (includeHighlights && pkg.highlights.isNotEmpty()) ||
+        hasVaultExtras
 
     FullScreenModalSurface(
         onDismissRequest = onDismiss,
@@ -642,6 +647,25 @@ fun StudyImportPreviewSheet(
                             }
                         }
                     )
+                }
+                if (hasVaultExtras) {
+                    val extrasSummary = buildList {
+                        if (preview.bookmarksCount > 0) add("${preview.bookmarksCount} favorito(s)")
+                        if (preview.scheduleEntriesCount > 0) add("${preview.scheduleEntriesCount} agenda(s)")
+                        if (preview.readingProgressCount > 0) add("${preview.readingProgressCount} progresso(s) de leitura")
+                    }.joinToString(" · ")
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Backup completo inclui também: $extrasSummary (restaurados automaticamente sem duplicar).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
                 }
             }
 

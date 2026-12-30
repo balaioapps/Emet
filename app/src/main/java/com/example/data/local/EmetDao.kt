@@ -675,6 +675,9 @@ interface EmetDao {
     @Query("SELECT * FROM preaching_schedule_entries ORDER BY scheduledDateMillis ASC, id ASC")
     fun observeAllPreachingSchedule(): Flow<List<com.example.data.model.PreachingScheduleEntry>>
 
+    @Query("SELECT * FROM preaching_schedule_entries ORDER BY scheduledDateMillis ASC, id ASC")
+    suspend fun getAllPreachingScheduleOnce(): List<com.example.data.model.PreachingScheduleEntry>
+
     @Query("SELECT * FROM preaching_schedule_entries WHERE id = :entryId LIMIT 1")
     suspend fun getPreachingScheduleEntryByIdOnce(entryId: Long): com.example.data.model.PreachingScheduleEntry?
 
@@ -776,6 +779,9 @@ interface EmetDao {
     // Bookmarks / Favorites
     @Query("SELECT * FROM verse_bookmarks ORDER BY createdAt DESC")
     fun observeAllBookmarks(): Flow<List<VerseBookmark>>
+
+    @Query("SELECT * FROM verse_bookmarks ORDER BY createdAt DESC")
+    suspend fun getAllBookmarksOnce(): List<VerseBookmark>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertBookmark(bookmark: VerseBookmark)

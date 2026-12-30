@@ -977,62 +977,96 @@ private fun HomeDailyVerseCard(
                 )
             }
 
+            var showMediaExtras by remember(dailyVerse.bookId, dailyVerse.chapter, dailyVerse.verse) {
+                mutableStateOf(false)
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                FilledTonalButton(
-                    onClick = onOpenArte,
+                Button(
+                    onClick = onReadChapter,
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
-                        .testTag("home_daily_verse_art_button")
+                        .testTag("home_daily_verse_read_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Image,
+                        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Criar Arte", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    Text("Ler capítulo", style = MaterialTheme.typography.labelLarge, maxLines = 1)
                 }
 
-                Button(
-                    onClick = onOpenVideo,
+                OutlinedButton(
+                    onClick = { showMediaExtras = !showMediaExtras },
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     modifier = Modifier
-                        .weight(1f)
                         .heightIn(min = 48.dp)
-                        .testTag("home_daily_verse_video_button")
+                        .testTag("home_daily_verse_media_extras_toggle")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.PlayCircleOutline,
+                        imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Criar Vídeo", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    Text(
+                        text = if (showMediaExtras) "Ocultar mídia" else "Mídia & Extras",
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1
+                    )
                 }
             }
 
-            TextButton(
-                onClick = onReadChapter,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                modifier = Modifier
-                    .align(Alignment.End)
-                    .heightIn(min = 42.dp)
-                    .testTag("home_daily_verse_read_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Ler capítulo completo", style = MaterialTheme.typography.labelLarge)
+            AnimatedVisibility(visible = showMediaExtras) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onOpenArte,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("home_daily_verse_art_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Image,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Criar Arte", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
+
+                    FilledTonalButton(
+                        onClick = onOpenVideo,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("home_daily_verse_video_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayCircleOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Criar Vídeo", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
+                }
             }
         }
     }

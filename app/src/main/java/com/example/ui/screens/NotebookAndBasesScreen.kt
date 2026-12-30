@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CastConnected
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -93,6 +95,7 @@ import com.example.domain.GitHubCatalogItem
 import com.example.domain.ImportOutcome
 import com.example.domain.ReadingPlanCatalog
 import com.example.domain.RichTextEngine
+import com.example.domain.StudyCrossLinkEngine
 import com.example.ui.theme.EditorialSerifFamily
 import com.example.ui.viewmodel.LibraryDownloadUiState
 import com.example.ui.viewmodel.LuminaConnectionStatus
@@ -121,9 +124,11 @@ fun NotebookAndBasesScreen(
     onActivateTranslation: (String) -> Unit = {},
     onSaveNotebookPdf: (NotebookExportScope) -> Unit = {},
     onShareNotebookPdf: (NotebookExportScope) -> Unit = {},
+    onExportFullVaultBackup: () -> Unit = {},
     onExportCollaborativeStudies: () -> Unit = {},
     onImportCollaborativeStudy: () -> Unit = {},
     onJumpToPassage: (Int, Int, Int?) -> Unit,
+    onOpenStrong: (String) -> Unit = {},
     onDeleteNote: (VerseNote) -> Unit,
     onSaveNote: (VerseNote) -> Unit = {},
     onUpdateBookmarkFolderAndTags: (String, String, String) -> Unit = { _, _, _ -> },
@@ -520,6 +525,59 @@ fun NotebookAndBasesScreen(
                                         ),
                                         style = MaterialTheme.typography.bodyMedium
                                     )
+                                    val detectedLinks = remember(note.id, note.contentRich) {
+                                        val extracted = StudyCrossLinkEngine.extractStudyLinks(note.contentRich)
+                                        extracted.copy(
+                                            verseLinks = extracted.verseLinks.filterNot {
+                                                it.bookId == note.bookId && it.chapter == note.chapter && it.verseStart == note.verse && it.verseEnd == note.verse
+                                            }
+                                        )
+                                    }
+                                    if (!detectedLinks.isEmpty) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            detectedLinks.verseLinks.take(6).forEach { refLink ->
+                                                Surface(
+                                                    onClick = { onJumpToPassage(refLink.bookId, refLink.chapter, refLink.verseStart) },
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .testTag("note_link_verse_${note.id}_${refLink.bookId}_${refLink.chapter}_${refLink.verseStart}")
+                                                ) {
+                                                    Text(
+                                                        text = refLink.label,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                            }
+                                            detectedLinks.strongLinks.take(6).forEach { strongLink ->
+                                                Surface(
+                                                    onClick = { onOpenStrong(strongLink.code) },
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                                                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .testTag("note_link_strong_${note.id}_${strongLink.code}")
+                                                ) {
+                                                    Text(
+                                                        text = "Strong ${strongLink.code}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                     if (note.folder.isNotBlank() || note.tags.isNotBlank()) {
                                         Row(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -929,6 +987,93 @@ fun NotebookAndBasesScreen(
                         }
 
                         2 -> {
+                            // One-Tap Complete Study Vault Backup & Restore (.json)
+                            item(key = "full_vault_backup_card") {
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp)
+                                        .testTag("full_vault_backup_card"),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Backup,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Backup Completo em 1 Toque (.json)",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontFamily = EditorialSerifFamily,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = "Proteja todo o seu estudo em um único arquivo: esboços, séries, notas (com pastas), destaques, favoritos, agenda de pregações e progresso de leitura.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainer
+                                        ) {
+                                            Text(
+                                                text = "$outlinesCount esboço(s) · ${notes.size} nota(s) · ${highlights.size} destaque(s) · ${bookmarks.size} favorito(s) · ${completedChapters.size} cap. lidos",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.secondary,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                            )
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Button(
+                                                onClick = onExportFullVaultBackup,
+                                                shape = RoundedCornerShape(12.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("export_full_vault_backup_button")
+                                            ) {
+                                                Icon(Icons.Rounded.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Salvar Backup", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            OutlinedButton(
+                                                onClick = onImportCollaborativeStudy,
+                                                shape = RoundedCornerShape(12.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("restore_full_vault_backup_button")
+                                            ) {
+                                                Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Restaurar", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             // Collaborative Studies Export / Import Hub + PDF Export
                             item(key = "collaborative_hub_library") {
                                 CollaborativeStudyHubCard(
@@ -971,18 +1116,18 @@ fun NotebookAndBasesScreen(
                                         )
                                         ScholarSourceItem(
                                             title = "Léxicos Strong Completos (${stats.strongEntryCount} verbetes)",
-                                            desc = "${stats.strongHebrewCount} verbetes de Strong Hebraico e ${stats.strongGreekCount} de Strong Grego integrados com transliteração e definições."
+                                            desc = "${stats.strongHebrewCount} verbetes de Strong Hebraico e ${stats.strongGreekCount} de Strong Grego enriquecidos em PT-BR com transliteração, estatísticas bíblicas e definições."
                                         )
                                         ScholarSourceItem(
                                             title = "Comentários Bíblicos em PT-BR (${stats.commentaryCount} registros)",
                                             desc = "Inclui Aquifer / Tyndale (66 livros, CC BY-SA 4.0) e Pais da Igreja · Catena em Atos e João (CC BY 4.0 · neuu-org, obras patrísticas em domínio público). Mais 12 clássicos (Calvino, Scofield, Genebra, Matthew Henry, Barnes, Lutero, etc.) disponíveis para download."
                                         )
                                         ScholarSourceItem(
-                                            title = "Referências Cruzadas (${stats.crossRefCount} referências)",
+                                            title = "Referências Cruzadas TSK (${stats.crossRefCount} conexões)",
                                             desc = if (stats.crossRefCount > 0) {
-                                                "Referências cruzadas reais instaladas para navegação direta entre passagens paralelas."
+                                                "Base clássica Treasury of Scripture Knowledge (OpenBible · CC BY) instalada offline de fábrica nos 66 livros para navegação imediata entre passagens paralelas."
                                             } else {
-                                                "Nenhuma base genérica embutida. Instale módulos reais (como TSK) na seção de downloads quando desejar."
+                                                "Carregando base offline de referências cruzadas TSK..."
                                             }
                                         )
                                     }

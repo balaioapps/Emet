@@ -55,17 +55,19 @@ object BundledPortugueseStudyInstaller {
     private const val PREFS_NAME = "emet_bundled_pt_studies_prefs"
     private const val KEY_INSTALLED_VERSION = "bundled_pt_studies_version"
     private const val KEY_WIPED_FOR_VERSION = "wiped_for_version"
-    private const val KEY_COMPLETED_INTERLINEAR_BOOKS = "completed_interlinear_books_v15"
+    private const val KEY_COMPLETED_INTERLINEAR_BOOKS = "completed_interlinear_books_v16"
     private const val KEY_COMPLETED_BUNDLED_BIBLES = "completed_bundled_bibles_v2"
     private const val KEY_AQUIFER_NOTES_VERSION = "aquifer_study_notes_version"
     private const val KEY_PATRISTIC_NOTES_VERSION = "patristic_catena_notes_version"
+    private const val KEY_TSK_XREF_VERSION = "bundled_tsk_xref_version"
     private const val KEY_STRONG_CLEAN_VERSION = "bundled_strong_clean_version"
     private const val KEY_INTERLINEAR_CLEAN_VERSION = "bundled_interlinear_clean_version"
     private const val CURRENT_BUNDLED_VERSION = 10
-    private const val CURRENT_AQUIFER_NOTES_VERSION = 3
+    private const val CURRENT_AQUIFER_NOTES_VERSION = 4
     private const val CURRENT_PATRISTIC_NOTES_VERSION = 1
-    private const val CURRENT_STRONG_CLEAN_VERSION = 15
-    private const val CURRENT_INTERLINEAR_CLEAN_VERSION = 13
+    private const val CURRENT_TSK_XREF_VERSION = 1
+    private const val CURRENT_STRONG_CLEAN_VERSION = 16
+    private const val CURRENT_INTERLINEAR_CLEAN_VERSION = 14
     private const val AQUIFER_SOURCE_NAME = "Aquifer / Tyndale (PT-BR)"
     private const val PATRISTIC_SOURCE_NAME = "Pais da Igreja · Catena (PT-BR)"
     private const val TAG = "EmetBundledInstaller"
@@ -78,6 +80,7 @@ object BundledPortugueseStudyInstaller {
     private const val STRONG_ASSET = "$ASSET_DIR/strong_lexicon_ptbr.tsv.gz"
     private const val AQUIFER_STUDY_NOTES_ASSET = "$ASSET_DIR/aquifer_study_notes_ptbr.tsv.gz"
     private const val PATRISTIC_CATENA_ASSET = "$ASSET_DIR/patristic_catena_ptbr.tsv.gz"
+    private const val TSK_XREF_ASSET = "$ASSET_DIR/tsk_cross_references_ptbr.tsv.gz"
 
     val bundledExtraBibles: List<BundledBibleSpec> = listOf(
         BundledBibleSpec("NVI", "NVI", "Nova Versão Internacional (NVI)", "$BIBLES_ASSET_DIR/nvi_bible_ptbr.tsv.gz"),
@@ -114,6 +117,7 @@ object BundledPortugueseStudyInstaller {
     fun getBundledCompletedStudyIds(): Set<String> = bundledBibleIds + setOf(
         "LEX_HEB_FULL",
         "LEX_GRK_FULL",
+        "TSK_XREF_FULL",
         EmetSeedCatalog.SBLGNT_ID,
         EmetSeedCatalog.WLC_ID
     )
@@ -357,11 +361,26 @@ object BundledPortugueseStudyInstaller {
             dao.insertTranslations(placeholderMeta)
         }
 
+        val installedTskVersion = prefs.getInt(KEY_TSK_XREF_VERSION, 0)
+        val needsTskInstall = needsFullReplace ||
+            installedTskVersion < CURRENT_TSK_XREF_VERSION ||
+            dao.countCrossReferences() < 20_000
+
         val pendingExtraBibles = bundledExtraBibles.filter { it.id !in installedBundledBibles }
-        val needsBackgroundWork = pendingExtraBibles.isNotEmpty() || installedInterlinearBooks.size < 66
+        val needsBackgroundWork = pendingExtraBibles.isNotEmpty() ||
+            installedInterlinearBooks.size < 66 ||
+            needsTskInstall
         if (needsBackgroundWork && backgroundInstallerRunning.compareAndSet(false, true)) {
             installerScope.launch {
                 try {
+                    // Fase 0: Instala as 133 mil referências cruzadas TSK (openbible.info CC BY) em lotes não bloqueantes
+                    if (needsTskInstall) {
+                        val tskInserted = installBundledTskCrossReferences(appCtx, dao)
+                        if (tskInserted > 0) {
+                            prefs.edit().putInt(KEY_TSK_XREF_VERSION, CURRENT_TSK_XREF_VERSION).apply()
+                        }
+                    }
+
                     // Fase 1: Descompacta primeiro todas as 9 Bíblias PT-BR embutidas (priorizando qualquer versão ou livro pedido pelo leitor)
                     for (spec in bundledExtraBibles) {
                         val priorityId = priorityBibleOverride.getAndSet(null)
@@ -865,5 +884,60 @@ object BundledPortugueseStudyInstaller {
             dao.replaceCommentariesForSource(sourceName, items)
         }
         return items.size
+    }
+
+    private suspend fun installBundledTskCrossReferences(
+        context: Context,
+        dao: EmetDao
+    ): Int {
+        var totalInserted = 0
+        runCatching {
+            openBundledTsvReader(context, TSK_XREF_ASSET)?.use { reader ->
+                dao.deleteAllCrossReferences()
+                val batch = ArrayList<CrossReference>(2_500)
+                var line = reader.readLine()
+                while (line != null) {
+                    val cols = line.split('\t')
+                    if (cols.size >= 8) {
+                        val fb = cols[0].toIntOrNull() ?: 0
+                        val fch = cols[1].toIntOrNull() ?: 0
+                        val fv = cols[2].toIntOrNull() ?: 0
+                        val tb = cols[3].toIntOrNull() ?: 0
+                        val tch = cols[4].toIntOrNull() ?: 0
+                        val tv = cols[5].toIntOrNull() ?: 0
+                        val cat = cols[6].trim().ifEmpty { "TSK" }
+                        val note = cols[7].trim()
+                        if (fb in 1..66 && tb in 1..66 && fch > 0 && fv > 0 && tch > 0 && tv > 0) {
+                            batch.add(
+                                CrossReference(
+                                    fromBookId = fb,
+                                    fromChapter = fch,
+                                    fromVerse = fv,
+                                    toBookId = tb,
+                                    toChapter = tch,
+                                    toVerse = tv,
+                                    category = cat,
+                                    note = note
+                                )
+                            )
+                            if (batch.size >= 2_500) {
+                                dao.insertCrossReferences(batch)
+                                totalInserted += batch.size
+                                batch.clear()
+                            }
+                        }
+                    }
+                    line = reader.readLine()
+                }
+                if (batch.isNotEmpty()) {
+                    dao.insertCrossReferences(batch)
+                    totalInserted += batch.size
+                    batch.clear()
+                }
+            }
+        }.onFailure { err ->
+            android.util.Log.e(TAG, "Erro ao instalar referências cruzadas TSK embutidas", err)
+        }
+        return totalInserted
     }
 }

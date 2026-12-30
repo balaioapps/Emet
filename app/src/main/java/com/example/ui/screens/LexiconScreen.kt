@@ -118,6 +118,7 @@ fun LexiconScreen(
     onJumpToVerse: (Int, Int, Int?) -> Unit,
     onSendVerseToOutline: ((Long, BibleVerse) -> Unit)? = null,
     onOpenStrongComparison: () -> Unit = {},
+    onOpenStrongComparisonPair: ((String, String) -> Unit)? = null,
     onSendDictionaryEntryToOutline: ((Long, TheologicalDictionaryEntry) -> Unit)? = null,
     onCreateVideoFromDictionaryEntry: ((TheologicalDictionaryEntry) -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -221,7 +222,7 @@ fun LexiconScreen(
                         Text(
                             when (searchState.activeTab) {
                                 ReferenceTab.VERSES -> "Buscar palavra ou frase em $activeTranslationName..."
-                                ReferenceTab.LEXICONS -> "Buscar Strong (H2617, G5485), domínio ou família..."
+                                ReferenceTab.LEXICONS -> "Buscar Strong (H2617, G25 + G4102), domínio ou família..."
                                 ReferenceTab.THEOLOGICAL_DICTIONARY -> "Buscar tema ou doutrina (Graça, Aliança, Logos)..."
                             },
                             maxLines = 1,
@@ -768,6 +769,142 @@ fun LexiconScreen(
                                     contentDescription = "Abrir comparador",
                                     tint = MaterialTheme.colorScheme.primary
                                 )
+                            }
+                        }
+                    }
+
+                    if (searchState.query.isBlank()) {
+                        item(key = "multi_strong_quick_examples") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Busca combinada:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                listOf("G25 + G4102", "H2617 + H571").forEach { sampleQuery ->
+                                    Surface(
+                                        onClick = { onQueryChange(sampleQuery) },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("multi_strong_sample_${sampleQuery.replace(" ", "")}")
+                                    ) {
+                                        Text(
+                                            text = sampleQuery,
+                                            fontFamily = ScholarMonoFamily,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    searchState.multiStrongPair?.let { (codeA, codeB) ->
+                        item(key = "multi_strong_cooccurrence_card") {
+                            val isCrossTestament = !codeA.first().equals(codeB.first(), ignoreCase = true)
+                            Card(
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("multi_strong_cooccurrence_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Coocorrência: $codeA + $codeB",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.secondary
+                                            )
+                                            Text(
+                                                text = when {
+                                                    isCrossTestament -> "Códigos de testamentos diferentes (AT vs NT) não ocorrem no mesmo versículo."
+                                                    searchState.multiStrongCooccurrenceTotal == 0 -> "Nenhum versículo encontrado com ambos os termos juntos."
+                                                    else -> "${searchState.multiStrongCooccurrenceTotal} versículo(s) com ambos os termos no texto original"
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (onOpenStrongComparisonPair != null) {
+                                            FilledTonalButton(
+                                                onClick = { onOpenStrongComparisonPair(codeA, codeB) },
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("multi_strong_open_compare_button")
+                                            ) {
+                                                Icon(Icons.Rounded.CompareArrows, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("Comparar", style = MaterialTheme.typography.labelMedium)
+                                            }
+                                        }
+                                    }
+
+                                    searchState.multiStrongCooccurrences.take(12).forEach { hit ->
+                                        Surface(
+                                            onClick = { onJumpToVerse(hit.bookId, hit.chapter, hit.verse) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainer,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("multi_strong_hit_${hit.bookId}_${hit.chapter}_${hit.verse}")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = hit.referenceLabel,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                    Text(
+                                                        text = "${hit.originalTextA} · ${hit.originalTextB}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.secondary
+                                                    )
+                                                }
+                                                if (hit.verseText.isNotBlank()) {
+                                                    Text(
+                                                        text = "“${hit.verseText}”",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 3,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

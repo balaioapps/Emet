@@ -427,6 +427,19 @@ fun EmetApp(
         }
     }
 
+    // SAF Launcher for One-Tap Complete Study Vault Backup (.json)
+    val createVaultBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportFullVaultBackupToUri(uri)
+        }
+    }
+
+    fun triggerFullVaultBackup() {
+        createVaultBackupLauncher.launch(CollaborativeStudyCodec.suggestVaultBackupFileName())
+    }
+
     fun launchStudyFilePicker() {
         openStudyPackageLauncher.launch(arrayOf("application/pdf", "application/json", "application/octet-stream", "*/*"))
     }
@@ -651,6 +664,7 @@ fun EmetApp(
                                         onLaunchFileImport = { openLocalDbLauncher.launch(arrayOf("*/*")) },
                                         onSaveNotebookPdf = ::triggerSaveNotebookPdf,
                                         onShareNotebookPdf = ::triggerShareNotebookPdf,
+                                        onExportFullVaultBackup = ::triggerFullVaultBackup,
                                         onImportCollaborativeStudy = ::launchStudyFilePicker,
                                         onOpenAudioSettings = { showAudioSettingsSheet = true }
                                     )
@@ -1170,6 +1184,7 @@ private fun ReaderRouteSlot(
     val historyNavState by viewModel.historyNavState.collectAsStateWithLifecycle()
     val completedChapters by viewModel.completedChapters.collectAsStateWithLifecycle()
     val allBookmarks by viewModel.allBookmarks.collectAsStateWithLifecycle()
+    val allNotes by viewModel.allNotes.collectAsStateWithLifecycle()
     val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
     val luminaState by viewModel.luminaState.collectAsStateWithLifecycle()
     val pendingVerseScroll by viewModel.pendingVerseScroll.collectAsStateWithLifecycle()
@@ -1185,6 +1200,11 @@ private fun ReaderRouteSlot(
     BibleReaderScreen(
         state = readerState,
         outlines = allOutlines,
+        allNotes = allNotes,
+        onOpenOutline = { outline ->
+            viewModel.openOutlineEditor(outline)
+            viewModel.selectTab(EmetNavTab.OUTLINES)
+        },
         selectedStudyVerse = selectedStudyVerse,
         selectedVerseVersions = selectedVerseVersions,
         strongSheet = strongSheet,
@@ -1398,6 +1418,9 @@ private fun LexiconRouteSlot(
             )
         },
         onOpenStrongComparison = { viewModel.openStrongComparison() },
+        onOpenStrongComparisonPair = { codeA, codeB ->
+            viewModel.openStrongComparison(codeA = codeA, codeB = codeB)
+        },
         onSendDictionaryEntryToOutline = { outlineId, entry ->
             viewModel.sendTheologicalDictionaryEntryToOutline(outlineId, entry)
         },
@@ -1543,6 +1566,7 @@ private fun NotebookRouteSlot(
     onLaunchFileImport: () -> Unit,
     onSaveNotebookPdf: (NotebookExportScope) -> Unit,
     onShareNotebookPdf: (NotebookExportScope) -> Unit,
+    onExportFullVaultBackup: () -> Unit,
     onImportCollaborativeStudy: () -> Unit,
     onOpenAudioSettings: () -> Unit
 ) {
@@ -1587,12 +1611,17 @@ private fun NotebookRouteSlot(
         },
         onSaveNotebookPdf = onSaveNotebookPdf,
         onShareNotebookPdf = onShareNotebookPdf,
+        onExportFullVaultBackup = onExportFullVaultBackup,
         onExportCollaborativeStudies = {
             viewModel.openStudyExportSheet(scope = StudyExportScope.ALL_STUDIES)
         },
         onImportCollaborativeStudy = onImportCollaborativeStudy,
         onJumpToPassage = { bookId, ch, v ->
             viewModel.navigateToPassage(bookId, ch, v)
+            viewModel.selectTab(EmetNavTab.READER)
+        },
+        onOpenStrong = { code ->
+            viewModel.inspectStrongCode(code)
             viewModel.selectTab(EmetNavTab.READER)
         },
         onDeleteNote = viewModel::deleteVerseNote,

@@ -1,10 +1,14 @@
 package com.example.data.repository
 
 import com.example.data.local.EmetDao
+import com.example.data.model.ChapterReadProgress
 import com.example.data.model.OutlineTopic
 import com.example.data.model.OutlineVerseTrayItem
+import com.example.data.model.PreachingScheduleEntry
+import com.example.data.model.SermonDeliveryLog
 import com.example.data.model.SermonOutline
 import com.example.data.model.SermonSeries
+import com.example.data.model.VerseBookmark
 import com.example.data.model.VerseHighlight
 import com.example.data.model.VerseNote
 import com.example.data.model.makeVerseKey
@@ -35,6 +39,9 @@ internal class CollaborativeStudyMerger(private val dao: EmetDao) {
         var notesMergedOrUpdated = 0
         var highlightsAdded = 0
         var highlightsUpdated = 0
+        var bookmarksAdded = 0
+        var scheduleEntriesAdded = 0
+        var readingProgressRestored = 0
 
         if (includeOutlines && (pkg.outlines.isNotEmpty() || pkg.series.isNotEmpty())) {
             val localSeries = dao.getAllSermonSeriesOnce()
@@ -214,6 +221,20 @@ internal class CollaborativeStudyMerger(private val dao: EmetDao) {
                                 }
                             )
                         }
+                        if (inc.deliveryLogs.isNotEmpty()) {
+                            inc.deliveryLogs.forEach { log ->
+                                dao.insertDeliveryLog(
+                                    SermonDeliveryLog(
+                                        outlineId = savedId,
+                                        churchOrEvent = log.churchOrEvent,
+                                        cityOrContext = log.cityOrContext,
+                                        dateText = log.dateText,
+                                        reflectionNotes = log.reflectionNotes,
+                                        preachedAt = log.preachedAt
+                                    )
+                                )
+                            }
+                        }
                         outlinesAdded++
                     }
                     strategy == StudyMergeStrategy.REPLACE_MATCHING -> {
@@ -301,6 +322,26 @@ internal class CollaborativeStudyMerger(private val dao: EmetDao) {
                                 dao.insertTrayItems(missingTray)
                             }
                         }
+                        if (inc.deliveryLogs.isNotEmpty()) {
+                            val existingLogKeys = existing.deliveryLogs.map {
+                                "${CollaborativeStudyCodec.normalizeKey(it.churchOrEvent)}|${it.dateText.trim()}|${it.preachedAt}"
+                            }.toSet()
+                            inc.deliveryLogs.forEach { log ->
+                                val key = "${CollaborativeStudyCodec.normalizeKey(log.churchOrEvent)}|${log.dateText.trim()}|${log.preachedAt}"
+                                if (key !in existingLogKeys) {
+                                    dao.insertDeliveryLog(
+                                        SermonDeliveryLog(
+                                            outlineId = existing.outline.id,
+                                            churchOrEvent = log.churchOrEvent,
+                                            cityOrContext = log.cityOrContext,
+                                            dateText = log.dateText,
+                                            reflectionNotes = log.reflectionNotes,
+                                            preachedAt = log.preachedAt
+                                        )
+                                    )
+                                }
+                            }
+                        }
                         outlinesMergedOrUpdated++
                     }
                 }
@@ -326,6 +367,7 @@ internal class CollaborativeStudyMerger(private val dao: EmetDao) {
                                 verse = inc.verse,
                                 title = inc.title,
                                 contentRich = inc.contentRich,
+                                folder = inc.folder,
                                 tags = inc.tags,
                                 createdAt = inc.createdAt,
                                 updatedAt = now
@@ -342,6 +384,7 @@ internal class CollaborativeStudyMerger(private val dao: EmetDao) {
                                 verse = inc.verse,
                                 title = "${inc.title} ($author)",
                                 contentRich = inc.contentRich,
+                                folder = inc.folder,
                                 tags = inc.tags,
                                 createdAt = now,
                                 updatedAt = now
@@ -353,6 +396,7 @@ internal class CollaborativeStudyMerger(private val dao: EmetDao) {
                         dao.upsertNote(
                             existing.copy(
                                 contentRich = inc.contentRich,
+                                folder = inc.folder.ifBlank { existing.folder },
                                 tags = inc.tags,
                                 updatedAt = now
                             )
@@ -382,10 +426,14 @@ internal class CollaborativeStudyMerger(private val dao: EmetDao) {
                             dao.upsertNote(
                                 existing.copy(
                                     contentRich = combinedBody,
+                                    folder = existing.folder.ifBlank { inc.folder },
                                     tags = combinedTags,
                                     updatedAt = now
                                 )
                             )
+                            notesMergedOrUpdated++
+                        } else if (existing.folder.isBlank() && inc.folder.isNotBlank()) {
+                            dao.upsertNote(existing.copy(folder = inc.folder, updatedAt = now))
                             notesMergedOrUpdated++
                         }
                     }
@@ -417,6 +465,112 @@ internal class CollaborativeStudyMerger(private val dao: EmetDao) {
             }
         }
 
+        if (pkg.bookmarks.isNotEmpty()) {
+            val localBookmarksByKey = dao.getAllBookmarksOnce().associateBy { it.verseKey }
+            for (inc in pkg.bookmarks) {
+                val verseKey = makeVerseKey(inc.bookId, inc.chapter, inc.verse)
+                val existing = localBookmarksByKey[verseKey]
+                if (existing == null) {
+                    dao.upsertBookmark(
+                        VerseBookmark(
+                            verseKey = verseKey,
+                            bookId = inc.bookId,
+                            chapter = inc.chapter,
+                            verse = inc.verse,
+                            label = inc.label,
+                            folder = inc.folder,
+                            tags = inc.tags,
+                            createdAt = inc.createdAt
+                        )
+                    )
+                    bookmarksAdded++
+                } else if (strategy == StudyMergeStrategy.REPLACE_MATCHING) {
+                    dao.upsertBookmark(
+                        existing.copy(
+                            label = inc.label.ifBlank { existing.label },
+                            folder = inc.folder.ifBlank { existing.folder },
+                            tags = inc.tags.ifBlank { existing.tags }
+                        )
+                    )
+                }
+            }
+        }
+
+        if (pkg.scheduleEntries.isNotEmpty()) {
+            val existingScheduleKeys = dao.getAllPreachingScheduleOnce().map {
+                "${CollaborativeStudyCodec.normalizeKey(it.churchOrEvent)}|${it.scheduledDateMillis}|${CollaborativeStudyCodec.normalizeKey(it.plannedTitle)}"
+            }.toMutableSet()
+            val outlinesByTitle = dao.getAllOutlinesOnce().associateBy {
+                CollaborativeStudyCodec.normalizeKey(it.outline.title)
+            }
+            val seriesByTitle = dao.getAllSermonSeriesOnce().associateBy {
+                CollaborativeStudyCodec.normalizeKey(it.title)
+            }
+            for (inc in pkg.scheduleEntries) {
+                val key = "${CollaborativeStudyCodec.normalizeKey(inc.churchOrEvent)}|${inc.scheduledDateMillis}|${CollaborativeStudyCodec.normalizeKey(inc.plannedTitle)}"
+                if (key !in existingScheduleKeys) {
+                    val linkedOutlineId = inc.outlineTitle.takeIf { it.isNotBlank() }
+                        ?.let { outlinesByTitle[CollaborativeStudyCodec.normalizeKey(it)]?.outline?.id }
+                    val linkedSeriesId = inc.seriesTitle.takeIf { it.isNotBlank() }
+                        ?.let { seriesByTitle[CollaborativeStudyCodec.normalizeKey(it)]?.id }
+                    dao.upsertPreachingScheduleEntry(
+                        PreachingScheduleEntry(
+                            outlineId = linkedOutlineId,
+                            seriesId = linkedSeriesId,
+                            plannedTitle = inc.plannedTitle,
+                            baseReference = inc.baseReference,
+                            churchOrEvent = inc.churchOrEvent,
+                            cityOrContext = inc.cityOrContext,
+                            serviceType = inc.serviceType,
+                            scheduledDateMillis = inc.scheduledDateMillis,
+                            timeLabel = inc.timeLabel,
+                            durationMinutes = inc.durationMinutes,
+                            notes = inc.notes,
+                            status = inc.status,
+                            completedAt = inc.completedAt,
+                            createdAt = inc.createdAt
+                        )
+                    )
+                    existingScheduleKeys.add(key)
+                    scheduleEntriesAdded++
+                }
+            }
+        }
+
+        if (pkg.completedReadingDays.isNotEmpty()) {
+            val localDaysById = dao.getAllReadingPlanDaysOnce().associateBy { it.id }
+            for (inc in pkg.completedReadingDays) {
+                val existing = localDaysById[inc.id]
+                if (existing != null && !existing.isCompleted) {
+                    dao.setReadingPlanDayCompleted(
+                        id = inc.id,
+                        completed = true,
+                        completedAt = if (inc.completedAt > 0L) inc.completedAt else now
+                    )
+                    readingProgressRestored++
+                }
+            }
+        }
+
+        if (pkg.readChapters.isNotEmpty()) {
+            val existingChapters = dao.getAllCompletedChaptersOnce()
+                .map { it.bookId to it.chapter }
+                .toSet()
+            val toInsert = pkg.readChapters
+                .filter { (it.bookId to it.chapter) !in existingChapters }
+                .map {
+                    ChapterReadProgress(
+                        bookId = it.bookId,
+                        chapter = it.chapter,
+                        completedAt = if (it.completedAt > 0L) it.completedAt else now
+                    )
+                }
+            if (toInsert.isNotEmpty()) {
+                dao.upsertCompletedChapters(toInsert)
+                readingProgressRestored += toInsert.size
+            }
+        }
+
         StudyImportResult(
             seriesAdded = seriesAdded,
             outlinesAdded = outlinesAdded,
@@ -424,7 +578,10 @@ internal class CollaborativeStudyMerger(private val dao: EmetDao) {
             notesAdded = notesAdded,
             notesMergedOrUpdated = notesMergedOrUpdated,
             highlightsAdded = highlightsAdded,
-            highlightsUpdated = highlightsUpdated
+            highlightsUpdated = highlightsUpdated,
+            bookmarksAdded = bookmarksAdded,
+            scheduleEntriesAdded = scheduleEntriesAdded,
+            readingProgressRestored = readingProgressRestored
         )
     }
 }

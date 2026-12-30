@@ -1955,6 +1955,9 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         revisionNote = revisionNote
     )
 
+    fun exportFullVaultBackupToUri(uri: Uri) =
+        libraryCoordinator.exportFullVaultBackupToUri(uri)
+
     fun exportStudyPackageToUri(uri: Uri, pkg: CollaborativeStudyPackage) =
         libraryCoordinator.exportStudyPackageToUri(uri, pkg)
 

@@ -24,6 +24,7 @@ import com.example.domain.DevotionalCatalog
 import com.example.domain.DevotionalPeriod
 import com.example.domain.MorphologyAnalysis
 import com.example.domain.ResolvedVerseCommentary
+import com.example.domain.StrongCooccurrenceDisplayItem
 import com.example.domain.TheologicalAndTskCatalog
 import com.example.domain.TheologicalDictionaryEntry
 
@@ -119,7 +120,10 @@ data class LexiconSearchState(
     val theologicalCategoryFilter: String = "Todos",
     val strongResults: List<StrongEntry> = emptyList(),
     val verseResults: List<BibleVerse> = emptyList(),
-    val theologicalResults: List<TheologicalDictionaryEntry> = TheologicalAndTskCatalog.dictionaryEntries
+    val theologicalResults: List<TheologicalDictionaryEntry> = TheologicalAndTskCatalog.dictionaryEntries,
+    val multiStrongPair: Pair<String, String>? = null,
+    val multiStrongCooccurrenceTotal: Int = 0,
+    val multiStrongCooccurrences: List<StrongCooccurrenceDisplayItem> = emptyList()
 )
 
 data class PulpitSessionState(

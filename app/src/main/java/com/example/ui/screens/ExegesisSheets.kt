@@ -127,6 +127,7 @@ import com.example.domain.RichTextEngine
 import com.example.domain.StrongFamilyCatalog
 import com.example.domain.StrongImageInfo
 import com.example.domain.StrongTheologicalSense
+import com.example.domain.StudyCrossLinkEngine
 import com.example.domain.TheologicalAndTskCatalog
 import com.example.domain.TheologicalSynthesisPayload
 import com.example.domain.TheologicalSynthesisVideoBuilder
@@ -227,6 +228,9 @@ fun VerseStudySheet(
     onShowMessage: (String) -> Unit = {},
     onProjectVerseToLumina: (() -> Unit)? = null,
     onProjectCrossRefToLumina: ((String) -> Unit)? = null,
+    allNotes: List<VerseNote> = emptyList(),
+    onInspectStrongCode: (String) -> Unit = {},
+    onOpenOutline: ((OutlineWithTopics) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     FullScreenModalSurface(
@@ -272,6 +276,9 @@ fun VerseStudySheet(
             onShowMessage = onShowMessage,
             onProjectVerseToLumina = onProjectVerseToLumina,
             onProjectCrossRefToLumina = onProjectCrossRefToLumina,
+            allNotes = allNotes,
+            onInspectStrongCode = onInspectStrongCode,
+            onOpenOutline = onOpenOutline,
             onClosePanel = onDismiss,
             modifier = Modifier.fillMaxSize()
         )
@@ -319,6 +326,9 @@ fun VerseStudyPanelContent(
     onShowMessage: (String) -> Unit = {},
     onProjectVerseToLumina: (() -> Unit)? = null,
     onProjectCrossRefToLumina: ((String) -> Unit)? = null,
+    allNotes: List<VerseNote> = emptyList(),
+    onInspectStrongCode: (String) -> Unit = {},
+    onOpenOutline: ((OutlineWithTopics) -> Unit)? = null,
     onClosePanel: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
@@ -1248,6 +1258,59 @@ fun VerseStudyPanelContent(
                                         style = MaterialTheme.typography.bodyMedium,
                                         lineHeight = 22.sp
                                     )
+                                    val detectedNoteLinks = remember(note.id, note.contentRich) {
+                                        val extracted = StudyCrossLinkEngine.extractStudyLinks(note.contentRich)
+                                        extracted.copy(
+                                            verseLinks = extracted.verseLinks.filterNot {
+                                                it.bookId == verse.bookId && it.chapter == verse.chapter && it.verseStart == verse.verse && it.verseEnd == verse.verse
+                                            }
+                                        )
+                                    }
+                                    if (!detectedNoteLinks.isEmpty) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            detectedNoteLinks.verseLinks.take(6).forEach { refLink ->
+                                                Surface(
+                                                    onClick = { onJumpToPassage(refLink.bookId, refLink.chapter, refLink.verseStart) },
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                                                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .testTag("sheet_note_link_verse_${note.id}_${refLink.bookId}_${refLink.chapter}_${refLink.verseStart}")
+                                                ) {
+                                                    Text(
+                                                        text = refLink.label,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                            }
+                                            detectedNoteLinks.strongLinks.take(6).forEach { strongLink ->
+                                                Surface(
+                                                    onClick = { onInspectStrongCode(strongLink.code) },
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+                                                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .testTag("sheet_note_link_strong_${note.id}_${strongLink.code}")
+                                                ) {
+                                                    Text(
+                                                        text = "Strong ${strongLink.code}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                     if (note.folder.isNotBlank() || note.tags.isNotBlank()) {
                                         Row(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1282,8 +1345,153 @@ fun VerseStudyPanelContent(
                         SheetEmptyState(
                             icon = Icons.Rounded.EditNote,
                             title = "Nenhuma nota pessoal neste versículo",
-                            subtitle = "Toque em \"+ Nova nota\" acima para escrever suas observações de estudo ou pregacão."
+                            subtitle = "Toque em \"+ Nova nota\" acima para escrever suas observações de estudo ou pregação."
                         )
+                    }
+
+                    // Bidirectional Backlinks: "Onde citei este versículo" (Esboços & Outras Notas)
+                    val verseBacklinks = remember(verse.bookId, verse.chapter, verse.verse, allNotes, outlines) {
+                        StudyCrossLinkEngine.findBacklinksForVerse(
+                            bookId = verse.bookId,
+                            chapter = verse.chapter,
+                            verse = verse.verse,
+                            allNotes = allNotes,
+                            allOutlines = outlines
+                        )
+                    }
+                    if (!verseBacklinks.isEmpty) {
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("verse_backlinks_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Link,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Citado nos seus Estudos (${verseBacklinks.totalCount})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                verseBacklinks.citingOutlines.forEach { citingOutline ->
+                                    Surface(
+                                        onClick = { onOpenOutline?.invoke(citingOutline) },
+                                        enabled = onOpenOutline != null,
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("backlink_outline_${citingOutline.outline.id}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer
+                                            ) {
+                                                Text(
+                                                    text = "Esboço",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = citingOutline.outline.title,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (citingOutline.outline.baseReference.isNotBlank()) {
+                                                    Text(
+                                                        text = citingOutline.outline.baseReference,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                                contentDescription = "Abrir esboço ${citingOutline.outline.title}",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                verseBacklinks.citingNotes.forEach { citingNote ->
+                                    val noteBookName = booksById[citingNote.bookId]?.abbreviation ?: "L${citingNote.bookId}"
+                                    Surface(
+                                        onClick = { onJumpToPassage(citingNote.bookId, citingNote.chapter, citingNote.verse) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("backlink_note_${citingNote.id}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MaterialTheme.colorScheme.tertiaryContainer
+                                            ) {
+                                                Text(
+                                                    text = "$noteBookName ${citingNote.chapter}:${citingNote.verse}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = citingNote.title,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                                contentDescription = "Ir para nota em $noteBookName ${citingNote.chapter}:${citingNote.verse}",
+                                                tint = MaterialTheme.colorScheme.tertiary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

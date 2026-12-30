@@ -537,6 +537,51 @@ internal class LibraryAndExportCoordinator(
         )
     }
 
+    fun exportFullVaultBackupToUri(uri: Uri) {
+        scope.launch {
+            _isProcessingStudyPackage.value = true
+            try {
+                val outlines = repository.getAllOutlinesOnce()
+                val series = repository.getAllSermonSeriesOnce()
+                val notes = repository.getAllNotesOnce()
+                val highlights = repository.getAllHighlightsOnce()
+                val bookmarks = repository.getAllBookmarksOnce()
+                val schedule = repository.getAllPreachingScheduleOnce()
+                val readingDays = repository.getAllReadingPlanDaysOnce()
+                val completedChapters = repository.getAllCompletedChaptersOnce()
+
+                val pkg = CollaborativeStudyCodec.buildPackage(
+                    packageTitle = "Backup Completo Emet",
+                    authorName = "Meu Acervo Emet",
+                    revisionNote = "Backup completo do acervo de estudos, notas, esboços, favoritos, agenda e progresso de leitura.",
+                    outlines = outlines,
+                    notes = notes,
+                    highlights = highlights,
+                    seriesList = series,
+                    includeAllSeries = true,
+                    bookmarks = bookmarks,
+                    scheduleEntries = schedule,
+                    readingPlanDays = readingDays,
+                    completedChapters = completedChapters
+                )
+                if (pkg.totalItemCount == 0) {
+                    onShowMessage("Ainda não há estudos, notas, destaques ou progresso de leitura para fazer backup.")
+                    return@launch
+                }
+                val result = CollaborativeStudyCodec.writeJsonBackupToUri(application, uri, pkg)
+                result.onSuccess {
+                    onShowMessage(
+                        "Backup completo salvo (${outlines.size} esboços, ${notes.size} notas, ${highlights.size} destaques, ${bookmarks.size} favoritos)."
+                    )
+                }.onFailure { err ->
+                    onShowMessage(err.message ?: "Erro ao salvar o arquivo de backup completo.")
+                }
+            } finally {
+                _isProcessingStudyPackage.value = false
+            }
+        }
+    }
+
     fun exportStudyPackageToUri(uri: Uri, pkg: CollaborativeStudyPackage) {
         scope.launch {
             _isProcessingStudyPackage.value = true

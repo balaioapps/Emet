@@ -21,6 +21,7 @@ import com.example.domain.StrongCooccurrenceDisplayItem
 import com.example.domain.StrongFamilyCatalog
 import com.example.domain.StrongFilterEngine
 import com.example.domain.StrongImageInfo
+import com.example.domain.StudyCrossLinkEngine
 import com.example.domain.TheologicalAndTskCatalog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -522,49 +523,7 @@ internal class LexiconAndStrongCoordinator(
 
             val isCrossTestament = snapA.isHebrew != snapB.isHebrew
             val (coTotal, coItems) = if (!isCrossTestament && !snapA.code.equals(snapB.code, ignoreCase = true)) {
-                val (total, rawVerses) = repository.getStrongCooccurrences(snapA.code, snapB.code)
-                val booksMap = booksProvider().associateBy { it.id }
-                val primaryTransId = primaryTranslationIdProvider()
-                val transMap = translationsProvider().associateBy { it.id }
-                val enriched = withContext(Dispatchers.IO) {
-                    val transOrder = if (primaryTransId != EmetSeedCatalog.DEFAULT_TRANSLATION_ID) {
-                        listOf(primaryTransId, EmetSeedCatalog.DEFAULT_TRANSLATION_ID)
-                    } else {
-                        listOf(primaryTransId)
-                    }
-                    val chapterCache = HashMap<Pair<Int, Int>, Map<Int, BibleVerse>>()
-                    rawVerses.groupBy { it.bookId to it.chapter }.keys.forEach { (bId, ch) ->
-                        val rows = repository.getChapterAcrossTranslations(transOrder, bId, ch)
-                        val resolvedByVerse = HashMap<Int, BibleVerse>()
-                        for (row in rows) {
-                            val existing = resolvedByVerse[row.verse]
-                            if (existing == null || row.translationId == primaryTransId) {
-                                resolvedByVerse[row.verse] = row
-                            }
-                        }
-                        chapterCache[bId to ch] = resolvedByVerse
-                    }
-                    rawVerses.map { hit ->
-                        val verseObj = chapterCache[hit.bookId to hit.chapter]?.get(hit.verse)
-                        val bookName = booksMap[hit.bookId]?.name ?: "Livro ${hit.bookId}"
-                        val transShort = verseObj?.translationId?.let { transMap[it]?.shortName }
-                            ?: transMap[primaryTransId]?.shortName
-                            ?: "KJF"
-                        StrongCooccurrenceDisplayItem(
-                            bookId = hit.bookId,
-                            chapter = hit.chapter,
-                            verse = hit.verse,
-                            referenceLabel = "$bookName ${hit.chapter}:${hit.verse}",
-                            verseText = verseObj?.text?.trim().orEmpty(),
-                            translationShortName = transShort,
-                            originalTextA = hit.originalTextA.trim(),
-                            glossPtA = hit.glossPtA.trim(),
-                            originalTextB = hit.originalTextB.trim(),
-                            glossPtB = hit.glossPtB.trim()
-                        )
-                    }
-                }
-                total to enriched
+                loadEnrichedCooccurrences(snapA.code, snapB.code)
             } else {
                 0 to emptyList()
             }
@@ -746,6 +705,25 @@ internal class LexiconAndStrongCoordinator(
                 ReferenceTab.LEXICONS -> {
                     val trimmedQuery = st.query.trim()
                     val allStrong = allStrongEntriesProvider()
+                    val multiPair = StudyCrossLinkEngine.parseMultiStrongQuery(trimmedQuery)
+                    if (multiPair != null) {
+                        val (codeA, codeB) = multiPair
+                        val entryA = repository.getStrongByCode(codeA)
+                        val entryB = repository.getStrongByCode(codeB)
+                        val sameTestament = codeA.first().equals(codeB.first(), ignoreCase = true)
+                        val (coTotal, coItems) = if (sameTestament) {
+                            loadEnrichedCooccurrences(codeA, codeB)
+                        } else {
+                            0 to emptyList()
+                        }
+                        _lexiconState.value = _lexiconState.value.copy(
+                            strongResults = listOfNotNull(entryA, entryB),
+                            multiStrongPair = multiPair,
+                            multiStrongCooccurrenceTotal = coTotal,
+                            multiStrongCooccurrences = coItems
+                        )
+                        return@launch
+                    }
                     val dbResults = if (trimmedQuery.isBlank()) {
                         allStrong.ifEmpty { repository.searchStrong("") }
                     } else {
@@ -793,7 +771,12 @@ internal class LexiconAndStrongCoordinator(
                         onlyDetailed = st.onlyDetailed,
                         deduplicateCodes = st.deduplicateCodes
                     )
-                    _lexiconState.value = _lexiconState.value.copy(strongResults = filtered)
+                    _lexiconState.value = _lexiconState.value.copy(
+                        strongResults = filtered,
+                        multiStrongPair = null,
+                        multiStrongCooccurrenceTotal = 0,
+                        multiStrongCooccurrences = emptyList()
+                    )
 
                     val englishBatch = filtered
                         .asSequence()
@@ -838,6 +821,55 @@ internal class LexiconAndStrongCoordinator(
                 }
             }
         }
+    }
+
+    private suspend fun loadEnrichedCooccurrences(
+        codeA: String,
+        codeB: String
+    ): Pair<Int, List<StrongCooccurrenceDisplayItem>> {
+        val (total, rawVerses) = repository.getStrongCooccurrences(codeA, codeB)
+        val booksMap = booksProvider().associateBy { it.id }
+        val primaryTransId = primaryTranslationIdProvider()
+        val transMap = translationsProvider().associateBy { it.id }
+        val enriched = withContext(Dispatchers.IO) {
+            val transOrder = if (primaryTransId != EmetSeedCatalog.DEFAULT_TRANSLATION_ID) {
+                listOf(primaryTransId, EmetSeedCatalog.DEFAULT_TRANSLATION_ID)
+            } else {
+                listOf(primaryTransId)
+            }
+            val chapterCache = HashMap<Pair<Int, Int>, Map<Int, BibleVerse>>()
+            rawVerses.groupBy { it.bookId to it.chapter }.keys.forEach { (bId, ch) ->
+                val rows = repository.getChapterAcrossTranslations(transOrder, bId, ch)
+                val resolvedByVerse = HashMap<Int, BibleVerse>()
+                for (row in rows) {
+                    val existing = resolvedByVerse[row.verse]
+                    if (existing == null || row.translationId == primaryTransId) {
+                        resolvedByVerse[row.verse] = row
+                    }
+                }
+                chapterCache[bId to ch] = resolvedByVerse
+            }
+            rawVerses.map { hit ->
+                val verseObj = chapterCache[hit.bookId to hit.chapter]?.get(hit.verse)
+                val bookName = booksMap[hit.bookId]?.name ?: "Livro ${hit.bookId}"
+                val transShort = verseObj?.translationId?.let { transMap[it]?.shortName }
+                    ?: transMap[primaryTransId]?.shortName
+                    ?: "KJF"
+                StrongCooccurrenceDisplayItem(
+                    bookId = hit.bookId,
+                    chapter = hit.chapter,
+                    verse = hit.verse,
+                    referenceLabel = "$bookName ${hit.chapter}:${hit.verse}",
+                    verseText = verseObj?.text?.trim().orEmpty(),
+                    translationShortName = transShort,
+                    originalTextA = hit.originalTextA.trim(),
+                    glossPtA = hit.glossPtA.trim(),
+                    originalTextB = hit.originalTextB.trim(),
+                    glossPtB = hit.glossPtB.trim()
+                )
+            }
+        }
+        return total to enriched
     }
 
     private data class StrongMetrics(

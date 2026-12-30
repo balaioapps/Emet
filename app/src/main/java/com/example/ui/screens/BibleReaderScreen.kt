@@ -308,6 +308,8 @@ fun BibleReaderScreen(
     onToggleLuminaRemoteBar: () -> Unit = {},
     pendingVerseScroll: PendingVerseScroll? = null,
     onConsumePendingVerseScroll: (Long) -> Unit = {},
+    allNotes: List<VerseNote> = emptyList(),
+    onOpenOutline: ((OutlineWithTopics) -> Unit)? = null,
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -2023,6 +2025,9 @@ fun BibleReaderScreen(
                                     onProjectCrossRefToLumina = { refLabel ->
                                         onProjectReferenceToLumina(refLabel)
                                     },
+                                    allNotes = allNotes,
+                                    onInspectStrongCode = onInspectStrongCode,
+                                    onOpenOutline = onOpenOutline,
                                     onClosePanel = onDismissStudyVerse
                                 )
                             }
@@ -2290,6 +2295,17 @@ fun BibleReaderScreen(
                     },
                     onProjectCrossRefToLumina = { refLabel ->
                         onProjectReferenceToLumina(refLabel)
+                    },
+                    allNotes = allNotes,
+                    onInspectStrongCode = { code ->
+                        onDismissStudyVerse()
+                        onInspectStrongCode(code)
+                    },
+                    onOpenOutline = onOpenOutline?.let { openOutlineFn ->
+                        { outlineItem ->
+                            onDismissStudyVerse()
+                            openOutlineFn(outlineItem)
+                        }
                     },
                     onDismiss = onDismissStudyVerse
                 )

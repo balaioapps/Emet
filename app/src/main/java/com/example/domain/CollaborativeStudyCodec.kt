@@ -10,10 +10,14 @@ import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
+import com.example.data.model.ChapterReadProgress
 import com.example.data.model.OutlineTopic
 import com.example.data.model.OutlineWithTopics
+import com.example.data.model.PreachingScheduleEntry
+import com.example.data.model.ReadingPlanDay
 import com.example.data.model.SermonOutline
 import com.example.data.model.SermonSeries
+import com.example.data.model.VerseBookmark
 import com.example.data.model.VerseHighlight
 import com.example.data.model.VerseNote
 import com.example.data.model.makeVerseKey
@@ -96,6 +100,14 @@ data class PortableSeries(
     val accentTone: String = "PRIMARY" // PRIMARY, SECONDARY, TERTIARY
 )
 
+data class PortableDeliveryLog(
+    val churchOrEvent: String,
+    val cityOrContext: String = "",
+    val dateText: String = "",
+    val reflectionNotes: String = "",
+    val preachedAt: Long = System.currentTimeMillis()
+)
+
 data class PortableOutline(
     val title: String,
     val subtitle: String = "",
@@ -111,7 +123,8 @@ data class PortableOutline(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val topics: List<PortableOutlineTopic> = emptyList(),
-    val trayItems: List<PortableTrayItem> = emptyList()
+    val trayItems: List<PortableTrayItem> = emptyList(),
+    val deliveryLogs: List<PortableDeliveryLog> = emptyList()
 )
 
 data class PortableNote(
@@ -120,6 +133,7 @@ data class PortableNote(
     val verse: Int,
     val title: String,
     val contentRich: String,
+    val folder: String = "",
     val tags: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
@@ -131,6 +145,44 @@ data class PortableHighlight(
     val verse: Int,
     val themeId: String,
     val updatedAt: Long = System.currentTimeMillis()
+)
+
+data class PortableBookmark(
+    val bookId: Int,
+    val chapter: Int,
+    val verse: Int = 0,
+    val label: String = "",
+    val folder: String = "",
+    val tags: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class PortableScheduleEntry(
+    val outlineTitle: String = "",
+    val seriesTitle: String = "",
+    val plannedTitle: String = "",
+    val baseReference: String = "",
+    val churchOrEvent: String,
+    val cityOrContext: String = "",
+    val serviceType: String = "Culto Domingo",
+    val scheduledDateMillis: Long,
+    val timeLabel: String = "19:00",
+    val durationMinutes: Int = 90,
+    val notes: String = "",
+    val status: String = "SCHEDULED",
+    val completedAt: Long = 0L,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class PortableCompletedReadingDay(
+    val id: String,
+    val completedAt: Long = System.currentTimeMillis()
+)
+
+data class PortableChapterProgress(
+    val bookId: Int,
+    val chapter: Int,
+    val completedAt: Long = System.currentTimeMillis()
 )
 
 data class CollaborativeStudyPackage(
@@ -146,14 +198,19 @@ data class CollaborativeStudyPackage(
     val series: List<PortableSeries> = emptyList(),
     val outlines: List<PortableOutline> = emptyList(),
     val notes: List<PortableNote> = emptyList(),
-    val highlights: List<PortableHighlight> = emptyList()
+    val highlights: List<PortableHighlight> = emptyList(),
+    val bookmarks: List<PortableBookmark> = emptyList(),
+    val scheduleEntries: List<PortableScheduleEntry> = emptyList(),
+    val completedReadingDays: List<PortableCompletedReadingDay> = emptyList(),
+    val readChapters: List<PortableChapterProgress> = emptyList()
 ) {
     val totalItemCount: Int
-        get() = series.size + outlines.size + notes.size + highlights.size
+        get() = series.size + outlines.size + notes.size + highlights.size +
+            bookmarks.size + scheduleEntries.size + completedReadingDays.size + readChapters.size
 
     companion object {
         const val FORMAT_ID = "EMET_STUDY_PACKAGE"
-        const val CURRENT_SCHEMA_VERSION = 1
+        const val CURRENT_SCHEMA_VERSION = 2
     }
 }
 
@@ -166,7 +223,10 @@ data class StudyImportPreview(
     val matchingNotesCount: Int,
     val newNotesCount: Int,
     val matchingHighlightsCount: Int,
-    val newHighlightsCount: Int
+    val newHighlightsCount: Int,
+    val bookmarksCount: Int = 0,
+    val scheduleEntriesCount: Int = 0,
+    val readingProgressCount: Int = 0
 )
 
 data class StudyImportResult(
@@ -176,21 +236,27 @@ data class StudyImportResult(
     val notesAdded: Int = 0,
     val notesMergedOrUpdated: Int = 0,
     val highlightsAdded: Int = 0,
-    val highlightsUpdated: Int = 0
+    val highlightsUpdated: Int = 0,
+    val bookmarksAdded: Int = 0,
+    val scheduleEntriesAdded: Int = 0,
+    val readingProgressRestored: Int = 0
 ) {
     fun formatSummaryPt(): String {
         val parts = mutableListOf<String>()
-        if (seriesAdded > 0) parts += "$seriesAdded série(s) (aba Séries)"
+        if (seriesAdded > 0) parts += "$seriesAdded série(s)"
         if (outlinesAdded > 0) parts += "$outlinesAdded esboço(s) novo(s)"
         if (outlinesMergedOrUpdated > 0) parts += "$outlinesMergedOrUpdated esboço(s) atualizado(s)"
         if (notesAdded > 0) parts += "$notesAdded nota(s) nova(s)"
         if (notesMergedOrUpdated > 0) parts += "$notesMergedOrUpdated nota(s) mesclada(s)"
         if (highlightsAdded > 0) parts += "$highlightsAdded destaque(s) novo(s)"
         if (highlightsUpdated > 0) parts += "$highlightsUpdated destaque(s) atualizado(s)"
+        if (bookmarksAdded > 0) parts += "$bookmarksAdded favorito(s)"
+        if (scheduleEntriesAdded > 0) parts += "$scheduleEntriesAdded agenda(s) de pregação"
+        if (readingProgressRestored > 0) parts += "$readingProgressRestored progresso(s) de leitura"
         return if (parts.isEmpty()) {
             "Nenhum item novo precisou ser alterado."
         } else {
-            "Estudo importado: ${parts.joinToString(", ")}."
+            "Restaurado com sucesso: ${parts.joinToString(", ")}."
         }
     }
 }
@@ -211,7 +277,12 @@ object CollaborativeStudyCodec {
         highlights: List<VerseHighlight>,
         previousContributors: List<String> = emptyList(),
         revisionNumber: Int = 1,
-        seriesList: List<SermonSeries> = emptyList()
+        seriesList: List<SermonSeries> = emptyList(),
+        includeAllSeries: Boolean = false,
+        bookmarks: List<VerseBookmark> = emptyList(),
+        scheduleEntries: List<PreachingScheduleEntry> = emptyList(),
+        readingPlanDays: List<ReadingPlanDay> = emptyList(),
+        completedChapters: List<ChapterReadProgress> = emptyList()
     ): CollaborativeStudyPackage {
         val cleanAuthor = authorName.trim().ifBlank { "Estudante Emet" }
         val contributors = (previousContributors + cleanAuthor)
@@ -220,9 +291,11 @@ object CollaborativeStudyCodec {
             .distinct()
 
         val seriesById = seriesList.associateBy { it.id }
-        val referencedSeriesIds = outlines.mapNotNull { it.outline.seriesId }.toSet()
+        val outlineById = outlines.associateBy { it.outline.id }
+        val referencedSeriesIds = outlines.mapNotNull { it.outline.seriesId }.toSet() +
+            scheduleEntries.mapNotNull { it.seriesId }.toSet()
         val portableSeries = seriesList
-            .filter { it.id in referencedSeriesIds }
+            .filter { includeAllSeries || it.id in referencedSeriesIds }
             .map { s ->
                 PortableSeries(
                     key = "series_${s.id}",
@@ -284,6 +357,15 @@ object CollaborativeStudyCodec {
                             strongCode = tr.strongCode,
                             isInserted = tr.isInserted
                         )
+                    },
+                    deliveryLogs = item.sortedDeliveryLogs.map { log ->
+                        PortableDeliveryLog(
+                            churchOrEvent = log.churchOrEvent,
+                            cityOrContext = log.cityOrContext,
+                            dateText = log.dateText,
+                            reflectionNotes = log.reflectionNotes,
+                            preachedAt = log.preachedAt
+                        )
                     }
                 )
             },
@@ -294,6 +376,7 @@ object CollaborativeStudyCodec {
                     verse = n.verse,
                     title = n.title,
                     contentRich = n.contentRich,
+                    folder = n.folder,
                     tags = n.tags,
                     createdAt = n.createdAt,
                     updatedAt = n.updatedAt
@@ -306,6 +389,50 @@ object CollaborativeStudyCodec {
                     verse = h.verse,
                     themeId = h.themeId,
                     updatedAt = h.updatedAt
+                )
+            },
+            bookmarks = bookmarks.map { bm ->
+                PortableBookmark(
+                    bookId = bm.bookId,
+                    chapter = bm.chapter,
+                    verse = bm.verse,
+                    label = bm.label,
+                    folder = bm.folder,
+                    tags = bm.tags,
+                    createdAt = bm.createdAt
+                )
+            },
+            scheduleEntries = scheduleEntries.map { entry ->
+                PortableScheduleEntry(
+                    outlineTitle = entry.outlineId?.let { outlineById[it]?.outline?.title }.orEmpty(),
+                    seriesTitle = entry.seriesId?.let { seriesById[it]?.title }.orEmpty(),
+                    plannedTitle = entry.plannedTitle,
+                    baseReference = entry.baseReference,
+                    churchOrEvent = entry.churchOrEvent,
+                    cityOrContext = entry.cityOrContext,
+                    serviceType = entry.serviceType,
+                    scheduledDateMillis = entry.scheduledDateMillis,
+                    timeLabel = entry.timeLabel,
+                    durationMinutes = entry.durationMinutes,
+                    notes = entry.notes,
+                    status = entry.status,
+                    completedAt = entry.completedAt,
+                    createdAt = entry.createdAt
+                )
+            },
+            completedReadingDays = readingPlanDays
+                .filter { it.isCompleted }
+                .map { day ->
+                    PortableCompletedReadingDay(
+                        id = day.id,
+                        completedAt = day.completedAt
+                    )
+                },
+            readChapters = completedChapters.map { ch ->
+                PortableChapterProgress(
+                    bookId = ch.bookId,
+                    chapter = ch.chapter,
+                    completedAt = ch.completedAt
                 )
             }
         )
@@ -404,6 +531,18 @@ object CollaborativeStudyCodec {
                         }
                     )
                 }
+                val logsArr = JSONArray()
+                o.deliveryLogs.forEach { log ->
+                    logsArr.put(
+                        JSONObject().apply {
+                            put("churchOrEvent", log.churchOrEvent)
+                            put("cityOrContext", log.cityOrContext)
+                            put("dateText", log.dateText)
+                            put("reflectionNotes", log.reflectionNotes)
+                            put("preachedAt", log.preachedAt)
+                        }
+                    )
+                }
                 outlinesArr.put(
                     JSONObject().apply {
                         put("title", o.title)
@@ -421,6 +560,7 @@ object CollaborativeStudyCodec {
                         put("updatedAt", o.updatedAt)
                         put("topics", topicsArr)
                         put("trayItems", trayArr)
+                        if (logsArr.length() > 0) put("deliveryLogs", logsArr)
                     }
                 )
             }
@@ -435,6 +575,7 @@ object CollaborativeStudyCodec {
                         put("verse", n.verse)
                         put("title", n.title)
                         put("contentRich", n.contentRich)
+                        if (n.folder.isNotBlank()) put("folder", n.folder)
                         put("tags", n.tags)
                         put("createdAt", n.createdAt)
                         put("updatedAt", n.updatedAt)
@@ -456,6 +597,76 @@ object CollaborativeStudyCodec {
                 )
             }
             put("highlights", highlightsArr)
+
+            if (pkg.bookmarks.isNotEmpty()) {
+                val bmArr = JSONArray()
+                pkg.bookmarks.forEach { bm ->
+                    bmArr.put(
+                        JSONObject().apply {
+                            put("bookId", bm.bookId)
+                            put("chapter", bm.chapter)
+                            put("verse", bm.verse)
+                            put("label", bm.label)
+                            if (bm.folder.isNotBlank()) put("folder", bm.folder)
+                            if (bm.tags.isNotBlank()) put("tags", bm.tags)
+                            put("createdAt", bm.createdAt)
+                        }
+                    )
+                }
+                put("bookmarks", bmArr)
+            }
+
+            if (pkg.scheduleEntries.isNotEmpty()) {
+                val schedArr = JSONArray()
+                pkg.scheduleEntries.forEach { s ->
+                    schedArr.put(
+                        JSONObject().apply {
+                            if (s.outlineTitle.isNotBlank()) put("outlineTitle", s.outlineTitle)
+                            if (s.seriesTitle.isNotBlank()) put("seriesTitle", s.seriesTitle)
+                            put("plannedTitle", s.plannedTitle)
+                            put("baseReference", s.baseReference)
+                            put("churchOrEvent", s.churchOrEvent)
+                            put("cityOrContext", s.cityOrContext)
+                            put("serviceType", s.serviceType)
+                            put("scheduledDateMillis", s.scheduledDateMillis)
+                            put("timeLabel", s.timeLabel)
+                            put("durationMinutes", s.durationMinutes)
+                            put("notes", s.notes)
+                            put("status", s.status)
+                            put("completedAt", s.completedAt)
+                            put("createdAt", s.createdAt)
+                        }
+                    )
+                }
+                put("scheduleEntries", schedArr)
+            }
+
+            if (pkg.completedReadingDays.isNotEmpty()) {
+                val daysArr = JSONArray()
+                pkg.completedReadingDays.forEach { d ->
+                    daysArr.put(
+                        JSONObject().apply {
+                            put("id", d.id)
+                            put("completedAt", d.completedAt)
+                        }
+                    )
+                }
+                put("completedReadingDays", daysArr)
+            }
+
+            if (pkg.readChapters.isNotEmpty()) {
+                val chapArr = JSONArray()
+                pkg.readChapters.forEach { c ->
+                    chapArr.put(
+                        JSONObject().apply {
+                            put("bookId", c.bookId)
+                            put("chapter", c.chapter)
+                            put("completedAt", c.completedAt)
+                        }
+                    )
+                }
+                put("readChapters", chapArr)
+            }
         }
         return root.toString(2)
     }
@@ -553,6 +764,25 @@ object CollaborativeStudyCodec {
                         }
                     }
                 }
+                val deliveryLogs = mutableListOf<PortableDeliveryLog>()
+                val logsArr = obj.optJSONArray("deliveryLogs")
+                if (logsArr != null) {
+                    for (j in 0 until logsArr.length()) {
+                        val lObj = logsArr.optJSONObject(j) ?: continue
+                        val church = lObj.optString("churchOrEvent", "").trim()
+                        if (church.isNotBlank()) {
+                            deliveryLogs.add(
+                                PortableDeliveryLog(
+                                    churchOrEvent = church,
+                                    cityOrContext = lObj.optString("cityOrContext", ""),
+                                    dateText = lObj.optString("dateText", ""),
+                                    reflectionNotes = lObj.optString("reflectionNotes", ""),
+                                    preachedAt = lObj.optLong("preachedAt", System.currentTimeMillis())
+                                )
+                            )
+                        }
+                    }
+                }
                 outlines.add(
                     PortableOutline(
                         title = obj.optString("title", ""),
@@ -569,7 +799,8 @@ object CollaborativeStudyCodec {
                         createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
                         updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
                         topics = topics.sortedBy { it.orderIndex },
-                        trayItems = trayItems
+                        trayItems = trayItems,
+                        deliveryLogs = deliveryLogs
                     )
                 )
             }
@@ -591,6 +822,7 @@ object CollaborativeStudyCodec {
                             verse = verse,
                             title = obj.optString("title", ""),
                             contentRich = obj.optString("contentRich", ""),
+                            folder = obj.optString("folder", ""),
                             tags = obj.optString("tags", ""),
                             createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
                             updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
@@ -623,6 +855,95 @@ object CollaborativeStudyCodec {
             }
         }
 
+        val bookmarks = mutableListOf<PortableBookmark>()
+        val bmArr = root.optJSONArray("bookmarks")
+        if (bmArr != null) {
+            for (i in 0 until bmArr.length()) {
+                val obj = bmArr.optJSONObject(i) ?: continue
+                val bookId = obj.optInt("bookId", 0)
+                val chapter = obj.optInt("chapter", 0)
+                if (bookId in 1..66 && chapter > 0) {
+                    bookmarks.add(
+                        PortableBookmark(
+                            bookId = bookId,
+                            chapter = chapter,
+                            verse = obj.optInt("verse", 0).coerceAtLeast(0),
+                            label = obj.optString("label", ""),
+                            folder = obj.optString("folder", ""),
+                            tags = obj.optString("tags", ""),
+                            createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+        }
+
+        val scheduleEntries = mutableListOf<PortableScheduleEntry>()
+        val schedArr = root.optJSONArray("scheduleEntries")
+        if (schedArr != null) {
+            for (i in 0 until schedArr.length()) {
+                val obj = schedArr.optJSONObject(i) ?: continue
+                val church = obj.optString("churchOrEvent", "").trim()
+                val scheduledDate = obj.optLong("scheduledDateMillis", 0L)
+                if (church.isNotBlank() && scheduledDate > 0L) {
+                    scheduleEntries.add(
+                        PortableScheduleEntry(
+                            outlineTitle = obj.optString("outlineTitle", ""),
+                            seriesTitle = obj.optString("seriesTitle", ""),
+                            plannedTitle = obj.optString("plannedTitle", ""),
+                            baseReference = obj.optString("baseReference", ""),
+                            churchOrEvent = church,
+                            cityOrContext = obj.optString("cityOrContext", ""),
+                            serviceType = obj.optString("serviceType", "Culto Domingo"),
+                            scheduledDateMillis = scheduledDate,
+                            timeLabel = obj.optString("timeLabel", "19:00"),
+                            durationMinutes = obj.optInt("durationMinutes", 90).coerceIn(15, 360),
+                            notes = obj.optString("notes", ""),
+                            status = obj.optString("status", "SCHEDULED"),
+                            completedAt = obj.optLong("completedAt", 0L),
+                            createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+        }
+
+        val completedReadingDays = mutableListOf<PortableCompletedReadingDay>()
+        val daysArr = root.optJSONArray("completedReadingDays")
+        if (daysArr != null) {
+            for (i in 0 until daysArr.length()) {
+                val obj = daysArr.optJSONObject(i) ?: continue
+                val id = obj.optString("id", "").trim()
+                if (id.isNotBlank()) {
+                    completedReadingDays.add(
+                        PortableCompletedReadingDay(
+                            id = id,
+                            completedAt = obj.optLong("completedAt", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+        }
+
+        val readChapters = mutableListOf<PortableChapterProgress>()
+        val chapArr = root.optJSONArray("readChapters")
+        if (chapArr != null) {
+            for (i in 0 until chapArr.length()) {
+                val obj = chapArr.optJSONObject(i) ?: continue
+                val bookId = obj.optInt("bookId", 0)
+                val chapter = obj.optInt("chapter", 0)
+                if (bookId in 1..66 && chapter > 0) {
+                    readChapters.add(
+                        PortableChapterProgress(
+                            bookId = bookId,
+                            chapter = chapter,
+                            completedAt = obj.optLong("completedAt", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+        }
+
         val author = root.optString("authorName", "Colaborador").ifBlank { "Colaborador" }
         val resolvedContributors = if (contributors.isEmpty()) listOf(author) else contributors
 
@@ -639,9 +960,13 @@ object CollaborativeStudyCodec {
             series = seriesList,
             outlines = outlines,
             notes = notes,
-            highlights = highlights
+            highlights = highlights,
+            bookmarks = bookmarks,
+            scheduleEntries = scheduleEntries,
+            completedReadingDays = completedReadingDays,
+            readChapters = readChapters
         )
-        require(pkg.totalItemCount > 0) { "O pacote de estudo não contém esboços, notas ou destaques." }
+        require(pkg.totalItemCount > 0) { "O arquivo selecionado não contém esboços, notas, destaques ou registros de backup." }
         pkg
     }
 
@@ -673,7 +998,10 @@ object CollaborativeStudyCodec {
             matchingNotesCount = matchingNotes,
             newNotesCount = pkg.notes.size - matchingNotes,
             matchingHighlightsCount = matchingHighlights,
-            newHighlightsCount = pkg.highlights.size - matchingHighlights
+            newHighlightsCount = pkg.highlights.size - matchingHighlights,
+            bookmarksCount = pkg.bookmarks.size,
+            scheduleEntriesCount = pkg.scheduleEntries.size,
+            readingProgressCount = pkg.completedReadingDays.size + pkg.readChapters.size
         )
     }
 
@@ -696,6 +1024,11 @@ object CollaborativeStudyCodec {
             .take(40)
             .ifBlank { "estudo_emet" }
         return "${slug}_emet_estudo.pdf"
+    }
+
+    fun suggestVaultBackupFileName(nowMillis: Long = System.currentTimeMillis()): String {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date(nowMillis))
+        return "emet_backup_completo_$stamp.json"
     }
 
     /**
@@ -1211,6 +1544,20 @@ object CollaborativeStudyCodec {
         }
     }
 
+    suspend fun writeJsonBackupToUri(
+        context: Context,
+        uri: Uri,
+        pkg: CollaborativeStudyPackage
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val jsonBytes = encodeToJson(pkg).toByteArray(Charsets.UTF_8)
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                out.write(jsonBytes)
+                out.flush()
+            } ?: error("Não foi possível abrir o destino do arquivo de backup JSON.")
+        }
+    }
+
     private const val MAX_STUDY_FILE_BYTES = 16 * 1024 * 1024 // 16 MB safety ceiling
 
     private fun readBoundedBytes(context: Context, uri: Uri): ByteArray {
@@ -1257,7 +1604,7 @@ object CollaborativeStudyCodec {
             val bytes = readBoundedBytes(context, uri)
             val fileName = resolveDisplayName(context, uri)
             val extractedJson = extractJsonFromBytes(bytes)
-                ?: error("Este arquivo PDF não contém dados de estudo colaborativo do Emet.")
+                ?: error("Este arquivo não contém um backup JSON ou estudo colaborativo do Emet.")
             val parsed = decodeFromJson(extractedJson).getOrThrow()
             fileName to parsed
         }
