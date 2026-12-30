@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -452,6 +453,7 @@ private fun HomeEditorialSectionDivider(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HomeEditorialHeader(
     userName: String,
@@ -697,13 +699,11 @@ private fun HomeEditorialHeader(
                 }
             }
 
-            // Compact Home-only Sanctuary Pulse strip
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+            // Compact Home-only Sanctuary Pulse strip (wraps cleanly so no chip ever clips at the edge)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 HomePulsePill(
                     icon = Icons.Rounded.LocalFireDepartment,
@@ -1135,33 +1135,38 @@ private fun HomeDailyDevotionalCard(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = accentContainer
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = accentContainer
                         ) {
-                            Icon(
-                                imageVector = if (isEvening) Icons.Rounded.NightsStay else Icons.Rounded.WbSunny,
-                                contentDescription = null,
-                                tint = onAccentContainer,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = if (isEvening) "VIGÍLIA DA NOITE · SPURGEON" else "MANHÃ · SPURGEON",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.6.sp,
-                                color = onAccentContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isEvening) Icons.Rounded.NightsStay else Icons.Rounded.WbSunny,
+                                    contentDescription = null,
+                                    tint = onAccentContainer,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (isEvening) "VIGÍLIA · SPURGEON" else "MANHÃ · SPURGEON",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.5.sp,
+                                    color = onAccentContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
 
@@ -1176,6 +1181,8 @@ private fun HomeDailyDevotionalCard(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = accentColor,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }

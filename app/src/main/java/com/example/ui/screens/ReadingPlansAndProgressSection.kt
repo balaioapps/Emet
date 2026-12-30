@@ -207,10 +207,13 @@ fun LazyListScope.readingPlansAndProgressItems(
 ) {
     val activePlanMeta = ReadingPlanCatalog.plans.firstOrNull { it.id == activePlanId }
         ?: ReadingPlanCatalog.plans.first()
+    val activePlanDays = planDays
+        .filter { it.planId == activePlanMeta.id }
+        .sortedBy { it.dayNumber }
     val completedChaptersSet = completedChapters.map { it.bookId to it.chapter }.toSet()
-    val completedDaysCount = planDays.count { it.isCompleted }
-    val planFraction = if (planDays.isNotEmpty()) completedDaysCount.toFloat() / planDays.size else 0f
-    val nextPendingDay = planDays.firstOrNull { !it.isCompleted }
+    val completedDaysCount = activePlanDays.count { it.isCompleted }
+    val planFraction = if (activePlanDays.isNotEmpty()) completedDaysCount.toFloat() / activePlanDays.size else 0f
+    val nextPendingDay = activePlanDays.firstOrNull { !it.isCompleted }
     val streakDays = ReadingPlanCatalog.computeReadingStreakDays(completedChapters, planDays)
 
     val totalReadCount = completedChaptersSet.size
@@ -358,20 +361,36 @@ fun LazyListScope.readingPlansAndProgressItems(
                         modifier = Modifier.padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "META DIÁRIA DE LEITURA",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "Recorde: ${visualStats.bestStreakDays} dia(s)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                             Text(
-                                text = "META DIÁRIA DE LEITURA",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
-                            Text(
-                                text = "${visualStats.chaptersReadToday}/${visualStats.dailyGoalChapters} capítulos hoje · Recorde: ${visualStats.bestStreakDays} dia(s)",
-                                style = MaterialTheme.typography.labelSmall,
+                                text = "${visualStats.chaptersReadToday}/${visualStats.dailyGoalChapters} capítulos hoje",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
@@ -965,7 +984,7 @@ fun LazyListScope.readingPlansAndProgressItems(
                 )
                 val paceSuffix = activePlanMeta.dailyPaceLabel.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
                 Text(
-                    text = "$completedDaysCount de ${planDays.size} dias concluídos (${(planFraction * 100f).roundToInt()}%) · ${activePlanMeta.totalChapters} capítulos$paceSuffix",
+                    text = "$completedDaysCount de ${activePlanDays.size} dias concluídos (${(planFraction * 100f).roundToInt()}%) · ${activePlanMeta.totalChapters} capítulos$paceSuffix",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -1025,14 +1044,14 @@ fun LazyListScope.readingPlansAndProgressItems(
                             }
                         }
                     }
-                } else if (planDays.isNotEmpty()) {
+                } else if (activePlanDays.isNotEmpty()) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Parabéns! Você concluiu todos os ${planDays.size} dias deste plano de leitura.",
+                            text = "Parabéns! Você concluiu todos os ${activePlanDays.size} dias deste plano de leitura.",
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -1046,31 +1065,40 @@ fun LazyListScope.readingPlansAndProgressItems(
 
     // 5. Plan Days Checklist Filter + Paginated List
     item(key = "plan_days_filter") {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+        val pendingDaysCount = activePlanDays.count { !it.isCompleted }
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            listOf(
-                "PENDING" to "Pendentes (${planDays.count { !it.isCompleted }})",
-                "DONE" to "Concluídos ($completedDaysCount)",
-                "ALL" to "Todos (${planDays.size})"
-            ).forEach { (id, label) ->
+            items(
+                listOf(
+                    "PENDING" to "Pendentes ($pendingDaysCount)",
+                    "DONE" to "Concluídos ($completedDaysCount)",
+                    "ALL" to "Todos (${activePlanDays.size})"
+                )
+            ) { (id, label) ->
                 FilterChip(
                     selected = dayFilter == id,
                     onClick = { onChangeDayFilter(id) },
-                    label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                    label = {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 )
             }
         }
     }
 
     val filteredDays = when (dayFilter) {
-        "PENDING" -> planDays.filter { !it.isCompleted }
-        "DONE" -> planDays.filter { it.isCompleted }
-        else -> planDays
+        "PENDING" -> activePlanDays.filter { !it.isCompleted }
+        "DONE" -> activePlanDays.filter { it.isCompleted }
+        else -> activePlanDays
     }
     val visibleDays = filteredDays.take(visibleDayLimit)
 

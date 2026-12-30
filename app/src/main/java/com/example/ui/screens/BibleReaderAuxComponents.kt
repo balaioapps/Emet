@@ -227,6 +227,8 @@ internal fun ParallelVerseCard(
     secondaryLabel: String,
     primaryIsRtl: Boolean,
     secondaryIsRtl: Boolean,
+    primaryTransliteration: String? = null,
+    secondaryTransliteration: String? = null,
     fontSizeSp: Float,
     fontFamily: FontFamily = EditorialSerifFamily,
     lineHeightMultiplier: Float = 1.54f,
@@ -278,6 +280,7 @@ internal fun ParallelVerseCard(
                         ParallelColumn(
                             badge = primaryHeader,
                             text = verse.text,
+                            transliteration = primaryTransliteration,
                             fontSizeSp = if (primaryIsRtl) fontSizeSp + 2f else fontSizeSp,
                             fontFamily = fontFamily,
                             lineHeightMultiplier = lineHeightMultiplier,
@@ -289,6 +292,7 @@ internal fun ParallelVerseCard(
                         ParallelColumn(
                             badge = secondaryLabel,
                             text = secondaryVerse?.text ?: "Sem texto paralelo nesta versão.",
+                            transliteration = secondaryTransliteration,
                             fontSizeSp = if (secondaryIsRtl) fontSizeSp + 2f else fontSizeSp,
                             fontFamily = fontFamily,
                             lineHeightMultiplier = lineHeightMultiplier,
@@ -303,6 +307,7 @@ internal fun ParallelVerseCard(
                         ParallelColumn(
                             badge = primaryHeader,
                             text = verse.text,
+                            transliteration = primaryTransliteration,
                             fontSizeSp = if (primaryIsRtl) fontSizeSp + 2f else fontSizeSp,
                             fontFamily = fontFamily,
                             lineHeightMultiplier = lineHeightMultiplier,
@@ -315,6 +320,7 @@ internal fun ParallelVerseCard(
                         ParallelColumn(
                             badge = secondaryLabel,
                             text = secondaryVerse?.text ?: "Sem texto paralelo nesta versão.",
+                            transliteration = secondaryTransliteration,
                             fontSizeSp = if (secondaryIsRtl) fontSizeSp + 2f else fontSizeSp - 1f,
                             fontFamily = fontFamily,
                             lineHeightMultiplier = lineHeightMultiplier,
@@ -347,6 +353,7 @@ internal fun ParallelColumn(
     textAlign: TextAlign = TextAlign.Start,
     isRtl: Boolean,
     accent: Color,
+    transliteration: String? = null,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier) {
@@ -366,6 +373,26 @@ internal fun ParallelColumn(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.fillMaxWidth()
             )
+        }
+        if (!transliteration.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "TRANSLITERAÇÃO (PRONÚNCIA)",
+                style = MaterialTheme.typography.labelSmall,
+                color = accent.copy(alpha = 0.85f)
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Text(
+                    text = transliteration,
+                    fontFamily = fontFamily,
+                    fontSize = (fontSizeSp - 2.5f).coerceIn(13.5f, 18.5f).sp,
+                    lineHeight = ((fontSizeSp - 2.5f).coerceIn(13.5f, 18.5f) * 1.46f).sp,
+                    fontStyle = FontStyle.Italic,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }

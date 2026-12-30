@@ -163,8 +163,16 @@ object RichTextEngine {
         primaryAccent: Color,
         secondaryAccent: Color,
         highlightBg: Color,
-        defaultTextColor: Color
+        defaultTextColor: Color,
+        inheritedStyle: SpanStyle = SpanStyle(color = defaultTextColor),
+        depth: Int = 0
     ) {
+        if (depth >= 3) {
+            val start = length
+            append(line)
+            addStyle(inheritedStyle, start, length)
+            return
+        }
         val pattern = Regex("""(\*\*.*?\*\*|__.*?__|==.*?==|`.*?`|\*[^*\n]+?\*)""")
         var cursor = 0
         for (match in pattern.findAll(line)) {
@@ -172,53 +180,82 @@ object RichTextEngine {
                 val plainText = line.substring(cursor, match.range.first)
                 val start = length
                 append(plainText)
-                addStyle(SpanStyle(color = defaultTextColor), start, length)
+                addStyle(inheritedStyle, start, length)
             }
             val token = match.value
-            val start = length
             when {
-                token.startsWith("**") && token.endsWith("**") -> {
-                    append(token.substring(2, token.length - 2))
-                    addStyle(SpanStyle(fontWeight = FontWeight.Bold, color = defaultTextColor), start, length)
-                }
-                token.startsWith("__") && token.endsWith("__") -> {
-                    append(token.substring(2, token.length - 2))
-                    addStyle(SpanStyle(textDecoration = TextDecoration.Underline, color = defaultTextColor), start, length)
-                }
-                token.startsWith("==") && token.endsWith("==") -> {
-                    append(token.substring(2, token.length - 2))
-                    addStyle(
-                        SpanStyle(
-                            background = highlightBg,
-                            color = primaryAccent,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        start,
-                        length
+                token.startsWith("**") && token.endsWith("**") && token.length > 4 -> {
+                    appendInlineTokens(
+                        line = token.substring(2, token.length - 2),
+                        primaryAccent = primaryAccent,
+                        secondaryAccent = secondaryAccent,
+                        highlightBg = highlightBg,
+                        defaultTextColor = defaultTextColor,
+                        inheritedStyle = inheritedStyle.merge(SpanStyle(fontWeight = FontWeight.Bold)),
+                        depth = depth + 1
                     )
                 }
-                token.startsWith("`") && token.endsWith("`") -> {
+                token.startsWith("__") && token.endsWith("__") && token.length > 4 -> {
+                    appendInlineTokens(
+                        line = token.substring(2, token.length - 2),
+                        primaryAccent = primaryAccent,
+                        secondaryAccent = secondaryAccent,
+                        highlightBg = highlightBg,
+                        defaultTextColor = defaultTextColor,
+                        inheritedStyle = inheritedStyle.merge(SpanStyle(textDecoration = TextDecoration.Underline)),
+                        depth = depth + 1
+                    )
+                }
+                token.startsWith("==") && token.endsWith("==") && token.length > 4 -> {
+                    appendInlineTokens(
+                        line = token.substring(2, token.length - 2),
+                        primaryAccent = primaryAccent,
+                        secondaryAccent = secondaryAccent,
+                        highlightBg = highlightBg,
+                        defaultTextColor = defaultTextColor,
+                        inheritedStyle = inheritedStyle.merge(
+                            SpanStyle(
+                                background = highlightBg,
+                                color = primaryAccent,
+                                fontWeight = FontWeight.Bold
+                            )
+                        ),
+                        depth = depth + 1
+                    )
+                }
+                token.startsWith("`") && token.endsWith("`") && token.length > 2 -> {
                     val inner = token.substring(1, token.length - 1)
+                    val start = length
                     append(" $inner ")
                     addStyle(
-                        SpanStyle(
-                            fontFamily = ScholarMonoFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            color = secondaryAccent,
-                            background = Color(0xFF16312C),
-                            fontSize = 12.sp
+                        inheritedStyle.merge(
+                            SpanStyle(
+                                fontFamily = ScholarMonoFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                color = secondaryAccent,
+                                background = Color(0xFF16312C),
+                                fontSize = 12.sp
+                            )
                         ),
                         start,
                         length
                     )
                 }
-                token.startsWith("*") && token.endsWith("*") -> {
-                    append(token.substring(1, token.length - 1))
-                    addStyle(SpanStyle(fontStyle = FontStyle.Italic, color = defaultTextColor), start, length)
+                token.startsWith("*") && token.endsWith("*") && token.length > 2 -> {
+                    appendInlineTokens(
+                        line = token.substring(1, token.length - 1),
+                        primaryAccent = primaryAccent,
+                        secondaryAccent = secondaryAccent,
+                        highlightBg = highlightBg,
+                        defaultTextColor = defaultTextColor,
+                        inheritedStyle = inheritedStyle.merge(SpanStyle(fontStyle = FontStyle.Italic)),
+                        depth = depth + 1
+                    )
                 }
                 else -> {
+                    val start = length
                     append(token)
-                    addStyle(SpanStyle(color = defaultTextColor), start, length)
+                    addStyle(inheritedStyle, start, length)
                 }
             }
             cursor = match.range.last + 1
@@ -227,7 +264,7 @@ object RichTextEngine {
             val plainText = line.substring(cursor)
             val start = length
             append(plainText)
-            addStyle(SpanStyle(color = defaultTextColor), start, length)
+            addStyle(inheritedStyle, start, length)
         }
     }
 
@@ -244,6 +281,31 @@ object RichTextEngine {
         strongBgColor: Int = AndroidColor.parseColor("#E6F4F1")
     ): CharSequence {
         val builder = SpannableStringBuilder()
+        appendSpannableTokens(
+            builder = builder,
+            line = line,
+            highlightBgColor = highlightBgColor,
+            highlightTextColor = highlightTextColor,
+            strongTextColor = strongTextColor,
+            strongBgColor = strongBgColor,
+            depth = 0
+        )
+        return builder
+    }
+
+    private fun appendSpannableTokens(
+        builder: SpannableStringBuilder,
+        line: String,
+        highlightBgColor: Int,
+        highlightTextColor: Int,
+        strongTextColor: Int,
+        strongBgColor: Int,
+        depth: Int
+    ) {
+        if (depth >= 3) {
+            builder.append(line)
+            return
+        }
         val pattern = Regex("""(\*\*.*?\*\*|__.*?__|==.*?==|`.*?`|\*[^*\n]+?\*)""")
         var cursor = 0
         for (match in pattern.findAll(line)) {
@@ -253,21 +315,21 @@ object RichTextEngine {
             val token = match.value
             val start = builder.length
             when {
-                token.startsWith("**") && token.endsWith("**") -> {
-                    builder.append(token.substring(2, token.length - 2))
+                token.startsWith("**") && token.endsWith("**") && token.length > 4 -> {
+                    appendSpannableTokens(builder, token.substring(2, token.length - 2), highlightBgColor, highlightTextColor, strongTextColor, strongBgColor, depth + 1)
                     builder.setSpan(StyleSpan(Typeface.BOLD), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
-                token.startsWith("__") && token.endsWith("__") -> {
-                    builder.append(token.substring(2, token.length - 2))
+                token.startsWith("__") && token.endsWith("__") && token.length > 4 -> {
+                    appendSpannableTokens(builder, token.substring(2, token.length - 2), highlightBgColor, highlightTextColor, strongTextColor, strongBgColor, depth + 1)
                     builder.setSpan(UnderlineSpan(), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
-                token.startsWith("==") && token.endsWith("==") -> {
-                    builder.append(token.substring(2, token.length - 2))
+                token.startsWith("==") && token.endsWith("==") && token.length > 4 -> {
+                    appendSpannableTokens(builder, token.substring(2, token.length - 2), highlightBgColor, highlightTextColor, strongTextColor, strongBgColor, depth + 1)
                     builder.setSpan(BackgroundColorSpan(highlightBgColor), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     builder.setSpan(ForegroundColorSpan(highlightTextColor), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     builder.setSpan(StyleSpan(Typeface.BOLD), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
-                token.startsWith("`") && token.endsWith("`") -> {
+                token.startsWith("`") && token.endsWith("`") && token.length > 2 -> {
                     val inner = token.substring(1, token.length - 1)
                     builder.append(" $inner ")
                     builder.setSpan(TypefaceSpan("monospace"), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -275,8 +337,8 @@ object RichTextEngine {
                     builder.setSpan(BackgroundColorSpan(strongBgColor), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     builder.setSpan(StyleSpan(Typeface.BOLD), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
-                token.startsWith("*") && token.endsWith("*") -> {
-                    builder.append(token.substring(1, token.length - 1))
+                token.startsWith("*") && token.endsWith("*") && token.length > 2 -> {
+                    appendSpannableTokens(builder, token.substring(1, token.length - 1), highlightBgColor, highlightTextColor, strongTextColor, strongBgColor, depth + 1)
                     builder.setSpan(StyleSpan(Typeface.ITALIC), start, builder.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
                 else -> builder.append(token)
@@ -286,7 +348,6 @@ object RichTextEngine {
         if (cursor < line.length) {
             builder.append(line.substring(cursor))
         }
-        return builder
     }
 
     fun stripMarkupForPlainText(raw: String): String {

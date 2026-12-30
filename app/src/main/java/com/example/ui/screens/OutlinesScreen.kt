@@ -393,7 +393,7 @@ fun OutlinesListScreen(
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(
@@ -404,11 +404,17 @@ fun OutlinesListScreen(
                                     text = "Estúdio de Esboços",
                                     style = MaterialTheme.typography.headlineSmall,
                                     fontFamily = EditorialSerifFamily,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = when (activeHubTab) {
-                                        OutlinesHubTab.OUTLINES -> "${standaloneOutlines.size} esboço(s) · salvo automaticamente"
+                                        OutlinesHubTab.OUTLINES -> if (outlines.size > standaloneOutlines.size) {
+                                            "${standaloneOutlines.size} avulso(s) · ${outlines.size} no total"
+                                        } else {
+                                            "${outlines.size} esboço(s) · salvo automaticamente"
+                                        }
                                         OutlinesHubTab.SERIES -> "${seriesList.size} série(s) de mensagens"
                                         OutlinesHubTab.SCHEDULE -> "$upcomingScheduleCount compromisso(s) agendado(s)"
                                     },

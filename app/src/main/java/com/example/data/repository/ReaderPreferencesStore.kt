@@ -43,7 +43,7 @@ internal class ReaderPreferencesStore(private val context: Context) {
         val ACTIVE_READING_PLAN_ID = stringPreferencesKey("active_reading_plan_id")
         val INTERLINEAR_COMPACT_MODE = booleanPreferencesKey("interlinear_compact_mode")
         val INTERLINEAR_GRAMMAR_COLORS = booleanPreferencesKey("interlinear_grammar_colors")
-        val INTERLINEAR_SHOW_TRANSLIT = booleanPreferencesKey("interlinear_show_translit")
+        val INTERLINEAR_SHOW_TRANSLIT = booleanPreferencesKey("interlinear_show_translit_v2")
         val INTERLINEAR_SHOW_MORPH_TAGS = booleanPreferencesKey("interlinear_show_morph_tags")
         val DAILY_REMINDER_ENABLED = booleanPreferencesKey("daily_reminder_enabled")
         val DAILY_REMINDER_HOUR = intPreferencesKey("daily_reminder_hour")

@@ -100,6 +100,11 @@ import com.example.ui.theme.EditorialSerifFamily
 import com.example.ui.viewmodel.LibraryDownloadUiState
 import com.example.ui.viewmodel.LuminaConnectionStatus
 import com.example.ui.viewmodel.LuminaUiState
+import java.text.NumberFormat
+import java.util.Locale
+
+private fun formatPtBrCount(value: Int): String =
+    NumberFormat.getIntegerInstance(Locale("pt", "BR")).format(value)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -223,10 +228,10 @@ fun NotebookAndBasesScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "${stats.translationCount} versões · ${stats.verseCount} versículos · ${stats.strongEntryCount} léxicos · ${stats.commentaryCount} comentários",
+                                text = "${formatPtBrCount(stats.translationCount)} versões · ${formatPtBrCount(stats.verseCount)} versículos · ${formatPtBrCount(stats.strongEntryCount)} léxicos · ${formatPtBrCount(stats.commentaryCount)} comentários",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -801,7 +806,7 @@ fun NotebookAndBasesScreen(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .padding(vertical = 4.dp),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                                     verticalAlignment = Alignment.CenterVertically
                                                 ) {
                                                     Column(modifier = Modifier.weight(1f)) {
@@ -821,9 +826,11 @@ fun NotebookAndBasesScreen(
                                                         )
                                                     ) {
                                                         Text(
-                                                            text = if (trans.verseCount > 0) "Abrir (${trans.verseCount} v.)" else "Abrir",
+                                                            text = if (trans.verseCount > 0) "Abrir (${formatPtBrCount(trans.verseCount)} v.)" else "Abrir",
                                                             style = MaterialTheme.typography.labelSmall,
                                                             color = MaterialTheme.colorScheme.secondary,
+                                                            maxLines = 1,
+                                                            softWrap = false,
                                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                                         )
                                                     }
@@ -1315,16 +1322,17 @@ private fun CompactNotebookExportStrip(
             color = MaterialTheme.colorScheme.surfaceContainer,
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 42.dp)
+                .heightIn(min = 48.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1332,19 +1340,23 @@ private fun CompactNotebookExportStrip(
                         Icons.Rounded.PictureAsPdf,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = "Exportar PDF ou Compartilhar Pacote de Estudos",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Text(
                     text = if (expanded) "Ocultar ▴" else "Abrir ▾",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }

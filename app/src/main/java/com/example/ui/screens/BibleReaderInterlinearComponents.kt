@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -256,7 +257,7 @@ internal fun InterlinearQuickControlBar(
                 )
                 Text(
                     text = if (compactMode) {
-                        "Toque na palavra original para abrir o Strong · Blocos e filtros no modo Completo"
+                        "Toque na palavra original ou transliterada para abrir o Strong · Cartões no modo Completo"
                     } else {
                         "Toque na palavra para ver detalhes"
                     },
@@ -271,8 +272,7 @@ internal fun InterlinearQuickControlBar(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 FilterChip(
-                    selected = grammarColorsEnabled && !compactMode,
-                    enabled = !compactMode,
+                    selected = grammarColorsEnabled,
                     onClick = onToggleGrammarColors,
                     label = { Text("Cores Gramaticais", style = MaterialTheme.typography.labelSmall) },
                     leadingIcon = {
@@ -291,8 +291,7 @@ internal fun InterlinearQuickControlBar(
                 )
 
                 FilterChip(
-                    selected = showTransliteration && !compactMode,
-                    enabled = !compactMode,
+                    selected = showTransliteration,
                     onClick = onToggleTransliteration,
                     label = { Text("Transliteração", style = MaterialTheme.typography.labelSmall) },
                     leadingIcon = {
@@ -671,35 +670,16 @@ internal fun InterlinearVerseCard(
                                 )
                             }
 
-                            val direction = if (isHebrew) LayoutDirection.Rtl else LayoutDirection.Ltr
-                            CompositionLocalProvider(LocalLayoutDirection provides direction) {
-                                FlowRow(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    words.forEach { word ->
-                                        val strongClean = word.strongCode.trim()
-                                        val isMatch = !activeRepetitionCode.isNullOrBlank() &&
-                                            strongClean.equals(activeRepetitionCode, ignoreCase = true)
-                                        val freq = chapterWordFrequencyByCode[strongClean] ?: 0
-
-                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                            InterlinearWordTile(
-                                                word = word,
-                                                isHebrew = isHebrew,
-                                                compactMode = false,
-                                                grammarColorsEnabled = grammarColorsEnabled,
-                                                showTranslit = showTranslit,
-                                                showMorphTags = showMorphTags,
-                                                isRepetitionMatch = isMatch,
-                                                repetitionCount = freq,
-                                                onClick = { onClickWord(word) }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                            InterlinearWordGrid(
+                                words = words,
+                                isHebrew = isHebrew,
+                                grammarColorsEnabled = grammarColorsEnabled,
+                                showTranslit = showTranslit,
+                                showMorphTags = showMorphTags,
+                                activeRepetitionCode = activeRepetitionCode,
+                                chapterWordFrequencyByCode = chapterWordFrequencyByCode,
+                                onClickWord = onClickWord
+                            )
                         }
                     }
                 }
@@ -794,33 +774,16 @@ internal fun InterlinearPsalmSuperscriptionCard(
                 )
             } else {
                 Spacer(modifier = Modifier.height(8.dp))
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        words.forEach { word ->
-                            val strongClean = word.strongCode.trim()
-                            val isMatch = !activeRepetitionCode.isNullOrBlank() &&
-                                strongClean.equals(activeRepetitionCode, ignoreCase = true)
-                            val freq = chapterWordFrequencyByCode[strongClean] ?: 0
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                InterlinearWordTile(
-                                    word = word,
-                                    isHebrew = true,
-                                    compactMode = false,
-                                    grammarColorsEnabled = grammarColorsEnabled,
-                                    showTranslit = showTranslit,
-                                    showMorphTags = showMorphTags,
-                                    isRepetitionMatch = isMatch,
-                                    repetitionCount = freq,
-                                    onClick = { onClickWord(word) }
-                                )
-                            }
-                        }
-                    }
-                }
+                InterlinearWordGrid(
+                    words = words,
+                    isHebrew = true,
+                    grammarColorsEnabled = grammarColorsEnabled,
+                    showTranslit = showTranslit,
+                    showMorphTags = showMorphTags,
+                    activeRepetitionCode = activeRepetitionCode,
+                    chapterWordFrequencyByCode = chapterWordFrequencyByCode,
+                    onClickWord = onClickWord
+                )
             }
         }
     }
@@ -931,8 +894,8 @@ private fun InterlinearCompactComparisonBody(
     } else {
         (originalFontSize * lineHeightMultiplier.coerceAtLeast(1.48f))
     }
-    val translitFontSize = (fontSizeSp - 2f).coerceIn(12.5f, 18f)
-    val translitLineHeight = translitFontSize * 1.45f
+    val translitFontSize = (fontSizeSp - 1.5f).coerceIn(13.5f, 19f)
+    val translitLineHeight = translitFontSize * 1.48f
     val glossFontSize = (fontSizeSp - 1f).coerceAtLeast(14f)
     val glossLineHeight = glossFontSize * lineHeightMultiplier.coerceAtLeast(1.48f)
     val translationFontSize = (fontSizeSp - 0.5f).coerceAtLeast(14.5f)
@@ -979,7 +942,7 @@ private fun InterlinearCompactComparisonBody(
                 activeRepetitionCode = activeRepetitionCode,
                 primaryColor = primaryColor,
                 primaryContainer = primaryContainer,
-                defaultColor = onSurfaceVariant,
+                defaultColor = onSurface.copy(alpha = 0.86f),
                 defaultFontStyle = FontStyle.Italic,
                 onClickWord = onClickWord
             )
@@ -1053,18 +1016,19 @@ private fun InterlinearCompactComparisonBody(
             if (translitAnnotated != null) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "TRANSLITERAÇÃO",
+                    text = "TRANSLITERAÇÃO (PRONÚNCIA)",
                     style = MaterialTheme.typography.labelSmall,
-                    color = onSurfaceVariant.copy(alpha = 0.8f)
+                    fontWeight = FontWeight.SemiBold,
+                    color = primaryColor.copy(alpha = 0.85f)
                 )
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Text(
                         text = translitAnnotated,
                         fontFamily = fontFamily,
                         fontSize = translitFontSize.sp,
                         lineHeight = translitLineHeight.sp,
-                        color = onSurfaceVariant,
+                        color = onSurface.copy(alpha = 0.86f),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("interlinear_compact_translit_$verseNumber")
@@ -1140,6 +1104,75 @@ private fun InterlinearCompactComparisonBody(
 }
 
 @Composable
+private fun InterlinearWordGrid(
+    words: List<InterlinearWord>,
+    isHebrew: Boolean,
+    grammarColorsEnabled: Boolean,
+    showTranslit: Boolean,
+    showMorphTags: Boolean,
+    activeRepetitionCode: String?,
+    chapterWordFrequencyByCode: Map<String, Int>,
+    onClickWord: (InterlinearWord) -> Unit
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val columns = if (maxWidth >= 460.dp) {
+            ((maxWidth + 8.dp) / 146.dp).toInt().coerceIn(3, 6)
+        } else {
+            2
+        }
+        val rows = remember(words, columns) { words.chunked(columns) }
+        val direction = if (isHebrew) LayoutDirection.Rtl else LayoutDirection.Ltr
+
+        CompositionLocalProvider(LocalLayoutDirection provides direction) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                rows.forEach { rowWords ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowWords.forEach { word ->
+                            val strongClean = word.strongCode.trim()
+                            val isMatch = !activeRepetitionCode.isNullOrBlank() &&
+                                strongClean.equals(activeRepetitionCode, ignoreCase = true)
+                            val freq = chapterWordFrequencyByCode[strongClean] ?: 0
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            ) {
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    InterlinearWordTile(
+                                        word = word,
+                                        isHebrew = isHebrew,
+                                        compactMode = false,
+                                        grammarColorsEnabled = grammarColorsEnabled,
+                                        showTranslit = showTranslit,
+                                        showMorphTags = showMorphTags,
+                                        isRepetitionMatch = isMatch,
+                                        repetitionCount = freq,
+                                        onClick = { onClickWord(word) },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                        }
+                        repeat(columns - rowWords.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun InterlinearWordTile(
     word: InterlinearWord,
     isHebrew: Boolean,
@@ -1149,7 +1182,8 @@ internal fun InterlinearWordTile(
     showMorphTags: Boolean = true,
     isRepetitionMatch: Boolean = false,
     repetitionCount: Int = 0,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier.widthIn(min = if (compactMode) 60.dp else 72.dp, max = 152.dp)
 ) {
     val category = remember(word.morphCode) { InterlinearGrammarColors.resolveCategory(word.morphCode) }
     val visualTheme = InterlinearGrammarColors.resolveStyle(
@@ -1167,11 +1201,12 @@ internal fun InterlinearWordTile(
             width = if (isRepetitionMatch) 2.dp else if (grammarColorsEnabled && category != GrammarCategory.OTHER) 1.2.dp else 1.dp,
             color = visualTheme.borderColor
         ),
-        modifier = Modifier
-            .widthIn(min = if (compactMode) 60.dp else 72.dp, max = 152.dp)
-            .testTag("interlinear_word_${word.strongCode}_${word.wordOrder}")
+        modifier = modifier.testTag("interlinear_word_${word.strongCode}_${word.wordOrder}")
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             if (isRepetitionMatch || (grammarColorsEnabled && category != GrammarCategory.OTHER)) {
                 Box(
                     modifier = Modifier
@@ -1184,10 +1219,12 @@ internal fun InterlinearWordTile(
                 )
             }
             Column(
-                modifier = Modifier.padding(
-                    horizontal = if (compactMode) 8.dp else 10.dp,
-                    vertical = if (compactMode) 6.dp else 8.dp
-                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        horizontal = if (compactMode) 8.dp else 10.dp,
+                        vertical = if (compactMode) 6.dp else 8.dp
+                    ),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(

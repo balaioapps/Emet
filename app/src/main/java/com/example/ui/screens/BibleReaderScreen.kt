@@ -116,6 +116,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -439,6 +440,10 @@ fun BibleReaderScreen(
         state.translations.firstOrNull { it.id == effectiveSecondaryId }
     }
     val primaryIsRtl = primaryTrans?.language == "he"
+    val isPrimaryOriginal = effectivePrimaryId == EmetSeedCatalog.WLC_ID ||
+        effectivePrimaryId == EmetSeedCatalog.SBLGNT_ID
+    val isSecondaryOriginal = effectiveSecondaryId == EmetSeedCatalog.WLC_ID ||
+        effectiveSecondaryId == EmetSeedCatalog.SBLGNT_ID
 
     val isSelectionActive = multiSelectMode || selectedVerseNums.isNotEmpty()
     val selectedVerses = remember(state.primaryVerses, selectedVerseNums) {
@@ -518,55 +523,64 @@ fun BibleReaderScreen(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                // Unified Passage Capsule (< | Book Ch v | >)
+                                // Unified Passage Capsule (< | Book Ch v | > on wide screens; clean spacious [Book Ch v] on phones)
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                    modifier = Modifier.weight(1f, fill = false)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Surface(
-                                            onClick = { onNavigateAdjacentChapter(false) },
-                                            shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp),
-                                            color = Color.Transparent,
-                                            modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag("prev_chapter_top_button")
-                                        ) {
-                                            Box(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
-                                                contentAlignment = Alignment.Center
+                                        if (isSplitScreen) {
+                                            Surface(
+                                                onClick = { onNavigateAdjacentChapter(false) },
+                                                shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp),
+                                                color = Color.Transparent,
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("prev_chapter_top_button")
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                                                    contentDescription = "Capítulo anterior",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
+                                                Box(
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 9.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                                        contentDescription = "Capítulo anterior",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
                                             }
-                                        }
 
-                                        VerticalDivider(
-                                            modifier = Modifier.height(20.dp),
-                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                                        )
+                                            VerticalDivider(
+                                                modifier = Modifier.height(20.dp),
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                            )
+                                        }
 
                                         Surface(
                                             onClick = { showBookPicker = true },
+                                            shape = if (isSplitScreen) RoundedCornerShape(0.dp) else RoundedCornerShape(14.dp),
                                             color = Color.Transparent,
                                             modifier = Modifier
+                                                .weight(1f, fill = false)
                                                 .heightIn(min = 48.dp)
                                                 .testTag("passage_selector_button")
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                                modifier = Modifier.padding(
+                                                    horizontal = if (isSplitScreen) 8.dp else 12.dp,
+                                                    vertical = 9.dp
+                                                ),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
                                                 Text(
                                                     text = "${currentBook?.name ?: "João"} ${state.preferences.chapter}",
@@ -574,46 +588,51 @@ fun BibleReaderScreen(
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = MaterialTheme.colorScheme.onSurface,
                                                     maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
                                                 )
                                                 Icon(
                                                     imageVector = Icons.Rounded.KeyboardArrowDown,
                                                     contentDescription = "Selecionar livro, capítulo e versículo",
                                                     tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(17.dp)
+                                                    modifier = Modifier.size(16.dp)
                                                 )
                                             }
                                         }
 
-                                        VerticalDivider(
-                                            modifier = Modifier.height(20.dp),
-                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                                        )
+                                        if (isSplitScreen) {
+                                            VerticalDivider(
+                                                modifier = Modifier.height(20.dp),
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                            )
 
-                                        Surface(
-                                            onClick = { onNavigateAdjacentChapter(true) },
-                                            shape = RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp),
-                                            color = Color.Transparent,
-                                            modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag("next_chapter_top_button")
-                                        ) {
-                                            Box(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
-                                                contentAlignment = Alignment.Center
+                                            Surface(
+                                                onClick = { onNavigateAdjacentChapter(true) },
+                                                shape = RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp),
+                                                color = Color.Transparent,
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("next_chapter_top_button")
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                                    contentDescription = "Próximo capítulo",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
+                                                Box(
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 9.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                                        contentDescription = "Próximo capítulo",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
 
-                                // Primary Bible version switcher pill
+                                // Primary Bible version switcher pill (compact acronym on phones so passage capsule never clips)
+                                val compactTransLabel = primaryTrans?.id?.uppercase() ?: "KJF"
                                 Surface(
                                     onClick = { showTranslationPicker = true },
                                     shape = RoundedCornerShape(12.dp),
@@ -623,23 +642,27 @@ fun BibleReaderScreen(
                                         .testTag("translation_selector_button")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                        modifier = Modifier.padding(
+                                            horizontal = if (isSplitScreen) 10.dp else 7.dp,
+                                            vertical = 9.dp
+                                        ),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Text(
-                                            text = primaryTrans?.shortName ?: "King James Fiel",
+                                            text = if (isSplitScreen) (primaryTrans?.shortName ?: "King James Fiel") else compactTransLabel,
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                                             maxLines = 1,
+                                            softWrap = false,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Icon(
                                             imageVector = Icons.Rounded.KeyboardArrowDown,
                                             contentDescription = "Trocar versão da Bíblia",
                                             tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(15.dp)
+                                            modifier = Modifier.size(14.dp)
                                         )
                                     }
                                 }
@@ -745,21 +768,16 @@ fun BibleReaderScreen(
                                             tint = if (isSelectionActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                } else {
+                                } else if (luminaState.isOnline) {
+                                    // On phones, show inline Cast indicator only during an active Lumina session (always accessible via overflow menu)
                                     IconButton(
                                         onClick = onOpenLuminaConnect,
                                         modifier = Modifier.testTag("reader_lumina_connect_button")
                                     ) {
                                         Icon(
-                                            imageVector = if (luminaState.isOnline) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
-                                            contentDescription = "Conectar ao Lumina Worship",
-                                            tint = when (luminaState.connectionStatus) {
-                                                LuminaConnectionStatus.ONLINE -> MaterialTheme.colorScheme.primary
-                                                LuminaConnectionStatus.AWAITING_AUTHORIZATION -> MaterialTheme.colorScheme.tertiary
-                                                LuminaConnectionStatus.OFFLINE,
-                                                LuminaConnectionStatus.PAIRING_REJECTED -> MaterialTheme.colorScheme.error
-                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                            }
+                                            imageVector = Icons.Rounded.CastConnected,
+                                            contentDescription = "Lumina Worship conectado",
+                                            tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
                                 }
@@ -1088,7 +1106,8 @@ fun BibleReaderScreen(
                                 state.preferences.readerLayoutStyle == ReaderLayoutStyle.CLEAN_VERSES
                             val isInlineProseMode = mode == ReadingMode.READING &&
                                 state.preferences.readerLayoutStyle == ReaderLayoutStyle.CONTINUOUS_PROSE &&
-                                !isSelectionActive
+                                !isSelectionActive &&
+                                !isPrimaryOriginal
                             var inlineProseLayout by remember(branchBookId, branchChapter, isInlineProseMode) {
                                 mutableStateOf<Triple<Pair<Int, Int>, AnnotatedString, TextLayoutResult>?>(null)
                             }
@@ -1406,12 +1425,23 @@ fun BibleReaderScreen(
                                             toggleVerseSelection(verse.verse)
                                         }
 
+                                        val verseTransliteration = remember(interlinear, isPrimaryOriginal, isSecondaryOriginal, mode) {
+                                            if (interlinear.isNotEmpty() && (isPrimaryOriginal || (mode == ReadingMode.PARALLEL && isSecondaryOriginal))) {
+                                                InterlinearCompactTextBuilder.build(interlinear)
+                                                    .transliterationSequence
+                                                    .takeIf { it.isNotBlank() }
+                                            } else {
+                                                null
+                                            }
+                                        }
+
                                         when (mode) {
                                             ReadingMode.READING -> {
                                                 if (isCleanReadingMode) {
                                                     CleanReadingVerseRow(
                                                         verse = verse,
                                                         isRtl = primaryIsRtl,
+                                                        transliteration = if (isPrimaryOriginal) verseTransliteration else null,
                                                         fontSizeSp = state.preferences.fontSizeSp,
                                                         fontFamily = readerFontFamily,
                                                         lineHeightMultiplier = readerLineMultiplier,
@@ -1435,6 +1465,7 @@ fun BibleReaderScreen(
                                                     ReadingVerseCard(
                                                         verse = verse,
                                                         isRtl = primaryIsRtl,
+                                                        transliteration = if (isPrimaryOriginal) verseTransliteration else null,
                                                         fontSizeSp = state.preferences.fontSizeSp,
                                                         fontFamily = readerFontFamily,
                                                         lineHeightMultiplier = readerLineMultiplier,
@@ -1457,8 +1488,6 @@ fun BibleReaderScreen(
                                                 }
                                             }
                                             ReadingMode.INTERLINEAR -> {
-                                                val isPrimaryOriginal = effectivePrimaryId == EmetSeedCatalog.WLC_ID ||
-                                                    effectivePrimaryId == EmetSeedCatalog.SBLGNT_ID
                                                 val compactTranslationLabel = when {
                                                     isPrimaryOriginal -> null
                                                     effectivePrimaryId == "KJA" -> "KJA"
@@ -1508,6 +1537,8 @@ fun BibleReaderScreen(
                                                     secondaryLabel = secondaryTrans?.shortName ?: "Original",
                                                     primaryIsRtl = primaryIsRtl,
                                                     secondaryIsRtl = secondaryTrans?.language == "he",
+                                                    primaryTransliteration = if (isPrimaryOriginal) verseTransliteration else null,
+                                                    secondaryTransliteration = if (isSecondaryOriginal) verseTransliteration else null,
                                                     fontSizeSp = state.preferences.fontSizeSp,
                                                     fontFamily = readerFontFamily,
                                                     lineHeightMultiplier = readerLineMultiplier,
@@ -3092,6 +3123,7 @@ private fun ChapterHeaderBanner(
 private fun CleanReadingVerseRow(
     verse: BibleVerse,
     isRtl: Boolean,
+    transliteration: String? = null,
     fontSizeSp: Float,
     fontFamily: FontFamily,
     lineHeightMultiplier: Float,
@@ -3187,6 +3219,20 @@ private fun CleanReadingVerseRow(
                     color = MaterialTheme.colorScheme.onBackground,
                     modifier = Modifier.fillMaxWidth()
                 )
+            }
+            if (!transliteration.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(5.dp))
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(
+                        text = transliteration,
+                        fontFamily = fontFamily,
+                        fontSize = (fontSizeSp - 2.5f).coerceIn(13.5f, 18.5f).sp,
+                        lineHeight = ((fontSizeSp - 2.5f).coerceIn(13.5f, 18.5f) * 1.46f).sp,
+                        fontStyle = FontStyle.Italic,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
             if (showStudyChips) {
                 Spacer(modifier = Modifier.height(6.dp))
@@ -3342,6 +3388,7 @@ private fun InlineContinuousProseBlock(
 private fun ReadingVerseCard(
     verse: BibleVerse,
     isRtl: Boolean,
+    transliteration: String? = null,
     fontSizeSp: Float,
     fontFamily: FontFamily = EditorialSerifFamily,
     lineHeightMultiplier: Float = 1.54f,
@@ -3429,6 +3476,27 @@ private fun ReadingVerseCard(
                         textAlign = if (isRtl) TextAlign.Start else textAlign,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            if (!transliteration.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "TRANSLITERAÇÃO (PRONÚNCIA)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(
+                        text = transliteration,
+                        fontFamily = fontFamily,
+                        fontSize = (fontSizeSp - 2.5f).coerceIn(13.5f, 18.5f).sp,
+                        lineHeight = ((fontSizeSp - 2.5f).coerceIn(13.5f, 18.5f) * 1.46f).sp,
+                        fontStyle = FontStyle.Italic,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }

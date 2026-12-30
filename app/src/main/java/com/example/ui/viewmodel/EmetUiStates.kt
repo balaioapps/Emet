@@ -38,8 +38,8 @@ enum class EmetNavTab(val label: String) {
 
 enum class ReferenceTab(val label: String) {
     VERSES("Versículos"),
-    LEXICONS("Dicionário Strong"),
-    THEOLOGICAL_DICTIONARY("Temas Teológicos")
+    LEXICONS("Strong"),
+    THEOLOGICAL_DICTIONARY("Temas")
 }
 
 enum class OutlinesHubTab(val label: String) {

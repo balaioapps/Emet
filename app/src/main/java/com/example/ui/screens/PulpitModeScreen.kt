@@ -390,17 +390,14 @@ fun PulpitModeScreen(
             // Pulpit Control & Smart Traffic-Light Timer Bar
             Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, tonalElevation = 4.dp) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+                    if (session.isCompactHeader) {
+                        // Compact Focus Mode: single spacious row with Back, Timer, Play/Pause, Expand
                         Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            modifier = Modifier.weight(1f)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             IconButton(
                                 onClick = ::requestClosePulpit,
@@ -408,102 +405,56 @@ fun PulpitModeScreen(
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Sair do Modo Púlpito")
                             }
-                            Column(
+                            Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable { onToggleCountdownMode() }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                                    .testTag("pulpit_timer_toggle_mode")
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    .testTag("pulpit_timer_toggle_mode"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = if (session.showRemainingCountdown) "RESTANTE" else "PÚLPITO",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    if (sections.isNotEmpty()) {
-                                        Text(
-                                            text = "$completedCount/${sections.size} pontos",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    if (remainingSectionsCount > 0 && !isOvertime && remainingSeconds > 0) {
-                                        val minsPerPoint = (remainingSeconds / 60f) / remainingSectionsCount.toFloat()
-                                        val isTightPace = minsPerPoint < 3f && elapsedSeconds > 0
-                                        val paceLabel = if (minsPerPoint < 1f) {
-                                            "<1m/pt"
-                                        } else {
-                                            "~${minsPerPoint.toInt().coerceAtLeast(1)}m/pt"
-                                        }
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = if (isTightPace) {
-                                                MaterialTheme.colorScheme.errorContainer
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceContainerHigh
-                                            },
-                                            modifier = Modifier.testTag("pulpit_pace_badge")
-                                        ) {
-                                            Text(
-                                                text = paceLabel,
-                                                fontFamily = ScholarMonoFamily,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = if (isTightPace) FontWeight.Bold else FontWeight.Medium,
-                                                color = if (isTightPace) {
-                                                    MaterialTheme.colorScheme.error
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                },
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                            )
-                                        }
-                                    }
-                                    if (isNearEnd) {
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = MaterialTheme.colorScheme.primaryContainer
-                                        ) {
-                                            Text(
-                                                text = "5 min",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                            )
-                                        }
-                                    } else if (isOvertime) {
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = MaterialTheme.colorScheme.errorContainer,
-                                            modifier = Modifier.alpha(overtimeAlpha)
-                                        ) {
-                                            Text(
-                                                text = "+${formatTime(elapsedSeconds - targetSeconds)}",
-                                                fontFamily = ScholarMonoFamily,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                            )
-                                        }
-                                    }
-                                }
                                 Text(
                                     text = timerDisplayText,
                                     fontFamily = ScholarMonoFamily,
-                                    fontSize = 18.sp,
+                                    fontSize = 17.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = timerColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
                                         .alpha(if (isOvertime) overtimeAlpha else 1f)
                                         .testTag("pulpit_timer_text")
                                 )
+                                if (sections.isNotEmpty()) {
+                                    Text(
+                                        text = "$completedCount/${sections.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                if (isOvertime) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.errorContainer,
+                                        modifier = Modifier.alpha(overtimeAlpha)
+                                    ) {
+                                        Text(
+                                            text = "+${formatTime(elapsedSeconds - targetSeconds)}",
+                                            fontFamily = ScholarMonoFamily,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
                             }
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(
                                 onClick = onToggleTimer,
                                 modifier = Modifier.testTag("pulpit_timer_toggle")
@@ -514,17 +465,102 @@ fun PulpitModeScreen(
                                     tint = timerColor
                                 )
                             }
-                            if (!session.isCompactHeader) {
+                            IconButton(
+                                onClick = { onToggleCompactHeader() },
+                                modifier = Modifier.testTag("pulpit_compact_header_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Expandir controles do púlpito",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else {
+                        // Row 1: Navigation, Pulpit status/pace badges, and display actions
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 4.dp, end = 4.dp, top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
                                 IconButton(
-                                    onClick = onResetTimer,
-                                    modifier = Modifier.testTag("pulpit_timer_reset")
+                                    onClick = ::requestClosePulpit,
+                                    modifier = Modifier.testTag("pulpit_back_button")
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.Refresh,
-                                        contentDescription = "Zerar cronômetro",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Sair do Modo Púlpito")
                                 }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = if (session.showRemainingCountdown) "RESTANTE" else "PÚLPITO",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (sections.isNotEmpty()) {
+                                            Text(
+                                                text = "$completedCount/${sections.size} pts",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                        if (remainingSectionsCount > 0 && !isOvertime && remainingSeconds > 0) {
+                                            val minsPerPoint = (remainingSeconds / 60f) / remainingSectionsCount.toFloat()
+                                            val isTightPace = minsPerPoint < 3f && elapsedSeconds > 0
+                                            val paceLabel = if (minsPerPoint < 1f) {
+                                                "<1m/pt"
+                                            } else {
+                                                "~${minsPerPoint.toInt().coerceAtLeast(1)}m/pt"
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = if (isTightPace) {
+                                                    MaterialTheme.colorScheme.errorContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                                },
+                                                modifier = Modifier.testTag("pulpit_pace_badge")
+                                            ) {
+                                                Text(
+                                                    text = paceLabel,
+                                                    fontFamily = ScholarMonoFamily,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = if (isTightPace) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (isTightPace) {
+                                                        MaterialTheme.colorScheme.error
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
                                     onClick = { showControlsDrawer = !showControlsDrawer },
                                     modifier = Modifier.testTag("pulpit_font_toggle")
@@ -561,19 +597,115 @@ fun PulpitModeScreen(
                                         tint = if (session.amoledOverride) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                                IconButton(
+                                    onClick = {
+                                        showControlsDrawer = false
+                                        onToggleCompactHeader()
+                                    },
+                                    modifier = Modifier.testTag("pulpit_compact_header_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                                        contentDescription = "Recolher barra (Modo Foco)",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
-                            IconButton(
-                                onClick = {
-                                    if (!session.isCompactHeader) showControlsDrawer = false
-                                    onToggleCompactHeader()
-                                },
-                                modifier = Modifier.testTag("pulpit_compact_header_toggle")
+                        }
+
+                        // Row 2: Dedicated full-width Timer Pill so 00:00 / 45:00 never wraps
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Icon(
-                                    imageVector = if (session.isCompactHeader) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
-                                    contentDescription = if (session.isCompactHeader) "Expandir controles do púlpito" else "Recolher barra (Modo Foco)",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onToggleCountdownMode() }
+                                        .padding(vertical = 8.dp)
+                                        .testTag("pulpit_timer_toggle_mode"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = timerDisplayText,
+                                        fontFamily = ScholarMonoFamily,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = timerColor,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .alpha(if (isOvertime) overtimeAlpha else 1f)
+                                            .testTag("pulpit_timer_text")
+                                    )
+                                    if (isNearEnd) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer
+                                        ) {
+                                            Text(
+                                                text = "5 min",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    } else if (isOvertime) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.errorContainer,
+                                            modifier = Modifier.alpha(overtimeAlpha)
+                                        ) {
+                                            Text(
+                                                text = "+${formatTime(elapsedSeconds - targetSeconds)}",
+                                                fontFamily = ScholarMonoFamily,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.error,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = onToggleTimer,
+                                        modifier = Modifier.testTag("pulpit_timer_toggle")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (session.timerRunning) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            contentDescription = if (session.timerRunning) "Pausar cronômetro" else "Iniciar cronômetro",
+                                            tint = timerColor
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = onResetTimer,
+                                        modifier = Modifier.testTag("pulpit_timer_reset")
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Refresh,
+                                            contentDescription = "Zerar cronômetro",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -733,7 +865,8 @@ fun PulpitModeScreen(
                         LazyRow(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                .padding(vertical = 6.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
