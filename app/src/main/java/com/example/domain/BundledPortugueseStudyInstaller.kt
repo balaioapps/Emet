@@ -55,7 +55,7 @@ object BundledPortugueseStudyInstaller {
     private const val PREFS_NAME = "emet_bundled_pt_studies_prefs"
     private const val KEY_INSTALLED_VERSION = "bundled_pt_studies_version"
     private const val KEY_WIPED_FOR_VERSION = "wiped_for_version"
-    private const val KEY_COMPLETED_INTERLINEAR_BOOKS = "completed_interlinear_books_v16"
+    private const val KEY_COMPLETED_INTERLINEAR_BOOKS = "completed_interlinear_books_v18"
     private const val KEY_COMPLETED_BUNDLED_BIBLES = "completed_bundled_bibles_v2"
     private const val KEY_AQUIFER_NOTES_VERSION = "aquifer_study_notes_version"
     private const val KEY_PATRISTIC_NOTES_VERSION = "patristic_catena_notes_version"
@@ -64,10 +64,10 @@ object BundledPortugueseStudyInstaller {
     private const val KEY_INTERLINEAR_CLEAN_VERSION = "bundled_interlinear_clean_version"
     private const val CURRENT_BUNDLED_VERSION = 10
     private const val CURRENT_AQUIFER_NOTES_VERSION = 4
-    private const val CURRENT_PATRISTIC_NOTES_VERSION = 1
+    private const val CURRENT_PATRISTIC_NOTES_VERSION = 2
     private const val CURRENT_TSK_XREF_VERSION = 1
-    private const val CURRENT_STRONG_CLEAN_VERSION = 16
-    private const val CURRENT_INTERLINEAR_CLEAN_VERSION = 14
+    private const val CURRENT_STRONG_CLEAN_VERSION = 17
+    private const val CURRENT_INTERLINEAR_CLEAN_VERSION = 16
     private const val AQUIFER_SOURCE_NAME = "Aquifer / Tyndale (PT-BR)"
     private const val PATRISTIC_SOURCE_NAME = "Pais da Igreja · Catena (PT-BR)"
     private const val TAG = "EmetBundledInstaller"
