@@ -309,7 +309,11 @@ object OfflineBiblicalAssistantEngine {
 
         val commentaryHits = mutableListOf<AssistantCommentaryHit>()
         val seenComm = mutableSetOf<String>()
-        for (term in keywords.take(2)) {
+        val commentaryQueries = keywords.take(2).flatMap { kw ->
+            val fixed = OfflinePortugueseProofreader.proofread(kw).text.lowercase(Locale.ROOT)
+            listOf(kw, fixed).distinct()
+        }
+        for (term in commentaryQueries) {
             if (commentaryHits.size >= 3) break
             val found = runCatching { repository.searchCommentaries(term, limit = 8) }.getOrDefault(emptyList())
             for (c in found) {
@@ -461,8 +465,9 @@ object OfflineBiblicalAssistantEngine {
         val seenStrong = mutableSetOf<String>()
 
         for (ref in refs) {
+            val isWholeChapter = ref.startVerse == null
             val startV = ref.startVerse ?: 1
-            val endV = (ref.endVerse ?: startV).coerceAtMost(startV + 3)
+            val endV = if (isWholeChapter) 6 else (ref.endVerse ?: startV).coerceAtMost(startV + 3)
             for (v in startV..endV) {
                 val found = repository.getSingleVerse(translationId, ref.book.id, ref.chapter, v) ?: continue
                 verseHits.add(

@@ -404,13 +404,14 @@ internal class SermonAndPulpitCoordinator(
     fun openEphemeralOutlineEditor(
         ephemeralDraft: OutlineEditorDraftState,
         anchorBookId: Int,
-        anchorChapter: Int
+        anchorChapter: Int,
+        enableAutoSave: Boolean = false
     ) {
         outlineAutoSaveJob?.cancel()
         _outlineDraft.value = ephemeralDraft.copy(
             isOpen = true,
             outlineId = 0L,
-            autoSaveEnabled = false,
+            autoSaveEnabled = enableAutoSave,
             isAutoSaving = false
         )
         val transId = ephemeralDraft.defaultTranslationId.ifBlank { primaryTranslationIdProvider() }
@@ -419,6 +420,9 @@ internal class SermonAndPulpitCoordinator(
             bookId = anchorBookId,
             chapter = anchorChapter
         )
+        if (enableAutoSave) {
+            scheduleOutlineAutoSave()
+        }
     }
 
     fun saveEphemeralOutlineToOutlinesTab(

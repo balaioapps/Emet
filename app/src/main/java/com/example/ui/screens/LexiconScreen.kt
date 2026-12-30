@@ -276,7 +276,7 @@ fun LexiconScreen(
                                 color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 40.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("ref_tab_${tab.name.lowercase()}")
                             ) {
                                 Row(

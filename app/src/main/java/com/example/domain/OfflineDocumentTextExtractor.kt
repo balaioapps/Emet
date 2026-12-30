@@ -12,6 +12,7 @@ import android.util.Xml
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -56,19 +57,21 @@ object OfflineDocumentTextExtractor {
 
     private const val MAX_OCR_PDF_PAGES = 15
     private const val MAX_TEXT_BYTES = 4 * 1024 * 1024
+    private const val MAX_PDF_BYTES = 32 * 1024 * 1024
+    private const val MAX_PDF_DIGITAL_SCAN_BYTES = 12 * 1024 * 1024
 
     suspend fun extractFromUri(
         context: Context,
         uri: Uri,
         onStatus: (String) -> Unit = {}
     ): Result<DocumentExtractionResult> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val resolver = context.contentResolver
             val displayName = resolveDisplayName(context, uri)
             val lowerName = displayName.lowercase(Locale.ROOT)
             val mime = resolver.getType(uri).orEmpty().lowercase(Locale.ROOT)
 
-            when {
+            val result = when {
                 mime.startsWith("image/") || lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg") ||
                     lowerName.endsWith(".png") || lowerName.endsWith(".webp") -> {
                     onStatus("Reconhecendo texto da imagem (OCR offline)...")
@@ -101,21 +104,44 @@ object OfflineDocumentTextExtractor {
 
                 lowerName.endsWith(".pdf") || mime == "application/pdf" -> {
                     onStatus("Analisando arquivo PDF...")
-                    val bytes = resolver.openInputStream(uri)?.use { readBoundedBytes(it, MAX_TEXT_BYTES) }
-                        ?: error("Não foi possível abrir o arquivo PDF.")
+                    val tempFile = File.createTempFile("emet_import_", ".pdf", context.cacheDir)
+                    try {
+                        val copiedBytes = resolver.openInputStream(uri)?.use { input ->
+                            tempFile.outputStream().use { output ->
+                                val buf = ByteArray(8192)
+                                var total = 0L
+                                while (true) {
+                                    val r = input.read(buf)
+                                    if (r <= 0) break
+                                    total += r
+                                    if (total > MAX_PDF_BYTES) {
+                                        error("PDF excede o limite de 32 MB para leitura offline no aparelho.")
+                                    }
+                                    output.write(buf, 0, r)
+                                }
+                                total
+                            }
+                        } ?: error("Não foi possível abrir o arquivo PDF.")
 
-                    // 1) Fast digital PDF text extraction
-                    val fastText = extractPdfDigitalText(bytes).trim()
-                    if (isMeaningfulExtractedText(fastText)) {
-                        DocumentExtractionResult(
-                            text = fastText,
-                            sourceName = displayName,
-                            sourceKind = ExtractedSourceKind.PDF_TEXT,
-                            pagesRead = 1
-                        )
-                    } else {
-                        // 2) Fallback: render pages with PdfRenderer + ML Kit OCR offline
-                        extractPdfViaOcr(context, bytes, displayName, onStatus)
+                        // 1) Fast digital PDF text extraction when size is modest
+                        val fastText = if (copiedBytes <= MAX_PDF_DIGITAL_SCAN_BYTES) {
+                            extractPdfDigitalText(tempFile.readBytes()).trim()
+                        } else {
+                            ""
+                        }
+                        if (isMeaningfulExtractedText(fastText)) {
+                            DocumentExtractionResult(
+                                text = fastText,
+                                sourceName = displayName,
+                                sourceKind = ExtractedSourceKind.PDF_TEXT,
+                                pagesRead = 1
+                            )
+                        } else {
+                            // 2) Fallback: render pages with PdfRenderer + ML Kit OCR offline
+                            extractPdfViaOcr(tempFile, displayName, onStatus)
+                        }
+                    } finally {
+                        tempFile.delete()
                     }
                 }
 
@@ -135,29 +161,30 @@ object OfflineDocumentTextExtractor {
                     )
                 }
             }
+            Result.success(result)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
     }
 
     private suspend fun extractPdfViaOcr(
-        context: Context,
-        bytes: ByteArray,
+        tempFile: File,
         displayName: String,
         onStatus: (String) -> Unit
     ): DocumentExtractionResult {
-        val tempFile = File.createTempFile("emet_import_", ".pdf", context.cacheDir)
-        try {
-            tempFile.writeBytes(bytes)
-            val pfd = ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)
-            pfd.use { descriptor ->
-                PdfRenderer(descriptor).use { renderer ->
-                    val totalPages = renderer.pageCount
-                    if (totalPages <= 0) error("O PDF não possui páginas legíveis.")
-                    val pagesToRead = totalPages.coerceAtMost(MAX_OCR_PDF_PAGES)
-                    val sb = StringBuilder()
+        val pfd = ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        pfd.use { descriptor ->
+            PdfRenderer(descriptor).use { renderer ->
+                val totalPages = renderer.pageCount
+                if (totalPages <= 0) error("O PDF não possui páginas legíveis.")
+                val pagesToRead = totalPages.coerceAtMost(MAX_OCR_PDF_PAGES)
+                val sb = StringBuilder()
 
-                    for (index in 0 until pagesToRead) {
-                        onStatus("Lendo página ${index + 1} de $pagesToRead (OCR offline)...")
-                        val page = renderer.openPage(index)
+                for (index in 0 until pagesToRead) {
+                    onStatus("Lendo página ${index + 1} de $pagesToRead (OCR offline)...")
+                    val pageText = renderer.openPage(index).use { page ->
                         val scale = 2.0f
                         val width = (page.width * scale).toInt().coerceIn(720, 2200)
                         val height = (page.height * scale).toInt().coerceIn(720, 3000)
@@ -166,32 +193,29 @@ object OfflineDocumentTextExtractor {
                             val canvas = Canvas(bitmap)
                             canvas.drawColor(Color.WHITE)
                             page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                            page.close()
-                            val pageText = runMlKitOcr(InputImage.fromBitmap(bitmap, 0)).trim()
-                            if (pageText.isNotBlank()) {
-                                if (sb.isNotEmpty()) sb.append("\n\n")
-                                sb.append(pageText)
-                            }
+                            runMlKitOcr(InputImage.fromBitmap(bitmap, 0)).trim()
                         } finally {
                             bitmap.recycle()
                         }
                     }
-
-                    val fullText = sb.toString().trim()
-                    if (fullText.isBlank()) {
-                        error("Não foi possível reconhecer texto neste PDF.")
+                    if (pageText.isNotBlank()) {
+                        if (sb.isNotEmpty()) sb.append("\n\n")
+                        sb.append(pageText)
                     }
-                    return DocumentExtractionResult(
-                        text = fullText,
-                        sourceName = displayName,
-                        sourceKind = ExtractedSourceKind.PDF_OCR,
-                        pagesRead = pagesToRead,
-                        truncatedPages = totalPages > MAX_OCR_PDF_PAGES
-                    )
                 }
+
+                val fullText = sb.toString().trim()
+                if (fullText.isBlank()) {
+                    error("Não foi possível reconhecer texto neste PDF.")
+                }
+                return DocumentExtractionResult(
+                    text = fullText,
+                    sourceName = displayName,
+                    sourceKind = ExtractedSourceKind.PDF_OCR,
+                    pagesRead = pagesToRead,
+                    truncatedPages = totalPages > MAX_OCR_PDF_PAGES
+                )
             }
-        } finally {
-            tempFile.delete()
         }
     }
 
@@ -212,7 +236,7 @@ object OfflineDocumentTextExtractor {
         }
     }
 
-    private fun extractDocxText(input: InputStream): String {
+    internal fun extractDocxText(input: InputStream): String {
         val sb = StringBuilder()
         ZipInputStream(input).use { zip ->
             var entry = zip.nextEntry
@@ -220,13 +244,15 @@ object OfflineDocumentTextExtractor {
                 if (entry.name == "word/document.xml") {
                     val xmlBytes = readBoundedBytes(zip, MAX_TEXT_BYTES)
                     val parser = Xml.newPullParser()
+                    parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
                     parser.setInput(ByteArrayInputStream(xmlBytes), "UTF-8")
                     var inTextNode = false
                     var event = parser.eventType
                     while (event != XmlPullParser.END_DOCUMENT) {
+                        val localName = parser.name?.substringAfter(':').orEmpty()
                         when (event) {
                             XmlPullParser.START_TAG -> {
-                                when (parser.name) {
+                                when (localName) {
                                     "t" -> inTextNode = true
                                     "br", "cr" -> sb.append('\n')
                                     "tab" -> sb.append(' ')
@@ -236,7 +262,7 @@ object OfflineDocumentTextExtractor {
                                 if (inTextNode) sb.append(parser.text)
                             }
                             XmlPullParser.END_TAG -> {
-                                when (parser.name) {
+                                when (localName) {
                                     "t" -> inTextNode = false
                                     "p" -> sb.append('\n')
                                 }
@@ -265,13 +291,21 @@ object OfflineDocumentTextExtractor {
         while (true) {
             val streamStart = latin.indexOf("stream", pos)
             if (streamStart < 0) break
+            // Ensure "stream" is a standalone keyword, not "endstream" or "/ObjStm"
+            val prevChar = if (streamStart > 0) latin[streamStart - 1] else ' '
+            val afterIdx = streamStart + 6
+            val afterChar = if (afterIdx < latin.length) latin[afterIdx] else ' '
+            if ((!prevChar.isWhitespace() && prevChar != '>') || (afterChar != '\r' && afterChar != '\n')) {
+                pos = streamStart + 6
+                continue
+            }
             var dataStart = streamStart + 6
             if (dataStart < pdfBytes.size && pdfBytes[dataStart] == '\r'.code.toByte()) dataStart++
             if (dataStart < pdfBytes.size && pdfBytes[dataStart] == '\n'.code.toByte()) dataStart++
             val streamEnd = latin.indexOf("endstream", dataStart)
             if (streamEnd < 0) break
 
-            val headerStart = (streamStart - 240).coerceAtLeast(0)
+            val headerStart = (streamStart - 512).coerceAtLeast(0)
             val header = latin.substring(headerStart, streamStart)
             val isImage = header.contains("/Subtype /Image") || header.contains("/Subtype/Image")
             if (!isImage && streamEnd > dataStart) {

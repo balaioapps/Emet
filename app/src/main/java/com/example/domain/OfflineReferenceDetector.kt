@@ -146,17 +146,29 @@ object OfflineReferenceDetector {
             .sortedByDescending { it.first.length }
 
         val alternation = aliasPairs.joinToString("|") { (alias, _) ->
-            val escaped = Regex.escape(alias).replace("\\ ", "\\s*")
+            val escaped = if (alias.length >= 2 && (alias[0] == '1' || alias[0] == '2' || alias[0] == '3')) {
+                val rest = alias.substring(1).trimStart()
+                Regex.escape(alias.substring(0, 1)) + """\s*[ªº°]?\s*""" + Regex.escape(rest).replace("\\ ", "\\s*")
+            } else {
+                Regex.escape(alias).replace("\\ ", "\\s*")
+            }
             escaped
         }
         val aliasToBook = aliasPairs.toMap()
 
-        // Match against accent-stripped copy of same length via per-char mapping
+        // Match against accent-stripped copy while skipping NFD combining marks and keeping exact charMap indices
         val normalizedBuilder = StringBuilder(text.length)
         val charMap = IntArray(text.length)
         var nIdx = 0
         for (i in text.indices) {
             val ch = text[i]
+            val chType = Character.getType(ch)
+            if (chType == Character.NON_SPACING_MARK.toInt() ||
+                chType == Character.COMBINING_SPACING_MARK.toInt() ||
+                chType == Character.ENCLOSING_MARK.toInt()
+            ) {
+                continue
+            }
             val plain = stripSingleCharAccent(ch)
             normalizedBuilder.append(plain)
             charMap[nIdx++] = i
@@ -169,7 +181,8 @@ object OfflineReferenceDetector {
         )
 
         refRegex.findAll(normText).forEach { m ->
-            val rawAliasNorm = BibleReferenceParser.normalizeBookToken(m.groupValues[1])
+            val rawAliasClean = m.groupValues[1].replace("ª", "").replace("º", "").replace("°", "")
+            val rawAliasNorm = BibleReferenceParser.normalizeBookToken(rawAliasClean)
             val book = aliasToBook[rawAliasNorm] ?: return@forEach
             val chapter = m.groupValues[2].toIntOrNull() ?: return@forEach
             val startVerse = m.groupValues[3].toIntOrNull()

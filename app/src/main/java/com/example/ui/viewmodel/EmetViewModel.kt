@@ -148,6 +148,16 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     val assistantBusy: StateFlow<Boolean> = _assistantBusy.asStateFlow()
     private var nextAssistantMsgId = 1L
 
+    // Rotation-safe Smart Document/Image -> Outline Importer state
+    private val _smartImporterPreview = MutableStateFlow<StructuredOutlinePreview?>(null)
+    val smartImporterPreview: StateFlow<StructuredOutlinePreview?> = _smartImporterPreview.asStateFlow()
+    private val _smartImporterBusy = MutableStateFlow(false)
+    val smartImporterBusy: StateFlow<Boolean> = _smartImporterBusy.asStateFlow()
+    private val _smartImporterStatus = MutableStateFlow("")
+    val smartImporterStatus: StateFlow<String> = _smartImporterStatus.asStateFlow()
+    private val _smartImporterError = MutableStateFlow<String?>(null)
+    val smartImporterError: StateFlow<String?> = _smartImporterError.asStateFlow()
+
     val books: StateFlow<List<BibleBook>> = repository.observeBooks()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -1868,8 +1878,9 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
             .distinctBy { it.ref.dedupeKey }
             .take(20)
             .mapIndexed { idx, item ->
+                val isWholeChapter = item.ref.startVerse == null
                 val vStart = item.ref.startVerse ?: 1
-                val vEnd = (item.ref.endVerse ?: vStart).coerceAtMost(vStart + 3)
+                val vEnd = if (isWholeChapter) 3 else (item.ref.endVerse ?: vStart).coerceAtMost(vStart + 3)
                 OutlineVerseTrayItem(
                     outlineId = 0L,
                     bookId = item.ref.book.id,
@@ -1878,7 +1889,7 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
                     verseEnd = vEnd,
                     translationId = primaryId,
                     translationShortName = item.translationShortName.ifBlank { shortName },
-                    referenceLabel = item.ref.label,
+                    referenceLabel = if (isWholeChapter) "${item.ref.label}:1-3" else item.ref.label,
                     verseText = item.resolvedText,
                     createdAt = now + idx
                 )
@@ -1907,9 +1918,54 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         sermonCoordinator.openEphemeralOutlineEditor(
             ephemeralDraft = draft,
             anchorBookId = anchorRef?.book?.id ?: 43,
-            anchorChapter = anchorRef?.chapter ?: 1
+            anchorChapter = anchorRef?.chapter ?: 1,
+            enableAutoSave = true
         )
-        _snackbarMessage.value = "Esboço estruturado aberto! Toque em Salvar para guardar nos seus esboços."
+        clearSmartImporterState()
+        _snackbarMessage.value = "Esboço estruturado aberto e salvo automaticamente!"
+    }
+
+    fun startSmartImportFromUri(uri: Uri, applyProofreading: Boolean) {
+        if (_smartImporterBusy.value) return
+        _smartImporterError.value = null
+        _smartImporterBusy.value = true
+        _smartImporterStatus.value = "Preparando leitura offline..."
+        viewModelScope.launch {
+            val res = extractAndStructureDocument(uri, applyProofreading) { status ->
+                _smartImporterStatus.value = status
+            }
+            _smartImporterBusy.value = false
+            res.onSuccess { _smartImporterPreview.value = it }
+                .onFailure { _smartImporterError.value = it.message ?: "Não foi possível ler este arquivo." }
+        }
+    }
+
+    fun startSmartImportFromPaste(rawText: String, titleHint: String, applyProofreading: Boolean) {
+        if (_smartImporterBusy.value) return
+        _smartImporterError.value = null
+        _smartImporterBusy.value = true
+        _smartImporterStatus.value = "Estruturando texto e identificando versículos..."
+        viewModelScope.launch {
+            val res = structurePastedText(rawText, titleHint, applyProofreading)
+            _smartImporterBusy.value = false
+            res.onSuccess { _smartImporterPreview.value = it }
+                .onFailure { _smartImporterError.value = it.message ?: "Cole um texto válido para estruturar." }
+        }
+    }
+
+    fun updateSmartImporterPreview(preview: StructuredOutlinePreview?) {
+        _smartImporterPreview.value = preview
+    }
+
+    fun clearSmartImporterError() {
+        _smartImporterError.value = null
+    }
+
+    fun clearSmartImporterState() {
+        _smartImporterBusy.value = false
+        _smartImporterStatus.value = ""
+        _smartImporterError.value = null
+        _smartImporterPreview.value = null
     }
 
     // Studio Seed Builders

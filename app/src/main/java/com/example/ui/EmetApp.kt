@@ -1467,17 +1467,26 @@ private fun OutlinesRouteSlot(
     val activeHubTab by viewModel.activeOutlinesHubTab.collectAsStateWithLifecycle()
     val deviceCalendarState by viewModel.deviceCalendarState.collectAsStateWithLifecycle()
     val luminaState by viewModel.luminaState.collectAsStateWithLifecycle()
+    val smartPreview by viewModel.smartImporterPreview.collectAsStateWithLifecycle()
+    val smartBusy by viewModel.smartImporterBusy.collectAsStateWithLifecycle()
+    val smartStatus by viewModel.smartImporterStatus.collectAsStateWithLifecycle()
+    val smartError by viewModel.smartImporterError.collectAsStateWithLifecycle()
     var showSmartImporter by rememberSaveable { mutableStateOf(false) }
 
     if (showSmartImporter) {
         com.example.ui.screens.SmartOutlineImporterSheet(
-            onDismiss = { showSmartImporter = false },
-            onProcessDocumentUri = { uri, applyProof, onStatus ->
-                viewModel.extractAndStructureDocument(uri, applyProof, onStatus)
+            preview = smartPreview,
+            isProcessing = smartBusy,
+            statusText = smartStatus,
+            errorMessage = smartError,
+            onPreviewChange = viewModel::updateSmartImporterPreview,
+            onClearError = viewModel::clearSmartImporterError,
+            onDismiss = {
+                showSmartImporter = false
+                viewModel.clearSmartImporterState()
             },
-            onProcessPastedText = { raw, titleHint, applyProof ->
-                viewModel.structurePastedText(raw, titleHint, applyProof)
-            },
+            onProcessDocumentUri = viewModel::startSmartImportFromUri,
+            onProcessPastedText = viewModel::startSmartImportFromPaste,
             onConfirmImport = { preview ->
                 showSmartImporter = false
                 viewModel.importStructuredOutline(preview)

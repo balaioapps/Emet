@@ -85,4 +85,46 @@ class OfflineStudyIntelligenceTest {
         assertTrue(preview.conclusion.contains("fé"))
         assertTrue(preview.proofreadFixesCount > 0)
     }
+
+    @Test
+    fun referenceDetectorHandlesOrdinalsAndNfdDecomposedAccents() {
+        val nfdJohn = "Joa\u0303o 3:16 e 1\u00aa Joa\u0303o 4:8, 2\u00ba Tm 3:16"
+        val books = sampleBooks + listOf(
+            com.example.data.model.BibleBook(55, "2 Timóteo", "2Tm", "NT", "GREEK", 4),
+            com.example.data.model.BibleBook(62, "1 João", "1Jo", "NT", "GREEK", 5)
+        )
+        val refs = OfflineReferenceDetector.detectAll(nfdJohn, books)
+        val labels = refs.map { it.label }
+
+        assertTrue("Expected João 3:16 in $labels", "João 3:16" in labels)
+        assertTrue("Expected 1 João 4:8 in $labels", "1 João 4:8" in labels)
+        assertTrue("Expected 2 Timóteo 3:16 in $labels", "2 Timóteo 3:16" in labels)
+    }
+
+    @Test
+    fun outlineStructurerHandlesRomanSectionsAndDashTopics() {
+        val raw = """
+            I. Introdução
+            Saudacao inicial aos irmaos.
+
+            1 - O PROPÓSITO DE DEUS
+            Salmos 23 mostra o cuidado do Pastor.
+
+            II. CONCLUSÃO
+            Andemos em paz.
+        """.trimIndent()
+
+        val preview = OfflineOutlineStructurer.structure(
+            rawText = raw,
+            sourceName = "roman.txt",
+            sourceKind = ExtractedSourceKind.TXT,
+            books = sampleBooks,
+            applyProofreading = true
+        )
+
+        assertTrue(preview.introduction.contains("irmãos"))
+        assertEquals(1, preview.topics.size)
+        assertEquals("O Propósito de Deus", preview.topics[0].title)
+        assertTrue(preview.conclusion.contains("Andemos em paz"))
+    }
 }

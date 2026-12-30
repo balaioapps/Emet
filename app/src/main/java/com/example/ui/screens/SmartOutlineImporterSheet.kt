@@ -35,7 +35,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -59,8 +58,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,24 +71,24 @@ import com.example.domain.StructuredOutlinePreview
 import com.example.domain.StructuredTopicPreview
 import com.example.ui.components.FullScreenModalSurface
 import com.example.ui.theme.EditorialSerifFamily
-import kotlinx.coroutines.launch
 
 private val SupportedCategories = listOf("Expositivo", "Temático", "Estudo Bíblico", "Devocional")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SmartOutlineImporterSheet(
+    preview: StructuredOutlinePreview?,
+    isProcessing: Boolean,
+    statusText: String,
+    errorMessage: String?,
+    onPreviewChange: (StructuredOutlinePreview?) -> Unit,
+    onClearError: () -> Unit,
     onDismiss: () -> Unit,
-    onProcessDocumentUri: suspend (Uri, Boolean, (String) -> Unit) -> Result<StructuredOutlinePreview>,
-    onProcessPastedText: suspend (String, String, Boolean) -> Result<StructuredOutlinePreview>,
+    onProcessDocumentUri: (Uri, Boolean) -> Unit,
+    onProcessPastedText: (String, String, Boolean) -> Unit,
     onConfirmImport: (StructuredOutlinePreview) -> Unit
 ) {
-    val scope = rememberCoroutineScope()
     var applyProofreading by rememberSaveable { mutableStateOf(true) }
-    var isProcessing by remember { mutableStateOf(false) }
-    var statusText by remember { mutableStateOf("") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var preview by remember { mutableStateOf<StructuredOutlinePreview?>(null) }
 
     // Paste text mode
     var showPasteEditor by rememberSaveable { mutableStateOf(false) }
@@ -99,44 +96,33 @@ fun SmartOutlineImporterSheet(
     var pasteBody by rememberSaveable { mutableStateOf("") }
 
     // Diff / refs toggles
-    var showOriginalVsCorrected by remember { mutableStateOf(false) }
-    var showDetectedRefsExpanded by remember { mutableStateOf(true) }
+    var showOriginalVsCorrected by rememberSaveable { mutableStateOf(false) }
+    var showDetectedRefsExpanded by rememberSaveable { mutableStateOf(true) }
 
     val handleDismissOrBack: () -> Unit = {
         when {
             isProcessing -> Unit
-            preview != null -> preview = null
-            showPasteEditor -> showPasteEditor = false
+            preview != null -> {
+                onPreviewChange(null)
+                onClearError()
+            }
+            showPasteEditor -> {
+                showPasteEditor = false
+                onClearError()
+            }
             else -> onDismiss()
         }
     }
 
     BackHandler(onBack = handleDismissOrBack)
 
-    fun startUriProcessing(uri: Uri) {
-        errorMessage = null
-        isProcessing = true
-        statusText = "Preparando leitura offline..."
-        scope.launch {
-            val result = onProcessDocumentUri(uri, applyProofreading) { status ->
-                statusText = status
-            }
-            isProcessing = false
-            result.onSuccess { built ->
-                preview = built
-                showOriginalVsCorrected = false
-                showDetectedRefsExpanded = built.detectedRefs.isNotEmpty()
-            }.onFailure { err ->
-                errorMessage = err.message ?: "Não foi possível ler este arquivo."
-            }
-        }
-    }
-
     val documentPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            startUriProcessing(uri)
+            showOriginalVsCorrected = false
+            showDetectedRefsExpanded = true
+            onProcessDocumentUri(uri, applyProofreading)
         }
     }
 
@@ -145,7 +131,9 @@ fun SmartOutlineImporterSheet(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            startUriProcessing(uri)
+            showOriginalVsCorrected = false
+            showDetectedRefsExpanded = true
+            onProcessDocumentUri(uri, applyProofreading)
         }
     }
 
@@ -201,7 +189,10 @@ fun SmartOutlineImporterSheet(
                     }
                     if (preview != null) {
                         TextButton(
-                            onClick = { preview = null },
+                            onClick = {
+                                onPreviewChange(null)
+                                onClearError()
+                            },
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Text("Trocar")
@@ -370,7 +361,7 @@ fun SmartOutlineImporterSheet(
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 OutlinedTextField(
                                     value = activePreview.title,
-                                    onValueChange = { preview = activePreview.copy(title = it) },
+                                    onValueChange = { onPreviewChange(activePreview.copy(title = it)) },
                                     label = { Text("Título do esboço") },
                                     singleLine = true,
                                     modifier = Modifier
@@ -379,7 +370,7 @@ fun SmartOutlineImporterSheet(
                                 )
                                 OutlinedTextField(
                                     value = activePreview.baseReference,
-                                    onValueChange = { preview = activePreview.copy(baseReference = it) },
+                                    onValueChange = { onPreviewChange(activePreview.copy(baseReference = it)) },
                                     label = { Text("Texto-base") },
                                     placeholder = { Text("Ex.: João 3:16") },
                                     singleLine = true,
@@ -392,7 +383,7 @@ fun SmartOutlineImporterSheet(
                                     SupportedCategories.forEach { cat ->
                                         FilterChip(
                                             selected = activePreview.category == cat,
-                                            onClick = { preview = activePreview.copy(category = cat) },
+                                            onClick = { onPreviewChange(activePreview.copy(category = cat)) },
                                             label = { Text(cat, style = MaterialTheme.typography.labelSmall) }
                                         )
                                     }
@@ -404,7 +395,7 @@ fun SmartOutlineImporterSheet(
                         item(key = "preview_intro") {
                             OutlinedTextField(
                                 value = activePreview.introduction,
-                                onValueChange = { preview = activePreview.copy(introduction = it) },
+                                onValueChange = { onPreviewChange(activePreview.copy(introduction = it)) },
                                 label = { Text("Introdução (opcional)") },
                                 minLines = 2,
                                 maxLines = 6,
@@ -432,7 +423,7 @@ fun SmartOutlineImporterSheet(
                                             body = "",
                                             linkedReferences = ""
                                         )
-                                        preview = activePreview.copy(topics = nextTopics)
+                                        onPreviewChange(activePreview.copy(topics = nextTopics))
                                     },
                                     modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
@@ -463,7 +454,7 @@ fun SmartOutlineImporterSheet(
                                             onValueChange = { updatedTitle ->
                                                 val list = activePreview.topics.toMutableList()
                                                 list[idx] = topic.copy(title = updatedTitle)
-                                                preview = activePreview.copy(topics = list)
+                                                onPreviewChange(activePreview.copy(topics = list))
                                             },
                                             label = { Text("Tópico ${idx + 1}") },
                                             singleLine = true,
@@ -474,7 +465,7 @@ fun SmartOutlineImporterSheet(
                                                 onClick = {
                                                     val list = activePreview.topics.toMutableList()
                                                     list.removeAt(idx)
-                                                    preview = activePreview.copy(topics = list)
+                                                    onPreviewChange(activePreview.copy(topics = list))
                                                 }
                                             ) {
                                                 Icon(
@@ -490,7 +481,7 @@ fun SmartOutlineImporterSheet(
                                         onValueChange = { updatedBody ->
                                             val list = activePreview.topics.toMutableList()
                                             list[idx] = topic.copy(body = updatedBody)
-                                            preview = activePreview.copy(topics = list)
+                                            onPreviewChange(activePreview.copy(topics = list))
                                         },
                                         label = { Text("Conteúdo") },
                                         minLines = 2,
@@ -512,7 +503,7 @@ fun SmartOutlineImporterSheet(
                         item(key = "preview_conclusion") {
                             OutlinedTextField(
                                 value = activePreview.conclusion,
-                                onValueChange = { preview = activePreview.copy(conclusion = it) },
+                                onValueChange = { onPreviewChange(activePreview.copy(conclusion = it)) },
                                 label = { Text("Conclusão / Aplicação (opcional)") },
                                 minLines = 2,
                                 maxLines = 6,
@@ -611,7 +602,10 @@ fun SmartOutlineImporterSheet(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             OutlinedButton(
-                                onClick = { preview = null },
+                                onClick = {
+                                    onPreviewChange(null)
+                                    onClearError()
+                                },
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
@@ -671,20 +665,9 @@ fun SmartOutlineImporterSheet(
                         }
                         Button(
                             onClick = {
-                                errorMessage = null
-                                isProcessing = true
-                                statusText = "Estruturando texto e identificando versículos..."
-                                scope.launch {
-                                    val result = onProcessPastedText(pasteBody, pasteTitleHint, applyProofreading)
-                                    isProcessing = false
-                                    result.onSuccess { built ->
-                                        preview = built
-                                        showOriginalVsCorrected = false
-                                        showDetectedRefsExpanded = built.detectedRefs.isNotEmpty()
-                                    }.onFailure { err ->
-                                        errorMessage = err.message ?: "Cole um texto válido para estruturar."
-                                    }
-                                }
+                                showOriginalVsCorrected = false
+                                showDetectedRefsExpanded = true
+                                onProcessPastedText(pasteBody, pasteTitleHint, applyProofreading)
                             },
                             enabled = pasteBody.trim().length >= 5,
                             modifier = Modifier
@@ -816,7 +799,7 @@ fun SmartOutlineImporterSheet(
                                 badge = "Instantâneo",
                                 testTag = "importer_open_paste_button",
                                 onClick = {
-                                    errorMessage = null
+                                    onClearError()
                                     showPasteEditor = true
                                 }
                             )

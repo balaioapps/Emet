@@ -44,9 +44,9 @@ object OfflineOutlineStructurer {
 
     private val titlePrefixRegex = Regex("""^(?:t[ií]tulo|tema|assunto|mensagem|estudo|serm[aã]o)\s*[:\-–—]\s*(.+)$""", RegexOption.IGNORE_CASE)
     private val baseRefPrefixRegex = Regex("""^(?:texto[\s\-]*base|passagem(?:\s+b[ií]blica)?|leitura(?:\s+b[ií]blica)?|refer[êe]ncia(?:\s+base)?|base\s+b[ií]blica)\s*[:\-–—]\s*(.+)$""", RegexOption.IGNORE_CASE)
-    private val introHeaderRegex = Regex("""^(?:#{1,3}\s*)?(?:\d+[\.\)\-]\s*)?(?:introdu[çc][ãa]o|abertura|contexto(?:\s+hist[óo]rico)?|apresenta[çc][ãa]o)\s*:?\s*$""", RegexOption.IGNORE_CASE)
-    private val conclusionHeaderRegex = Regex("""^(?:#{1,3}\s*)?(?:\d+[\.\)\-]\s*)?(?:conclus[ãa]o|encerramento|aplica[çc][ãa]o(?:\s+pr[áa]tica|\s+final)?|apelo|desfecho|ora[çc][ãa]o(?:\s+final)?|considera[çc][õo]es\s+finais)\s*:?\s*$""", RegexOption.IGNORE_CASE)
-    private val numberedTopicRegex = Regex("""^(?:#{1,3}\s+)?(?:(?:ponto|t[óo]pico|parte|li[çc][ãa]o)\s+)?([0-9]{1,2}|[IVX]{1,4}|[A-H])[\.\)\-–—]\s+(.+)$""", RegexOption.IGNORE_CASE)
+    private val introHeaderRegex = Regex("""^(?:#{1,3}\s*)?(?:(?:[0-9]{1,2}|[IVX]{1,4}|[A-H])\s*[\.\)\-–—]\s*)?(?:introdu[çc][ãa]o|abertura|contexto(?:\s+hist[óo]rico)?|apresenta[çc][ãa]o)\s*:?\s*$""", RegexOption.IGNORE_CASE)
+    private val conclusionHeaderRegex = Regex("""^(?:#{1,3}\s*)?(?:(?:[0-9]{1,2}|[IVX]{1,4}|[A-H])\s*[\.\)\-–—]\s*)?(?:conclus[ãa]o|encerramento|aplica[çc][ãa]o(?:\s+pr[áa]tica|\s+final)?|apelo|desfecho|ora[çc][ãa]o(?:\s+final)?|considera[çc][õo]es\s+finais)\s*:?\s*$""", RegexOption.IGNORE_CASE)
+    private val numberedTopicRegex = Regex("""^(?:#{1,3}\s+)?(?:(?:ponto|t[óo]pico|parte|li[çc][ãa]o)\s+)?([1-9][0-9]?|[IVX]{1,4}|[A-H])\s*[\.\)\-–—]\s+(.+)$""", RegexOption.IGNORE_CASE)
     private val markdownHeadingRegex = Regex("""^#{1,3}\s+(.+)$""")
     private val bulletRegex = Regex("""^(?:[•\-\*▪▸►])\s+(.*)$""")
 
@@ -137,15 +137,20 @@ object OfflineOutlineStructurer {
 
             val topicMatch = numberedTopicRegex.find(rawLine)
             if (topicMatch != null) {
-                val candidateTitle = topicMatch.groupValues[2].trim()
+                val rawCandidateTitle = topicMatch.groupValues[2].trim()
+                val candidateTitle = if (isShortAllCapsHeading(rawCandidateTitle)) {
+                    toTitleCaseKeepingAcronyms(rawCandidateTitle.removeSuffix(":"))
+                } else {
+                    rawCandidateTitle
+                }
                 // Avoid splitting tiny list items inside Intro/Conclusion if they are clearly sub-sentences
                 val looksLikeHeading = candidateTitle.length <= 95 && !candidateTitle.endsWith(".")
                 val isStrongNumbering = rawLine.startsWith("Tópico", ignoreCase = true) ||
                     rawLine.startsWith("Ponto", ignoreCase = true) ||
                     rawLine.startsWith("Parte", ignoreCase = true) ||
                     rawLine.startsWith("Lição", ignoreCase = true) ||
-                    Regex("""^[IVX]{1,4}[\.\)\-]\s+""").containsMatchIn(rawLine) ||
-                    Regex("""^[0-9]{1,2}[\.\)]\s+[A-ZÀ-Ý]""").containsMatchIn(rawLine)
+                    Regex("""^[IVX]{1,4}\s*[\.\)\-–—]\s+""").containsMatchIn(rawLine) ||
+                    Regex("""^[1-9][0-9]?\s*[\.\)\-–—]\s+[A-ZÀ-Ý]""").containsMatchIn(rawLine)
 
                 if (isStrongNumbering || (looksLikeHeading && currentSection != SectionKind.INTRO && currentSection != SectionKind.CONCLUSION)) {
                     topics.add(candidateTitle to mutableListOf())
@@ -257,7 +262,9 @@ object OfflineOutlineStructurer {
         val allRefs = OfflineReferenceDetector.detectAll(workingText, books)
         val finalBaseRef = when {
             detectedBaseRef.isNotBlank() -> {
-                OfflineReferenceDetector.detectAll(detectedBaseRef, books).firstOrNull()?.label ?: detectedBaseRef
+                val normalized = OfflineReferenceDetector.detectAll(detectedBaseRef, books)
+                    .joinToString("; ") { it.label }
+                normalized.ifBlank { detectedBaseRef }
             }
             allRefs.isNotEmpty() -> allRefs.first().label
             else -> ""
@@ -311,8 +318,9 @@ object OfflineOutlineStructurer {
     ): StructuredOutlinePreview {
         val resolved = preview.detectedRefs.map { item ->
             val ref = item.ref
+            val isWholeChapter = ref.startVerse == null
             val verseStart = ref.startVerse ?: 1
-            val verseEnd = (ref.endVerse ?: verseStart).coerceAtMost(verseStart + 3)
+            val verseEnd = if (isWholeChapter) 3 else (ref.endVerse ?: verseStart).coerceAtMost(verseStart + 3)
             val sb = StringBuilder()
             for (v in verseStart..verseEnd) {
                 val found = loadSingleVerse(translationId, ref.book.id, ref.chapter, v) ?: continue
@@ -320,9 +328,14 @@ object OfflineOutlineStructurer {
                 if (verseEnd > verseStart) sb.append("$v ")
                 sb.append(found.text.trim())
             }
+            val transLabel = when {
+                sb.isEmpty() -> ""
+                isWholeChapter -> "$translationShortName · vv. 1–$verseEnd"
+                else -> translationShortName
+            }
             item.copy(
                 resolvedText = sb.toString().trim(),
-                translationShortName = if (sb.isNotEmpty()) translationShortName else ""
+                translationShortName = transLabel
             )
         }
         return preview.copy(detectedRefs = resolved)
