@@ -54,7 +54,10 @@ import com.example.domain.DevotionalPeriod
 import com.example.domain.GitHubCatalogItem
 import com.example.domain.ImportOutcome
 import com.example.domain.LexicalDiffEngine
+import com.example.domain.AssistantAnswerPayload
+import com.example.domain.AssistantConversationContext
 import com.example.domain.AssistantMessage
+import com.example.domain.AssistantOutlineConverter
 import com.example.domain.ExtractedSourceKind
 import com.example.domain.LuminaCommandAction
 import com.example.domain.OfflineBiblicalAssistantEngine
@@ -146,6 +149,8 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     val assistantMessages: StateFlow<List<AssistantMessage>> = _assistantMessages.asStateFlow()
     private val _assistantBusy = MutableStateFlow(false)
     val assistantBusy: StateFlow<Boolean> = _assistantBusy.asStateFlow()
+    private val _assistantContext = MutableStateFlow(AssistantConversationContext())
+    val assistantContext: StateFlow<AssistantConversationContext> = _assistantContext.asStateFlow()
     private var nextAssistantMsgId = 1L
 
     // Rotation-safe Smart Document/Image -> Outline Importer state
@@ -1737,7 +1742,8 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         _assistantBusy.value = true
         viewModelScope.launch {
             try {
-                val primaryId = readerPrefs.value.primaryTranslationId
+                val prefs = readerPrefs.value
+                val primaryId = prefs.primaryTranslationId
                 val shortName = translations.value.firstOrNull { it.id == primaryId }?.shortName ?: "KJF"
                 val answer = OfflineBiblicalAssistantEngine.answer(
                     context = getApplication(),
@@ -1745,9 +1751,12 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
                     question = trimmed,
                     translationId = primaryId,
                     translationShortName = shortName,
+                    secondaryTranslationId = prefs.secondaryTranslationId,
                     books = books.value,
-                    allStrongEntries = allStrongEntries.value
+                    allStrongEntries = allStrongEntries.value,
+                    conversationContext = _assistantContext.value
                 )
+                _assistantContext.value = answer.updatedContext
                 val botMsg = AssistantMessage(
                     id = nextAssistantMsgId++,
                     isUser = false,
@@ -1768,8 +1777,38 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun clearAssistantContext() {
+        _assistantContext.value = AssistantConversationContext()
+    }
+
     fun clearOfflineAssistant() {
         _assistantMessages.value = emptyList()
+        _assistantContext.value = AssistantConversationContext()
+    }
+
+    fun convertAssistantAnswerToOutline(question: String, answer: AssistantAnswerPayload) {
+        val prefs = readerPrefs.value
+        val primaryId = prefs.primaryTranslationId
+        val shortName = translations.value.firstOrNull { it.id == primaryId }?.shortName ?: "KJF"
+        val draft = AssistantOutlineConverter.buildOutlineDraft(
+            question = question,
+            answer = answer,
+            primaryTranslationId = primaryId,
+            primaryTranslationShortName = shortName
+        )
+        val anchorBookId = answer.verses.firstOrNull()?.bookId
+            ?: answer.comparisonBookId.takeIf { it > 0 }
+            ?: prefs.bookId
+        val anchorChapter = answer.verses.firstOrNull()?.chapter
+            ?: answer.comparisonChapter.takeIf { it > 0 }
+            ?: prefs.chapter
+        sermonCoordinator.openEphemeralOutlineEditor(
+            ephemeralDraft = draft,
+            anchorBookId = anchorBookId,
+            anchorChapter = anchorChapter,
+            enableAutoSave = true
+        )
+        _snackbarMessage.value = "Esboço estruturado a partir do Assistente e salvo automaticamente!"
     }
 
     suspend fun extractAndStructureDocument(

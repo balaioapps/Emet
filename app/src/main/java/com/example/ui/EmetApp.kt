@@ -1375,6 +1375,7 @@ private fun LexiconRouteSlot(
     val allOutlines by viewModel.allOutlines.collectAsStateWithLifecycle()
     val assistantMessages by viewModel.assistantMessages.collectAsStateWithLifecycle()
     val assistantBusy by viewModel.assistantBusy.collectAsStateWithLifecycle()
+    val assistantContext by viewModel.assistantContext.collectAsStateWithLifecycle()
 
     val activeTransName = readerState.translations
         .firstOrNull { it.id == readerState.preferences.primaryTranslationId }
@@ -1438,8 +1439,11 @@ private fun LexiconRouteSlot(
         },
         assistantMessages = assistantMessages,
         assistantBusy = assistantBusy,
+        assistantContext = assistantContext,
         onAskAssistant = viewModel::askOfflineAssistant,
         onClearAssistant = viewModel::clearOfflineAssistant,
+        onClearAssistantContext = viewModel::clearAssistantContext,
+        onConvertAssistantToOutline = viewModel::convertAssistantAnswerToOutline,
         onAssistantCopied = { msg -> viewModel.showMessage(msg) }
     )
 }

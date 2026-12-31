@@ -211,6 +211,151 @@ object OfflineReferenceDetector {
         return results.sortedBy { text.indexOf(it.rawMatch).let { idx -> if (idx < 0) Int.MAX_VALUE else idx } }
     }
 
+    /**
+     * Detecta menção a um livro bíblico sem número de capítulo/versículo
+     * (ex.: "Quem escreveu Romanos?", "Tema de Apocalipse", "Contexto do livro de Rute"),
+     * com proteção contra falsos positivos em palavras comuns do português.
+     */
+    fun detectMentionedBook(text: String, books: List<BibleBook>): BibleBook? {
+        if (text.isBlank() || books.isEmpty()) return null
+        val booksById = books.associateBy { it.id }
+
+        // Exigir "Jó" acentuado explicitamente quando for o livro de Jó
+        if (Regex("""(?<![\p{L}\d])J[óÓ](?![\p{L}\d])""").containsMatchIn(text)) {
+            booksById[18]?.let { return it }
+        }
+
+        val normText = normalizeNoAccents(text)
+        val hasBookCue = Regex(
+            """\b(livro|carta|epistola|evangelho|profeta|tema|contexto|panorama|autor|autoria|escreveu|escrito|data|destinatario|destinatarios|resumo|esboco)\b"""
+        ).containsMatchIn(normText)
+
+        // Livros cujo nome coincide com substantivos comuns ou nomes próprios frequentes exigem pista explícita de livro
+        val ambiguousBookIds = setOf(7, 8, 11, 12, 17, 18, 20, 29, 30, 40, 41, 42, 43, 44, 59, 60, 61, 62, 63, 64, 65)
+
+        val candidates = buildList {
+            for (book in books) {
+                if (book.id == 18) continue
+                val names = mutableSetOf<String>()
+                names.add(BibleReferenceParser.normalizeBookToken(book.name))
+                aliasesByBookId[book.id]
+                    ?.filter { it.length >= 4 }
+                    ?.forEach { names.add(BibleReferenceParser.normalizeBookToken(it)) }
+                names.filter { it.length >= 4 }.forEach { add(it to book) }
+            }
+        }.distinctBy { it.first }
+            .sortedByDescending { it.first.length }
+
+        for ((token, book) in candidates) {
+            if (book.id in ambiguousBookIds && !hasBookCue) continue
+            val regex = if (token.length >= 2 && (token[0] == '1' || token[0] == '2' || token[0] == '3')) {
+                val rest = token.substring(1).trimStart()
+                Regex("""(?<![\p{L}\d])${token[0]}\s*[ªº°]?\s*${Regex.escape(rest).replace("\\ ", "\\s+")}(?![\p{L}\d])""")
+            } else {
+                Regex("""(?<![\p{L}\d])${Regex.escape(token).replace("\\ ", "\\s+")}(?![\p{L}\d])""")
+            }
+            if (regex.containsMatchIn(normText)) {
+                return book
+            }
+        }
+        return null
+    }
+
+    /**
+     * Resolve referências curtas relativas ao contexto ativo da conversa
+     * (ex.: "e o verso seguinte?", "e o verso anterior?", "e o versículo 17?", "e no capítulo 9?").
+     */
+    fun resolveRelativeFollowUpRef(
+        rawQuestion: String,
+        activeRef: AssistantActiveRef,
+        booksById: Map<Int, BibleBook>
+    ): DetectedBiblicalRef? {
+        val book = booksById[activeRef.bookId] ?: return null
+        val norm = normalizeNoAccents(rawQuestion).trim()
+        val currentVerse = activeRef.startVerse ?: 1
+
+        // 1) Próximo versículo
+        if (Regex("""\b(verso|versiculo|v\.?)\s+(seguinte|proximo|depois)\b|\b(proximo|seguinte)\s+(verso|versiculo)\b|^e\s+(depois|em\s+seguida)\??$""")
+                .containsMatchIn(norm)
+        ) {
+            val maxV = BookPanoramaAndHarmonyCatalog.getCanonicalVerseCount(book.id, activeRef.chapter)
+            return if (maxV <= 0 || currentVerse < maxV) {
+                val nextV = currentVerse + 1
+                DetectedBiblicalRef(book, activeRef.chapter, nextV, nextV, rawQuestion.trim())
+            } else if (book.chapterCount <= 0 || activeRef.chapter < book.chapterCount) {
+                DetectedBiblicalRef(book, activeRef.chapter + 1, 1, 1, rawQuestion.trim())
+            } else {
+                null
+            }
+        }
+
+        // 2) Versículo anterior
+        if (Regex("""\b(verso|versiculo|v\.?)\s+anterior\b|\banterior\s+(verso|versiculo)\b""").containsMatchIn(norm)) {
+            return if (currentVerse > 1) {
+                val prevV = currentVerse - 1
+                DetectedBiblicalRef(book, activeRef.chapter, prevV, prevV, rawQuestion.trim())
+            } else if (activeRef.chapter > 1) {
+                val prevCh = activeRef.chapter - 1
+                val prevLastV = BookPanoramaAndHarmonyCatalog.getCanonicalVerseCount(book.id, prevCh).coerceAtLeast(1)
+                DetectedBiblicalRef(book, prevCh, prevLastV, prevLastV, rawQuestion.trim())
+            } else {
+                null
+            }
+        }
+
+        // 3) Capítulo seguinte / anterior
+        if (Regex("""\b(capitulo|cap\.?)\s+(seguinte|proximo)\b|\b(proximo|seguinte)\s+capitulo\b""").containsMatchIn(norm)) {
+            if (book.chapterCount > 0 && activeRef.chapter >= book.chapterCount) return null
+            val nextCh = activeRef.chapter + 1
+            return DetectedBiblicalRef(book, nextCh, if (activeRef.startVerse == null) null else 1, null, rawQuestion.trim())
+        }
+        if (Regex("""\b(capitulo|cap\.?)\s+anterior\b|\banterior\s+capitulo\b""").containsMatchIn(norm)) {
+            if (activeRef.chapter <= 1) return null
+            val prevCh = activeRef.chapter - 1
+            return DetectedBiblicalRef(book, prevCh, if (activeRef.startVerse == null) null else 1, null, rawQuestion.trim())
+        }
+
+        // 4) "capítulo X" (opcionalmente com "verso Y")
+        val capMatch = Regex("""\b(?:capitulo|cap\.?)\s+(\d{1,3})(?:\s*,?\s*(?:verso|versiculo|v\.?)\s+(\d{1,3})(?:\s*[–—-]\s*(\d{1,3}))?)?""")
+            .find(norm)
+        if (capMatch != null) {
+            val ch = capMatch.groupValues[1].toIntOrNull() ?: return null
+            if (ch < 1 || (book.chapterCount > 0 && ch > book.chapterCount)) return null
+            val vStart = capMatch.groupValues[2].toIntOrNull()
+            val vEnd = capMatch.groupValues[3].toIntOrNull()?.takeIf { vStart != null && it >= vStart }
+            return DetectedBiblicalRef(book, ch, vStart, vEnd, rawQuestion.trim())
+        }
+
+        // 5) "verso Y" / "versículo Y-Z" ou pergunta curta "e o 17?"
+        val verseMatch = Regex("""\b(?:verso|versiculo|v\.?)\s+(\d{1,3})(?:\s*[–—-]\s*(\d{1,3}))?\b|^(?:e\s+(?:o|no|os)?\s*)?(\d{1,3})(?:\s*[–—-]\s*(\d{1,3}))?\??$""")
+            .find(norm)
+        if (verseMatch != null) {
+            val vStart = (verseMatch.groupValues[1].ifBlank { verseMatch.groupValues[3] }).toIntOrNull() ?: return null
+            val vEnd = (verseMatch.groupValues[2].ifBlank { verseMatch.groupValues[4] }).toIntOrNull()
+                ?.takeIf { it >= vStart }
+            val maxV = BookPanoramaAndHarmonyCatalog.getCanonicalVerseCount(book.id, activeRef.chapter)
+            if (vStart < 1 || (maxV > 0 && vStart > maxV)) return null
+            return DetectedBiblicalRef(book, activeRef.chapter, vStart, vEnd, rawQuestion.trim())
+        }
+
+        return null
+    }
+
+    private fun normalizeNoAccents(text: String): String {
+        val sb = StringBuilder(text.length)
+        for (ch in text) {
+            val chType = Character.getType(ch)
+            if (chType == Character.NON_SPACING_MARK.toInt() ||
+                chType == Character.COMBINING_SPACING_MARK.toInt() ||
+                chType == Character.ENCLOSING_MARK.toInt()
+            ) {
+                continue
+            }
+            sb.append(stripSingleCharAccent(ch))
+        }
+        return sb.toString()
+    }
+
     private fun stripSingleCharAccent(ch: Char): Char = when (ch.lowercaseChar()) {
         'á', 'à', 'â', 'ã', 'ä' -> 'a'
         'é', 'è', 'ê', 'ë' -> 'e'

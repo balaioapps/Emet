@@ -123,8 +123,11 @@ fun LexiconScreen(
     onCreateVideoFromDictionaryEntry: ((TheologicalDictionaryEntry) -> Unit)? = null,
     assistantMessages: List<com.example.domain.AssistantMessage> = emptyList(),
     assistantBusy: Boolean = false,
+    assistantContext: com.example.domain.AssistantConversationContext = com.example.domain.AssistantConversationContext(),
     onAskAssistant: (String) -> Unit = {},
     onClearAssistant: () -> Unit = {},
+    onClearAssistantContext: () -> Unit = {},
+    onConvertAssistantToOutline: (String, com.example.domain.AssistantAnswerPayload) -> Unit = { _, _ -> },
     onAssistantCopied: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -1345,10 +1348,13 @@ fun LexiconScreen(
                     messages = assistantMessages,
                     isBusy = assistantBusy,
                     activeTranslationName = activeTranslationName,
+                    conversationContext = assistantContext,
                     onAskQuestion = onAskAssistant,
                     onClearConversation = onClearAssistant,
+                    onClearContext = onClearAssistantContext,
                     onJumpToVerse = onJumpToVerse,
                     onSelectStrong = onSelectStrong,
+                    onConvertToOutline = onConvertAssistantToOutline,
                     onCopiedMessage = onAssistantCopied
                 )
             }

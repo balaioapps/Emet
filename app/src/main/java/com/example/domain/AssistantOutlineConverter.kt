@@ -1,0 +1,367 @@
+package com.example.domain
+
+import com.example.data.local.EmetSeedCatalog
+import com.example.data.model.OutlineVerseTrayItem
+import com.example.ui.viewmodel.OutlineEditorDraftState
+import com.example.ui.viewmodel.OutlineInsertTarget
+import com.example.ui.viewmodel.OutlineTopicDraft
+import java.util.Locale
+
+/**
+ * Converte uma resposta real do Assistente Bíblico Offline em um [OutlineEditorDraftState]
+ * pronto para edição e pregação, preservando estritamente as fontes locais citadas.
+ */
+object AssistantOutlineConverter {
+
+    fun buildOutlineDraft(
+        question: String,
+        answer: AssistantAnswerPayload,
+        primaryTranslationId: String,
+        primaryTranslationShortName: String,
+        now: Long = System.currentTimeMillis()
+    ): OutlineEditorDraftState {
+        val effectiveTransId = primaryTranslationId.ifBlank { EmetSeedCatalog.DEFAULT_TRANSLATION_ID }
+        val effectiveShort = primaryTranslationShortName.ifBlank { "KJF" }
+        val anchorVerse = answer.verses.firstOrNull()
+        val hasDirectVerseFocus = anchorVerse != null && answer.updatedContext.activeRefs.isNotEmpty()
+
+        val baseRef = when {
+            answer.comparisonReferenceLabel.isNotBlank() && answer.translationComparisons.isNotEmpty() ->
+                "${answer.comparisonReferenceLabel} ($effectiveShort)"
+            anchorVerse != null ->
+                "${anchorVerse.referenceLabel} (${anchorVerse.translationShortName.ifBlank { effectiveShort }})"
+            else -> ""
+        }
+
+        val cleanQuestion = question
+            .trim()
+            .removePrefix("?")
+            .removeSuffix("?")
+            .trim()
+
+        val title = when {
+            answer.dictionaryEntries.isNotEmpty() && !hasDirectVerseFocus ->
+                "Estudo: ${answer.dictionaryEntries.first().termPt.substringBefore("(").trim()}"
+            hasDirectVerseFocus && anchorVerse != null && cleanQuestion.length <= 28 ->
+                "Estudo em ${anchorVerse.referenceLabel}"
+            cleanQuestion.isNotBlank() && cleanQuestion.length <= 64 ->
+                cleanQuestion.replaceFirstChar {
+                    if (it.isLowerCase()) it.titlecase(Locale("pt", "BR")) else it.toString()
+                }
+            anchorVerse != null -> "Estudo em ${anchorVerse.referenceLabel}"
+            answer.strongEntries.isNotEmpty() ->
+                "Estudo Léxico: ${answer.strongEntries.first().code} (${answer.strongEntries.first().transliteration})"
+            else -> "Estudo Bíblico Offline"
+        }.take(96)
+
+        val introductionRich = buildString {
+            if (anchorVerse != null) {
+                appendLine("> **${anchorVerse.referenceLabel} (${anchorVerse.translationShortName.ifBlank { effectiveShort }}):** \"${anchorVerse.text}\"")
+                appendLine()
+            }
+            val topPanorama = answer.bookPanoramas.firstOrNull()
+            if (topPanorama != null) {
+                appendLine("**Contexto do Livro (${topPanorama.bookName}):** ${topPanorama.centralTheme}")
+                appendLine("- **Autor e Data:** ${topPanorama.author} (${topPanorama.dateRange})")
+                if (topPanorama.audienceAndContext.isNotBlank()) {
+                    appendLine("- **Destinatários:** ${topPanorama.audienceAndContext}")
+                }
+                appendLine()
+            }
+            if (answer.personalNotes.isNotEmpty()) {
+                appendLine("**Notas e Destaques do seu Caderno:**")
+                answer.personalNotes.take(3).forEach { note ->
+                    val label = if (note.highlightThemeLabel.isNotBlank()) "[${note.highlightThemeLabel}] " else ""
+                    val titlePrefix = if (note.title.isNotBlank()) "${note.title}: " else ""
+                    appendLine("- **${note.referenceLabel}** $label$titlePrefix${note.excerpt}")
+                }
+            }
+        }.trim()
+
+        val topics = mutableListOf<OutlineTopicDraft>()
+        val baseKey = now
+
+        // Topic 1: Texto Bíblico & Comparação de Traduções
+        if (answer.verses.isNotEmpty() || answer.translationComparisons.size > 1) {
+            val body = buildString {
+                if (answer.verses.isNotEmpty()) {
+                    answer.verses.forEach { v ->
+                        val badge = if (v.badge.isNotBlank()) " — *${v.badge}*" else ""
+                        appendLine("- **${v.referenceLabel} (${v.translationShortName}):** \"${v.text}\"$badge")
+                    }
+                }
+                if (answer.translationComparisons.size > 1) {
+                    if (isNotEmpty()) appendLine()
+                    appendLine("**Comparação entre Traduções (${answer.comparisonReferenceLabel}):**")
+                    answer.translationComparisons.forEach { tr ->
+                        appendLine("- **${tr.shortName}:** ${tr.text}")
+                    }
+                }
+            }.trim()
+
+            val refsEncoded = buildList {
+                answer.verses.forEach {
+                    add(LexicalDiffEngine.encodeOutlineReference(it.bookId, it.chapter, it.verse, effectiveTransId))
+                }
+                if (answer.comparisonBookId > 0 && answer.comparisonChapter > 0 && answer.comparisonVerse > 0) {
+                    add(
+                        LexicalDiffEngine.encodeOutlineReference(
+                            answer.comparisonBookId,
+                            answer.comparisonChapter,
+                            answer.comparisonVerse,
+                            effectiveTransId
+                        )
+                    )
+                }
+            }.distinct().joinToString(";")
+
+            topics.add(
+                OutlineTopicDraft(
+                    localKey = baseKey + topics.size,
+                    title = if (answer.translationComparisons.size > 1) {
+                        "I. Exposição do Texto & Traduções"
+                    } else {
+                        "I. Base Bíblica do Estudo"
+                    },
+                    bodyRich = body,
+                    linkedReferences = refsEncoded,
+                    strongRefs = ""
+                )
+            )
+        }
+
+        // Topic 2: Original (Strong) & Síntese Teológica
+        if (answer.strongEntries.isNotEmpty() || answer.dictionaryEntries.isNotEmpty()) {
+            val body = buildString {
+                if (answer.strongEntries.isNotEmpty()) {
+                    appendLine("**Palavras-Chave no Original (Strong):**")
+                    answer.strongEntries.forEach { s ->
+                        val usage = if (s.usageHint.isNotBlank()) " · No texto: \"${s.usageHint}\"" else ""
+                        appendLine("- **${s.code} — ${s.lemma}** (*${s.transliteration}*, ${s.language}): ${s.shortDef}$usage")
+                    }
+                }
+                if (answer.dictionaryEntries.isNotEmpty()) {
+                    if (isNotEmpty()) appendLine()
+                    appendLine("**Dicionário Teológico do Emet:**")
+                    answer.dictionaryEntries.forEach { d ->
+                        appendLine("- **${d.termPt}** (${d.originalTerms}): ${d.summary}")
+                        if (d.biblicalTheology.isNotBlank()) {
+                            appendLine("  *Teologia bíblica:* ${d.biblicalTheology}")
+                        }
+                    }
+                }
+            }.trim()
+
+            val strongCodes = (answer.strongEntries.map { it.code } +
+                answer.dictionaryEntries.flatMap { it.strongCodes })
+                .distinct()
+                .take(8)
+                .joinToString(",")
+
+            topics.add(
+                OutlineTopicDraft(
+                    localKey = baseKey + topics.size,
+                    title = "${romanNumeral(topics.size)}. Termos no Original & Síntese Teológica",
+                    bodyRich = body,
+                    linkedReferences = "",
+                    strongRefs = strongCodes
+                )
+            )
+        }
+
+        // Topic 3: Comentários Bíblicos & Harmonia Sinótica
+        if (answer.commentaries.isNotEmpty() || answer.harmonyEvents.isNotEmpty()) {
+            val body = buildString {
+                if (answer.commentaries.isNotEmpty()) {
+                    appendLine("**Comentários do Acervo Local:**")
+                    answer.commentaries.forEach { c ->
+                        val heading = if (c.title.isNotBlank()) " (${c.title})" else ""
+                        appendLine("- **${c.source} · ${c.referenceLabel}$heading:** ${c.excerpt}")
+                    }
+                }
+                if (answer.harmonyEvents.isNotEmpty()) {
+                    if (isNotEmpty()) appendLine()
+                    appendLine("**Harmonia dos Evangelhos:**")
+                    answer.harmonyEvents.forEach { h ->
+                        appendLine("- **${h.title}** (${h.parallelLabels.joinToString(", ")}): ${h.summaryPt}")
+                    }
+                }
+            }.trim()
+
+            val commRefs = (answer.commentaries.map {
+                LexicalDiffEngine.encodeOutlineReference(it.bookId, it.chapter, it.verse, effectiveTransId)
+            } + answer.harmonyEvents.map {
+                LexicalDiffEngine.encodeOutlineReference(it.bookId, it.chapter, it.verseStart, effectiveTransId)
+            }).distinct().joinToString(";")
+
+            topics.add(
+                OutlineTopicDraft(
+                    localKey = baseKey + topics.size,
+                    title = "${romanNumeral(topics.size)}. Análise Exegética e Contexto Histórico",
+                    bodyRich = body,
+                    linkedReferences = commRefs,
+                    strongRefs = ""
+                )
+            )
+        }
+
+        // Topic 4: Referências Cruzadas (TSK) & Citações AT ↔ NT
+        if (answer.crossReferences.isNotEmpty() || answer.citations.isNotEmpty()) {
+            val body = buildString {
+                if (answer.citations.isNotEmpty()) {
+                    appendLine("**Citações Diretas e Conexões AT ↔ NT:**")
+                    answer.citations.forEach { ct ->
+                        val quote = if (ct.targetText.isNotBlank()) " — \"${ct.targetText}\"" else ""
+                        appendLine("- **[${ct.category}] ${ct.targetReferenceLabel}:** ${ct.note}$quote")
+                    }
+                }
+                if (answer.crossReferences.isNotEmpty()) {
+                    if (isNotEmpty()) appendLine()
+                    appendLine("**Referências Cruzadas (TSK):**")
+                    answer.crossReferences.forEach { xr ->
+                        val badge = if (xr.badge.isNotBlank()) " [${xr.badge}]" else ""
+                        appendLine("- **${xr.referenceLabel}$badge:** \"${xr.text}\"")
+                    }
+                }
+            }.trim()
+
+            val xrRefs = (answer.citations.map {
+                LexicalDiffEngine.encodeOutlineReference(it.bookId, it.chapter, it.verse, effectiveTransId)
+            } + answer.crossReferences.map {
+                LexicalDiffEngine.encodeOutlineReference(it.bookId, it.chapter, it.verse, effectiveTransId)
+            }).distinct().joinToString(";")
+
+            topics.add(
+                OutlineTopicDraft(
+                    localKey = baseKey + topics.size,
+                    title = "${romanNumeral(topics.size)}. Referências Cruzadas e Conexões Bíblicas",
+                    bodyRich = body,
+                    linkedReferences = xrRefs,
+                    strongRefs = ""
+                )
+            )
+        }
+
+        // Topic 5: Aplicação Devocional (Spurgeon)
+        if (answer.devotionals.isNotEmpty()) {
+            val body = buildString {
+                answer.devotionals.forEach { d ->
+                    appendLine("**${d.titlePt}** (${d.scriptureRefPt} · ${d.dateLabelPt}):")
+                    appendLine(d.excerpt)
+                    appendLine()
+                }
+            }.trim()
+
+            val devRefs = answer.devotionals.map {
+                LexicalDiffEngine.encodeOutlineReference(it.bookId, it.chapter, it.verseStart, effectiveTransId)
+            }.distinct().joinToString(";")
+
+            topics.add(
+                OutlineTopicDraft(
+                    localKey = baseKey + topics.size,
+                    title = "${romanNumeral(topics.size)}. Aplicação Devocional",
+                    bodyRich = body,
+                    linkedReferences = devRefs,
+                    strongRefs = ""
+                )
+            )
+        }
+
+        if (topics.isEmpty()) {
+            topics.add(
+                OutlineTopicDraft(
+                    localKey = baseKey,
+                    title = "I. Resumo da Pesquisa Offline",
+                    bodyRich = answer.summary,
+                    linkedReferences = "",
+                    strongRefs = ""
+                )
+            )
+        }
+
+        val conclusionRich = buildString {
+            val primaryPanorama = answer.bookPanoramas.firstOrNull()
+            if (primaryPanorama != null) {
+                appendLine("**Eixo Central (${primaryPanorama.bookName}):** ${primaryPanorama.centralTheme}")
+            }
+            if (baseRef.isNotBlank()) {
+                append("- Releia e aplique **$baseRef** à luz das referências e termos originais levantados neste estudo.")
+            } else if (isNotBlank()) {
+                append("- Aplique as passagens e princípios bíblicos reunidos acima à realidade da igreja.")
+            }
+        }.trim()
+
+        // Populate Verse Tray cleanly from all distinct verses, citations, and cross-references found
+        val trayItems = mutableListOf<OutlineVerseTrayItem>()
+        val seenTrayKeys = mutableSetOf<String>()
+
+        fun pushTray(
+            bookId: Int,
+            chapter: Int,
+            verse: Int,
+            refLabel: String,
+            text: String,
+            transShort: String
+        ) {
+            if (bookId <= 0 || chapter <= 0 || verse <= 0 || text.isBlank()) return
+            if (trayItems.size >= 16) return
+            val key = "$bookId:$chapter:$verse"
+            if (!seenTrayKeys.add(key)) return
+            trayItems.add(
+                OutlineVerseTrayItem(
+                    outlineId = 0L,
+                    bookId = bookId,
+                    chapter = chapter,
+                    verseStart = verse,
+                    verseEnd = verse,
+                    translationId = effectiveTransId,
+                    translationShortName = transShort.ifBlank { effectiveShort },
+                    referenceLabel = refLabel,
+                    verseText = text,
+                    createdAt = now + trayItems.size
+                )
+            )
+        }
+
+        answer.verses.forEach {
+            pushTray(it.bookId, it.chapter, it.verse, it.referenceLabel, it.text, it.translationShortName)
+        }
+        answer.citations.forEach {
+            pushTray(it.bookId, it.chapter, it.verse, it.targetReferenceLabel, it.targetText, effectiveShort)
+        }
+        answer.crossReferences.forEach {
+            pushTray(it.bookId, it.chapter, it.verse, it.referenceLabel, it.text, it.translationShortName)
+        }
+
+        return OutlineEditorDraftState(
+            isOpen = true,
+            outlineId = 0L,
+            autoSaveEnabled = true,
+            createdAt = now,
+            title = title,
+            subtitle = "Estudo gerado offline pelo Assistente do Emet",
+            category = if (hasDirectVerseFocus) "Expositivo" else "Temático",
+            baseReference = baseRef,
+            defaultTranslationId = effectiveTransId,
+            targetDurationText = "35",
+            introductionRich = introductionRich,
+            conclusionRich = conclusionRich,
+            showIntroSection = introductionRich.isNotBlank(),
+            showConclusionSection = conclusionRich.isNotBlank(),
+            showVerseTraySection = true,
+            topics = topics,
+            trayItems = trayItems,
+            insertTarget = OutlineInsertTarget.TOPIC(0)
+        )
+    }
+
+    private fun romanNumeral(indexZeroBased: Int): String = when (indexZeroBased) {
+        0 -> "I"
+        1 -> "II"
+        2 -> "III"
+        3 -> "IV"
+        4 -> "V"
+        5 -> "VI"
+        else -> (indexZeroBased + 1).toString()
+    }
+}

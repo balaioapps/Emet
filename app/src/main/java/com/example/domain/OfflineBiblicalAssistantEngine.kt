@@ -2,125 +2,24 @@ package com.example.domain
 
 import android.content.Context
 import com.example.data.model.BibleBook
+import com.example.data.model.BibleVerse
+import com.example.data.model.HighlightTheme
 import com.example.data.model.StrongEntry
+import com.example.data.model.VerseHighlight
+import com.example.data.model.VerseNote
 import com.example.data.repository.BibleSearchNormalizer
 import com.example.data.repository.EmetRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
-data class AssistantVerseHit(
-    val bookId: Int,
-    val chapter: Int,
-    val verse: Int,
-    val referenceLabel: String,
-    val text: String,
-    val translationShortName: String,
-    val badge: String = ""
-)
-
-data class AssistantStrongHit(
-    val code: String,
-    val lemma: String,
-    val transliteration: String,
-    val language: String,
-    val shortDef: String,
-    val usageHint: String = ""
-)
-
-data class AssistantCommentaryHit(
-    val source: String,
-    val referenceLabel: String,
-    val title: String,
-    val excerpt: String,
-    val bookId: Int,
-    val chapter: Int,
-    val verse: Int
-)
-
-data class AssistantDevotionalHit(
-    val dateLabelPt: String,
-    val periodLabelPt: String,
-    val titlePt: String,
-    val scriptureRefPt: String,
-    val excerpt: String,
-    val bookId: Int,
-    val chapter: Int,
-    val verseStart: Int
-)
-
-data class AssistantDictHit(
-    val termPt: String,
-    val category: String,
-    val originalTerms: String,
-    val strongCodes: List<String>,
-    val summary: String
-)
-
-data class AssistantAnswerPayload(
-    val summary: String,
-    val sourceBadges: List<String>,
-    val verses: List<AssistantVerseHit> = emptyList(),
-    val crossReferences: List<AssistantVerseHit> = emptyList(),
-    val strongEntries: List<AssistantStrongHit> = emptyList(),
-    val dictionaryEntries: List<AssistantDictHit> = emptyList(),
-    val commentaries: List<AssistantCommentaryHit> = emptyList(),
-    val devotionals: List<AssistantDevotionalHit> = emptyList()
-) {
-    val totalEvidenceCount: Int
-        get() = verses.size + crossReferences.size + strongEntries.size +
-            dictionaryEntries.size + commentaries.size + devotionals.size
-
-    fun toPlainText(question: String): String = buildString {
-        appendLine("Pergunta: $question")
-        appendLine()
-        appendLine(summary)
-        if (verses.isNotEmpty()) {
-            appendLine()
-            appendLine("VERSÍCULOS")
-            verses.forEach { appendLine("• ${it.referenceLabel} (${it.translationShortName}): ${it.text}") }
-        }
-        if (strongEntries.isNotEmpty()) {
-            appendLine()
-            appendLine("PALAVRAS NO ORIGINAL (STRONG)")
-            strongEntries.forEach { appendLine("• ${it.code} (${it.lemma} · ${it.transliteration}): ${it.shortDef}") }
-        }
-        if (dictionaryEntries.isNotEmpty()) {
-            appendLine()
-            appendLine("DICIONÁRIO TEOLÓGICO")
-            dictionaryEntries.forEach { appendLine("• ${it.termPt} (${it.category}): ${it.summary}") }
-        }
-        if (commentaries.isNotEmpty()) {
-            appendLine()
-            appendLine("COMENTÁRIOS")
-            commentaries.forEach { appendLine("• ${it.source} — ${it.referenceLabel}: ${it.excerpt}") }
-        }
-        if (crossReferences.isNotEmpty()) {
-            appendLine()
-            appendLine("REFERÊNCIAS CRUZADAS")
-            crossReferences.forEach { appendLine("• ${it.referenceLabel}: ${it.text}") }
-        }
-        if (devotionals.isNotEmpty()) {
-            appendLine()
-            appendLine("DEVOCIONAIS (SPURGEON)")
-            devotionals.forEach { appendLine("• ${it.titlePt} (${it.scriptureRefPt}): ${it.excerpt}") }
-        }
-    }.trim()
-}
-
-data class AssistantMessage(
-    val id: Long,
-    val isUser: Boolean,
-    val text: String,
-    val timestampMs: Long = System.currentTimeMillis(),
-    val answer: AssistantAnswerPayload? = null
-)
-
 /**
  * Assistente Bíblico 100% offline e sem alucinação.
  * Responde exclusivamente a partir do acervo local do Emet:
- * Bíblias instaladas, Interlinear, Léxico Strong, Dicionário Teológico,
- * Comentários (Aquifer / Catena), Referências Cruzadas (TSK) e Devocionais de Spurgeon.
+ * Bíblias instaladas (com comparação entre traduções), Interlinear, Léxico Strong,
+ * Dicionário Teológico unificado, Comentários balanceados (Aquifer / Patrística / Massorética),
+ * Panorama dos 66 livros, Harmonia dos Evangelhos, Citações AT ↔ NT, Referências TSK,
+ * Devocionais de Spurgeon e Notas/Destaques do próprio Caderno do usuário.
  */
 object OfflineBiblicalAssistantEngine {
 
@@ -134,34 +33,83 @@ object OfflineBiblicalAssistantEngine {
         "e", "ou", "nem", "se", "não", "nao", "sim", "já", "ja", "mais", "menos", "muito",
         "muita", "muitos", "muitas", "meu", "minha", "meus", "minhas", "seu", "sua", "seus",
         "suas", "nosso", "nossa", "isso", "isto", "aquilo", "esse", "essa", "este", "esta",
+        "ele", "ela", "eles", "elas", "dele", "dela", "disso", "disto", "daquilo", "nisso",
         "me", "te", "lhe", "nos", "vos", "ser", "estar", "ter", "haver", "fazer", "ir", "vir",
         "diz", "dizer", "fala", "falar", "biblia", "bíblia", "versiculo", "versículo",
         "versiculos", "versículos", "texto", "passagem", "explique", "explica", "explicar",
         "significa", "significado", "quer", "queria", "saber", "posso", "devo", "faco", "faço",
-        "sobre", "respeito", "encontrar", "achar", "mostrar", "mostre", "traga", "traz",
-        "palavra", "palavras", "termo", "grego", "hebraico", "original", "aramaico", "strong",
-        "transliteracao", "transliteração", "lidere", "ajude", "ajuda", "dica", "dúvida", "duvida"
+        "respeito", "encontrar", "achar", "mostrar", "mostre", "traga", "traz", "veja", "ver",
+        "palavra", "palavras", "termo", "termos", "grego", "hebraico", "original", "originais",
+        "aramaico", "strong", "transliteracao", "transliteração", "lidere", "ajude", "ajuda",
+        "dica", "dúvida", "duvida", "tem", "tenho", "temos", "tinha", "existe", "existem",
+        "algum", "alguma", "algumas", "alguns", "outra", "outras", "outro", "outros", "aqui",
+        "ainda", "tambem", "também", "detalhes", "livro", "compara", "compare", "mostra",
+        "explica", "diga", "fale", "conte", "quem", "escreveu", "autoria", "escrito", "epoca",
+        "época", "destinatario", "destinatário", "destinatarios", "destinatários", "definicao",
+        "definição", "conceito", "diferenca", "diferença", "biblico", "bíblico", "teologico",
+        "teológico", "vencer", "lidar", "superar", "entender", "compreender", "acerca",
+        "poderia", "gostaria", "quero", "quais", "qual", "onde", "esta", "está", "versa",
+        "trata", "seguinte", "anterior", "carta", "epistola", "epístola", "evangelho"
+    )
+
+    private val followUpOnlyWords = setOf(
+        "traducao", "traducoes", "versao", "versoes", "comparar", "compare", "comparacao",
+        "contexto", "historico", "historia", "panorama", "autor", "epoca", "harmonia",
+        "sinotico", "sinoticos", "citacao", "citacoes", "comentario", "comentarios",
+        "patristico", "patristicos", "patristica", "catena", "aquifer", "massoretica",
+        "referencia", "referencias", "cruzada", "cruzadas", "paralelo", "paralelos", "tsk",
+        "devocional", "devocionais", "spurgeon", "meditacao", "caderno", "anotei",
+        "anotacao", "anotacoes", "nota", "notas", "destaque", "destaques", "aprofunde",
+        "aprofundar", "etimologia", "lema", "verso", "capitulo", "esboco", "biblias",
+        "tema", "central", "resumo", "data", "doutrina", "dicionario"
     )
 
     // Curated biblical concept synonym clusters (PT-BR) for high recall without inventing content
     private val conceptSynonyms: List<List<String>> = listOf(
         listOf("ansiedade", "ansioso", "ansiosos", "preocupacao", "preocupação", "medo", "temor", "inquieta", "paz", "descanso"),
         listOf("perdao", "perdão", "perdoar", "perdoado", "misericordia", "misericórdia", "reconciliacao", "reconciliação", "ofensa"),
-        listOf("graca", "graça", "favor", "misericordia", "misericórdia", "bondade", "compaixao", "compaixão"),
-        listOf("fe", "fé", "crer", "crença", "crenca", "confianca", "confiança", "confiar", "obras"),
+        listOf("graca", "graça", "favor", "misericordia", "misericórdia", "bondade", "compaixao", "compaixão", "benignidade"),
+        listOf("fe", "fé", "crer", "crença", "crenca", "confianca", "confiança", "confiar", "fidelidade"),
         listOf("oracao", "oração", "orar", "suplica", "súplica", "intercessao", "intercessão", "jejum", "clamar"),
-        listOf("salvacao", "salvação", "salvar", "redencao", "redenção", "justificacao", "justificação", "eterna"),
+        listOf("salvacao", "salvação", "salvar", "redencao", "redenção", "justificacao", "justificação", "eterna", "resgate"),
         listOf("amor", "amar", "caridade", "agape", "ágape", "afeicao", "afeição", "proximo", "próximo"),
         listOf("sabedoria", "sabio", "sábio", "discernimento", "entendimento", "prudencia", "prudência", "conselho"),
-        listOf("familia", "família", "casamento", "esposa", "esposo", "marido", "mulher", "filhos", "pais", "lar"),
-        listOf("sofrimento", "sofrer", "dor", "provacao", "provação", "tribulacao", "tribulação", "aflição", "aflicao", "consolo"),
-        listOf("dinheiro", "riqueza", "riquezas", "prosperidade", "ofertas", "dizimo", "dízimo", "generosidade", "avareza"),
-        listOf("espirito", "espírito", "consolador", "paracleto", "dons", "pentecostes", "santificacao", "santificação"),
-        listOf("igreja", "comunhao", "comunhão", "congregacao", "congregação", "corpo", "irmãos", "irmaos"),
-        listOf("esperanca", "esperança", "ceu", "céu", "eternidade", "ressurreicao", "ressurreição", "volta"),
-        listOf("pecado", "arrependimento", "arrepender", "confissao", "confissão", "culpa", "transgressao", "transgressão"),
-        listOf("proposito", "propósito", "vontade", "chamado", "vocacao", "vocação", "direcao", "direção", "caminho"),
-        listOf("luto", "tristeza", "choro", "consolo", "consolacao", "consolação", "depressao", "depressão", "angustia", "angústia")
+        listOf("familia", "família", "casamento", "conjuge", "cônjuge", "esposa", "esposo", "marido", "mulher", "filhos", "pais", "lar"),
+        listOf("sofrimento", "sofrer", "dor", "provacao", "provação", "tribulacao", "tribulação", "aflição", "aflicao", "consolo", "desanimo", "desânimo", "luta"),
+        listOf("dinheiro", "riqueza", "riquezas", "prosperidade", "ofertas", "dizimo", "dízimo", "generosidade", "avareza", "mordomia"),
+        listOf("espirito", "espírito", "consolador", "paracleto", "dons", "pentecostes", "santificacao", "santificação", "santidade", "santo"),
+        listOf("igreja", "comunhao", "comunhão", "congregacao", "congregação", "corpo", "irmãos", "irmaos", "ministerio", "ministério"),
+        listOf("esperanca", "esperança", "ceu", "céu", "eternidade", "ressurreicao", "ressurreição", "volta", "parousia"),
+        listOf("pecado", "arrependimento", "arrepender", "confissao", "confissão", "culpa", "transgressao", "transgressão", "iniquidade"),
+        listOf("proposito", "propósito", "vontade", "chamado", "vocacao", "vocação", "direcao", "direção", "caminho", "missao", "missão"),
+        listOf("luto", "tristeza", "choro", "consolo", "consolacao", "consolação", "depressao", "depressão", "angustia", "angústia", "abatimento"),
+        listOf("humildade", "humilde", "mansidao", "mansidão", "orgulho", "soberba", "servo"),
+        listOf("lideranca", "liderança", "pastor", "pastoreio", "ensino", "discipulado", "exortacao", "exortação"),
+        listOf("batalha", "espiritual", "armadura", "tentacao", "tentação", "vencer", "vitoria", "vitória"),
+        listOf("adoracao", "adoração", "louvor", "culto", "reverencia", "reverência", "temor"),
+        listOf("justica", "justiça", "justo", "retidao", "retidão", "verdade", "fidelidade")
+    )
+
+    // Safe morphological stem expansions (prefix length >= 4)
+    private val stemExpansions: List<Pair<String, List<String>>> = listOf(
+        "perdo" to listOf("perdao", "perdoar", "misericordia"),
+        "santif" to listOf("santificacao", "santo", "santidade"),
+        "justif" to listOf("justificacao", "justo", "justica"),
+        "orac" to listOf("oracao", "orar", "suplica"),
+        "orar" to listOf("oracao", "suplica", "clamar"),
+        "ansio" to listOf("ansiedade", "preocupacao", "paz"),
+        "ansie" to listOf("ansiedade", "ansioso", "paz"),
+        "arrepend" to listOf("arrependimento", "arrepender", "pecado"),
+        "esperanc" to listOf("esperanca", "esperar", "ressurreicao"),
+        "misericord" to listOf("misericordia", "graca", "compaixao"),
+        "humild" to listOf("humildade", "humilde", "mansidao"),
+        "sabedor" to listOf("sabedoria", "sabio", "discernimento"),
+        "desanim" to listOf("desanimo", "consolo", "esperanca", "sofrimento"),
+        "sofri" to listOf("sofrimento", "sofrer", "tribulacao", "consolo"),
+        "sofrer" to listOf("sofrimento", "aflição", "consolo"),
+        "lutas" to listOf("provacao", "tribulacao", "batalha", "vitoria"),
+        "reconcil" to listOf("reconciliacao", "paz", "perdao"),
+        "batism" to listOf("batismo", "espirito", "fe")
     )
 
     suspend fun answer(
@@ -170,14 +118,17 @@ object OfflineBiblicalAssistantEngine {
         question: String,
         translationId: String,
         translationShortName: String,
+        secondaryTranslationId: String = "",
         books: List<BibleBook>,
-        allStrongEntries: List<StrongEntry>
+        allStrongEntries: List<StrongEntry>,
+        conversationContext: AssistantConversationContext = AssistantConversationContext()
     ): AssistantAnswerPayload = withContext(Dispatchers.IO) {
         val trimmed = question.trim()
         if (trimmed.length < 2) {
             return@withContext AssistantAnswerPayload(
                 summary = "Digite uma pergunta, tema bíblico, referência (ex.: João 3:16) ou código Strong (ex.: H2617).",
-                sourceBadges = emptyList()
+                sourceBadges = emptyList(),
+                updatedContext = conversationContext
             )
         }
 
@@ -189,15 +140,19 @@ object OfflineBiblicalAssistantEngine {
             "$letter${num.toString().padStart(4, '0')}"
         }.distinct().toList()
 
+        val focusIntent = classifyFollowUpIntent(trimmed)
+
         // 1) Direct Strong code query
         if (explicitStrongCodes.isNotEmpty() && detectedRefs.isEmpty()) {
             return@withContext buildStrongDirectAnswer(
+                context = context,
                 repository = repository,
                 strongCodes = explicitStrongCodes,
                 allStrongEntries = allStrongEntries,
                 translationId = translationId,
                 translationShortName = translationShortName,
-                booksById = booksById
+                booksById = booksById,
+                focusIntent = focusIntent
             )
         }
 
@@ -209,33 +164,235 @@ object OfflineBiblicalAssistantEngine {
                 refs = detectedRefs.take(3),
                 translationId = translationId,
                 translationShortName = translationShortName,
+                secondaryTranslationId = secondaryTranslationId,
                 booksById = booksById,
-                allStrongEntries = allStrongEntries
+                allStrongEntries = allStrongEntries,
+                focusIntent = focusIntent
             )
         }
 
-        // 3) Lexical / Original-language or general conceptual/doctrinal question
-        val lower = trimmed.lowercase(Locale.ROOT)
-        val prefersOriginal = lower.contains("grego") || lower.contains("hebraico") ||
-            lower.contains("original") || lower.contains("significa") ||
-            lower.contains("aramaico") || lower.contains("strong") ||
-            lower.contains("transliteração") || lower.contains("transliteracao")
+        // 2.5) Relative follow-up reference (e.g., "e o verso seguinte?", "e o versículo 17?", "e no cap 9?")
+        if (detectedRefs.isEmpty() && conversationContext.activeRefs.isNotEmpty()) {
+            val relativeRef = OfflineReferenceDetector.resolveRelativeFollowUpRef(
+                rawQuestion = trimmed,
+                activeRef = conversationContext.activeRefs.first(),
+                booksById = booksById
+            )
+            if (relativeRef != null) {
+                return@withContext buildReferenceAnswer(
+                    context = context,
+                    repository = repository,
+                    refs = listOf(relativeRef),
+                    translationId = translationId,
+                    translationShortName = translationShortName,
+                    secondaryTranslationId = secondaryTranslationId,
+                    booksById = booksById,
+                    allStrongEntries = allStrongEntries,
+                    focusIntent = focusIntent,
+                    isContextFollowUp = true
+                )
+            }
+        }
 
+        // 2.6) Book-level mention without chapter/verse (e.g., "Quem escreveu Romanos?", "Tema de Apocalipse", "O que Tiago fala sobre fé?")
+        val mentionedBook = if (detectedRefs.isEmpty()) {
+            OfflineReferenceDetector.detectMentionedBook(trimmed, books)
+        } else {
+            null
+        }
         val keywords = extractKeywords(trimmed)
-        val expandedKeywords = expandWithSynonyms(keywords)
-        val primaryTerms = (keywords + expandedKeywords).distinct().take(6)
+        val bookNameNorm = mentionedBook?.let { BibleSearchNormalizer.normalizeForBibleSearch(it.name) }.orEmpty()
+        val substantiveNewKeywords = keywords.filter { kw ->
+            val norm = BibleSearchNormalizer.normalizeForBibleSearch(kw)
+            norm !in followUpOnlyWords && (bookNameNorm.isBlank() || norm != bookNameNorm)
+        }
 
-        if (primaryTerms.isEmpty()) {
-            return@withContext AssistantAnswerPayload(
-                summary = "Não identifiquei termos-chave suficientes na pergunta. Tente incluir um tema (ex.: ansiedade, perdão, graça), uma referência (ex.: Salmo 23) ou um código Strong (ex.: G26).",
-                sourceBadges = emptyList()
+        if (mentionedBook != null) {
+            return@withContext buildBookOverviewAnswer(
+                context = context,
+                repository = repository,
+                book = mentionedBook,
+                topicKeywordsInBook = substantiveNewKeywords,
+                translationId = translationId,
+                translationShortName = translationShortName,
+                secondaryTranslationId = secondaryTranslationId,
+                booksById = booksById,
+                allStrongEntries = allStrongEntries,
+                focusIntent = if (focusIntent == AssistantFollowUpIntent.NONE) {
+                    AssistantFollowUpIntent.PANORAMA_CONTEXT
+                } else {
+                    focusIntent
+                }
             )
         }
 
-        val verseHits = mutableListOf<AssistantVerseHit>()
-        val seenVerseKeys = mutableSetOf<String>()
-        for (term in primaryTerms.take(3)) {
-            if (verseHits.size >= 8) break
+        // 3) Conversational Follow-up Resolution (when user didn't repeat the ref/Strong/topic)
+        if (!conversationContext.isEmpty && isFollowUpQuery(trimmed, focusIntent, substantiveNewKeywords)) {
+            when {
+                conversationContext.activeRefs.isNotEmpty() -> {
+                    val restoredRefs = conversationContext.activeRefs.mapNotNull { it.toDetectedRef(booksById) }
+                    if (restoredRefs.isNotEmpty()) {
+                        return@withContext buildReferenceAnswer(
+                            context = context,
+                            repository = repository,
+                            refs = restoredRefs,
+                            translationId = translationId,
+                            translationShortName = translationShortName,
+                            secondaryTranslationId = secondaryTranslationId,
+                            booksById = booksById,
+                            allStrongEntries = allStrongEntries,
+                            focusIntent = focusIntent,
+                            isContextFollowUp = true
+                        )
+                    }
+                }
+                conversationContext.activeStrongCodes.isNotEmpty() -> {
+                    return@withContext buildStrongDirectAnswer(
+                        context = context,
+                        repository = repository,
+                        strongCodes = conversationContext.activeStrongCodes,
+                        allStrongEntries = allStrongEntries,
+                        translationId = translationId,
+                        translationShortName = translationShortName,
+                        booksById = booksById,
+                        focusIntent = focusIntent,
+                        isContextFollowUp = true
+                    )
+                }
+                conversationContext.activeTopicKeywords.isNotEmpty() -> {
+                    return@withContext buildTopicAnswer(
+                        context = context,
+                        repository = repository,
+                        keywords = conversationContext.activeTopicKeywords,
+                        rawQuestion = trimmed,
+                        translationId = translationId,
+                        translationShortName = translationShortName,
+                        secondaryTranslationId = secondaryTranslationId,
+                        booksById = booksById,
+                        allStrongEntries = allStrongEntries,
+                        focusIntent = focusIntent,
+                        isContextFollowUp = true
+                    )
+                }
+            }
+        }
+
+        // 4) Lexical / Original-language or general conceptual/doctrinal question
+        val effectiveTopicKeywords = substantiveNewKeywords.ifEmpty { keywords }
+        if (effectiveTopicKeywords.isEmpty()) {
+            return@withContext AssistantAnswerPayload(
+                summary = "Não identifiquei termos-chave suficientes na pergunta. Tente incluir um tema (ex.: ansiedade, perdão, graça), o nome de um livro (ex.: Romanos), uma referência (ex.: Salmo 23) ou um código Strong (ex.: G26).",
+                sourceBadges = emptyList(),
+                updatedContext = conversationContext
+            )
+        }
+
+        buildTopicAnswer(
+            context = context,
+            repository = repository,
+            keywords = effectiveTopicKeywords,
+            rawQuestion = trimmed,
+            translationId = translationId,
+            translationShortName = translationShortName,
+            secondaryTranslationId = secondaryTranslationId,
+            booksById = booksById,
+            allStrongEntries = allStrongEntries,
+            focusIntent = focusIntent,
+            isContextFollowUp = false
+        )
+    }
+
+    internal fun classifyFollowUpIntent(question: String): AssistantFollowUpIntent {
+        val norm = BibleSearchNormalizer.normalizeForBibleSearch(question)
+        return when {
+            norm.contains("grego") || norm.contains("hebraico") || norm.contains("aramaico") ||
+                norm.contains("original") || norm.contains("strong") || norm.contains("translit") ||
+                norm.contains("etimolog") || norm.contains("lema") -> AssistantFollowUpIntent.ORIGINAL
+            norm.contains("traduc") || norm.contains("versoes") || norm.contains("versao") ||
+                norm.contains("compar") || norm.contains("outras biblias") -> AssistantFollowUpIntent.TRANSLATIONS
+            norm.contains("caderno") || norm.contains("anotei") || norm.contains("anotac") ||
+                norm.contains("minhas notas") || norm.contains("destaque") -> AssistantFollowUpIntent.PERSONAL_NOTES
+            norm.contains("panorama") || norm.contains("contexto") || norm.contains("historic") ||
+                norm.contains("autor") || norm.contains("escreveu") || norm.contains("epoca") ||
+                norm.contains("destinatari") || norm.contains("harmonia") ||
+                norm.contains("sinotic") || norm.contains("citac") -> AssistantFollowUpIntent.PANORAMA_CONTEXT
+            norm.contains("comentario") || norm.contains("patristic") || norm.contains("catena") ||
+                norm.contains("aquifer") || norm.contains("massoret") -> AssistantFollowUpIntent.COMMENTARIES
+            norm.contains("referencia") || norm.contains("cruzad") || norm.contains("paralel") ||
+                norm.contains("tsk") -> AssistantFollowUpIntent.CROSS_REFS
+            norm.contains("devocional") || norm.contains("spurgeon") || norm.contains("meditac") ->
+                AssistantFollowUpIntent.DEVOTIONALS
+            norm.contains("o que e ") || norm.contains("definicao") || norm.contains("conceito") ||
+                norm.contains("doutrina") || norm.contains("dicionario") ->
+                AssistantFollowUpIntent.DICTIONARY
+            else -> AssistantFollowUpIntent.NONE
+        }
+    }
+
+    internal fun isFollowUpQuery(
+        rawQuestion: String,
+        intent: AssistantFollowUpIntent,
+        substantiveNewKeywords: List<String>
+    ): Boolean {
+        if (substantiveNewKeywords.isEmpty()) return true
+        val norm = BibleSearchNormalizer.normalizeForBibleSearch(rawQuestion)
+        val hasPronounFollowUp = norm.contains("disso") || norm.contains("sobre isso") ||
+            norm.contains("nela") || norm.contains("nele") || norm.contains("nesse texto") ||
+            norm.contains("essa passagem") || norm.contains("esse verso") || norm.contains("esse versiculo")
+        return hasPronounFollowUp && (intent != AssistantFollowUpIntent.NONE || substantiveNewKeywords.size <= 1)
+    }
+
+    private suspend fun buildTopicAnswer(
+        context: Context,
+        repository: EmetRepository,
+        keywords: List<String>,
+        rawQuestion: String,
+        translationId: String,
+        translationShortName: String,
+        secondaryTranslationId: String,
+        booksById: Map<Int, BibleBook>,
+        allStrongEntries: List<StrongEntry>,
+        focusIntent: AssistantFollowUpIntent,
+        isContextFollowUp: Boolean
+    ): AssistantAnswerPayload {
+        val prefersOriginal = focusIntent == AssistantFollowUpIntent.ORIGINAL ||
+            rawQuestion.contains("significa", ignoreCase = true)
+
+        val expandedKeywords = expandWithSynonyms(keywords)
+        val inflectedTerms = keywords.flatMap { generatePortugueseInflections(it) }.distinct()
+        val primaryTerms = (keywords + expandedKeywords + inflectedTerms).distinct().take(12)
+
+        // 1) Unified normalized Theological Dictionary search (core + Expanded + Supplementary)
+        val matchedRawDicts = searchUnifiedDictionaryEntries(primaryTerms, limit = 4)
+        val dictHits = matchedRawDicts.map { d ->
+            AssistantDictHit(
+                termPt = d.termPt,
+                category = d.category,
+                originalTerms = d.originalTerms,
+                strongCodes = d.strongCodes,
+                summary = d.summary.trim(),
+                biblicalTheology = trimExcerpt(d.biblicalTheology, 220)
+            )
+        }
+
+        // 2) Gather rich candidate pool for thematic verses:
+        //    - Key Passages from matching Theological Dictionary entries
+        //    - Verse search across core keywords + top inflections + top synonyms
+        val candidateVerses = linkedMapOf<String, BibleVerse>()
+        val keyPassageKeys = mutableSetOf<String>()
+        for (d in matchedRawDicts) {
+            for (kp in d.keyPassages) {
+                val kpKey = "${kp.bookId}:${kp.chapter}:${kp.verse}"
+                keyPassageKeys.add(kpKey)
+                if (kpKey !in candidateVerses) {
+                    val v = repository.getSingleVerse(translationId, kp.bookId, kp.chapter, kp.verse)
+                    if (v != null) candidateVerses[kpKey] = v
+                }
+            }
+        }
+
+        val searchQueries = (keywords + inflectedTerms.take(3) + expandedKeywords.take(3)).distinct().take(6)
+        for (term in searchQueries) {
             val found = runCatching {
                 repository.searchVerses(
                     translationId = translationId,
@@ -243,60 +400,63 @@ object OfflineBiblicalAssistantEngine {
                     ignorePunctuation = true
                 )
             }.getOrDefault(emptyList())
-            for (v in found) {
-                val key = "${v.bookId}:${v.chapter}:${v.verse}"
-                if (!seenVerseKeys.add(key)) continue
-                val bookName = booksById[v.bookId]?.name ?: "Livro ${v.bookId}"
-                verseHits.add(
-                    AssistantVerseHit(
-                        bookId = v.bookId,
-                        chapter = v.chapter,
-                        verse = v.verse,
-                        referenceLabel = "$bookName ${v.chapter}:${v.verse}",
-                        text = v.text.trim(),
-                        translationShortName = translationShortName,
-                        badge = if (term in keywords) "" else "Relacionado a \"$term\""
-                    )
-                )
-                if (verseHits.size >= 8) break
+            for (v in found.take(60)) {
+                candidateVerses.putIfAbsent("${v.bookId}:${v.chapter}:${v.verse}", v)
             }
+        }
+
+        // Fetch personal highlight/note keys to boost & surface user's Caderno connections
+        val allNotes = runCatching { repository.getAllNotesOnce() }.getOrDefault(emptyList())
+        val allHighlights = runCatching { repository.getAllHighlightsOnce() }.getOrDefault(emptyList())
+        val personalNoteKeys = (allNotes.map { "${it.bookId}:${it.chapter}:${it.verse}" } +
+            allHighlights.map { "${it.bookId}:${it.chapter}:${it.verse}" }).toSet()
+
+        val verseHits = scoreAndRankThematicVerses(
+            candidates = candidateVerses.values.toList(),
+            coreKeywords = keywords,
+            expandedTerms = (expandedKeywords + inflectedTerms).distinct(),
+            keyPassageKeys = keyPassageKeys,
+            personalNoteKeys = personalNoteKeys,
+            booksById = booksById,
+            translationShortName = translationShortName,
+            limit = 8
+        )
+
+        // Compare top verse hit across translations if requested or helpful
+        val anchorVerse = verseHits.firstOrNull()
+        val comparisons = if (anchorVerse != null &&
+            (focusIntent == AssistantFollowUpIntent.TRANSLATIONS || focusIntent == AssistantFollowUpIntent.NONE)
+        ) {
+            loadTranslationComparisons(
+                repository = repository,
+                bookId = anchorVerse.bookId,
+                chapter = anchorVerse.chapter,
+                verse = anchorVerse.verse,
+                primaryTranslationId = translationId,
+                secondaryTranslationId = secondaryTranslationId
+            )
+        } else {
+            emptyList()
         }
 
         val strongHits = mutableListOf<AssistantStrongHit>()
         val seenStrongCodes = mutableSetOf<String>()
-        for (term in primaryTerms.take(if (prefersOriginal) 4 else 2)) {
-            if (strongHits.size >= (if (prefersOriginal) 6 else 3)) break
+        val strongLimit = if (prefersOriginal || focusIntent == AssistantFollowUpIntent.DICTIONARY) 6 else 4
+        for (term in (keywords + expandedKeywords.take(3)).distinct().take(if (prefersOriginal) 5 else 3)) {
+            if (strongHits.size >= strongLimit) break
             val found = runCatching {
                 repository.searchStrong(term, allStrongEntries)
             }.getOrDefault(emptyList())
             for (s in found) {
                 if (!seenStrongCodes.add(s.code)) continue
                 strongHits.add(s.toAssistantHit())
-                if (strongHits.size >= (if (prefersOriginal) 6 else 3)) break
+                if (strongHits.size >= strongLimit) break
             }
         }
 
-        val dictHits = mutableListOf<AssistantDictHit>()
-        val seenDict = mutableSetOf<String>()
-        for (term in primaryTerms.take(4)) {
-            if (dictHits.size >= 4) break
-            TheologicalAndTskCatalog.searchDictionary(term, "Todos").forEach { d ->
-                if (dictHits.size < 4 && seenDict.add(d.id)) {
-                    dictHits.add(
-                        AssistantDictHit(
-                            termPt = d.termPt,
-                            category = d.category,
-                            originalTerms = d.originalTerms,
-                            strongCodes = d.strongCodes,
-                            summary = d.summary.trim()
-                        )
-                    )
-                }
-            }
-        }
-
-        // Also enrich Strong hits referenced by top dictionary entries if user asked for original meanings
-        if (prefersOriginal && dictHits.isNotEmpty() && strongHits.size < 6) {
+        if ((prefersOriginal || focusIntent == AssistantFollowUpIntent.DICTIONARY) &&
+            dictHits.isNotEmpty() && strongHits.size < 6
+        ) {
             dictHits.flatMap { it.strongCodes }.distinct().forEach { code ->
                 if (strongHits.size >= 6 || code in seenStrongCodes) return@forEach
                 val entry = repository.getStrongByCode(code)
@@ -307,74 +467,361 @@ object OfflineBiblicalAssistantEngine {
             }
         }
 
-        val commentaryHits = mutableListOf<AssistantCommentaryHit>()
-        val seenComm = mutableSetOf<String>()
-        val commentaryQueries = keywords.take(2).flatMap { kw ->
+        // Balanced Commentaries (Aquifer + Patrística + Massorética)
+        val commentaryPool = mutableListOf<com.example.data.model.VerseCommentary>()
+        val commentaryQueries = keywords.take(3).flatMap { kw ->
             val fixed = OfflinePortugueseProofreader.proofread(kw).text.lowercase(Locale.ROOT)
-            listOf(kw, fixed).distinct()
+            val norm = BibleSearchNormalizer.normalizeForBibleSearch(kw)
+            listOf(kw, fixed, norm).distinct().filter { it.length >= 3 }
+        }.distinct()
+        for (term in commentaryQueries.take(4)) {
+            if (commentaryPool.size >= 24) break
+            val found = runCatching { repository.searchCommentaries(term, limit = 16) }.getOrDefault(emptyList())
+            commentaryPool.addAll(found)
         }
-        for (term in commentaryQueries) {
-            if (commentaryHits.size >= 3) break
-            val found = runCatching { repository.searchCommentaries(term, limit = 8) }.getOrDefault(emptyList())
-            for (c in found) {
-                val cKey = "${c.bookId}:${c.chapter}:${c.verse}:${c.source}"
-                if (!seenComm.add(cKey)) continue
-                val bookName = booksById[c.bookId]?.name ?: "Livro ${c.bookId}"
-                commentaryHits.add(
-                    AssistantCommentaryHit(
-                        source = c.source,
-                        referenceLabel = "$bookName ${c.chapter}:${c.verse}",
-                        title = c.title.trim(),
-                        excerpt = trimExcerpt(c.content, 260),
-                        bookId = c.bookId,
-                        chapter = c.chapter,
-                        verse = c.verse
-                    )
-                )
-                if (commentaryHits.size >= 3) break
+        if (anchorVerse != null && commentaryPool.size < 12) {
+            val anchorComms = runCatching {
+                repository.getCommentariesForVerse(anchorVerse.bookId, anchorVerse.chapter, anchorVerse.verse, limit = 8)
+            }.getOrDefault(emptyList())
+            commentaryPool.addAll(anchorComms)
+        }
+        val commentaryHits = balanceCommentaries(commentaryPool, limit = 4).map { c ->
+            val bookName = booksById[c.bookId]?.name ?: "Livro ${c.bookId}"
+            AssistantCommentaryHit(
+                source = c.source,
+                referenceLabel = "$bookName ${c.chapter}:${c.verse}",
+                title = c.title.trim(),
+                excerpt = trimExcerpt(c.content, 260),
+                bookId = c.bookId,
+                chapter = c.chapter,
+                verse = c.verse,
+                traditionLabel = classifyCommentaryTraditionLabel(c.source, c.type)
+            )
+        }
+
+        // Personal Notes & Highlights matching topic keywords
+        val personalNotes = findPersonalNotesAndHighlights(
+            repository = repository,
+            booksById = booksById,
+            translationId = translationId,
+            targetRefs = emptyList(),
+            keywords = primaryTerms,
+            knownVerses = verseHits,
+            limit = 4
+        )
+
+        // Book Panorama if requested or if anchor verse exists and user asked for context
+        val panoramas = if (focusIntent == AssistantFollowUpIntent.PANORAMA_CONTEXT && verseHits.isNotEmpty()) {
+            verseHits.map { it.bookId }.distinct().take(2).mapNotNull { bId ->
+                buildPanoramaHit(bId, booksById)
             }
+        } else {
+            emptyList()
         }
 
         val devotionalHits = searchDevotionals(context, primaryTerms, limit = 2)
 
         val badges = buildList {
             if (verseHits.isNotEmpty()) add("${verseHits.size} versículo(s)")
+            if (comparisons.size > 1) add("${comparisons.size} traduções")
+            if (personalNotes.isNotEmpty()) add("${personalNotes.size} do Caderno")
             if (strongHits.isNotEmpty()) add("${strongHits.size} termo(s) Strong")
             if (dictHits.isNotEmpty()) add("${dictHits.size} verbete(s)")
             if (commentaryHits.isNotEmpty()) add("${commentaryHits.size} comentário(s)")
+            if (panoramas.isNotEmpty()) add("${panoramas.size} panorama(s)")
             if (devotionalHits.isNotEmpty()) add("${devotionalHits.size} devocional(is)")
         }
 
-        val summary = if (badges.isEmpty()) {
-            "Não encontrei registros exatos para \"${keywords.joinToString(", ")}\" no acervo offline. Tente termos bíblicos mais simples, uma referência direta (ex.: Filipenses 4:6) ou um código Strong."
-        } else {
-            val searchedLabel = keywords.joinToString(", ").ifBlank { primaryTerms.first() }
-            val extraNote = if (prefersOriginal && strongHits.isNotEmpty()) {
-                " Destaquei primeiro os termos originais encontrados no Léxico Strong."
-            } else {
-                ""
-            }
-            "Encontrei ${badges.joinToString(", ")} na base offline do Emet relacionados a \"$searchedLabel\".$extraNote Nenhum conteúdo foi inventado — toque em qualquer item para abrir no leitor ou no léxico."
-        }
+        val searchedLabel = keywords.joinToString(", ").ifBlank { primaryTerms.first() }
+        val nextContext = AssistantConversationContext(
+            activeRefs = anchorVerse?.let {
+                listOf(AssistantActiveRef(it.bookId, it.chapter, it.verse, it.verse, it.referenceLabel))
+            } ?: emptyList(),
+            activeStrongCodes = strongHits.take(2).map { it.code },
+            activeTopicKeywords = keywords.take(4),
+            activeTitleHint = searchedLabel,
+            lastIntent = focusIntent
+        )
 
-        AssistantAnswerPayload(
-            summary = summary,
-            sourceBadges = badges,
+        val summary = synthesizeTopicSummary(
+            searchedLabel = searchedLabel,
+            focusIntent = focusIntent,
+            isContextFollowUp = isContextFollowUp,
+            prefersOriginal = prefersOriginal,
             verses = verseHits,
+            comparisons = comparisons,
+            personalNotes = personalNotes,
             strongEntries = strongHits,
             dictionaryEntries = dictHits,
             commentaries = commentaryHits,
-            devotionals = devotionalHits
+            panoramas = panoramas,
+            badges = badges
+        )
+
+        val payload = AssistantAnswerPayload(
+            summary = summary,
+            sourceBadges = badges,
+            verses = verseHits,
+            comparisonReferenceLabel = anchorVerse?.referenceLabel.orEmpty(),
+            comparisonBookId = anchorVerse?.bookId ?: 0,
+            comparisonChapter = anchorVerse?.chapter ?: 0,
+            comparisonVerse = anchorVerse?.verse ?: 0,
+            translationComparisons = comparisons,
+            personalNotes = personalNotes,
+            strongEntries = strongHits,
+            dictionaryEntries = dictHits,
+            commentaries = commentaryHits,
+            bookPanoramas = panoramas,
+            devotionals = devotionalHits,
+            updatedContext = nextContext
+        )
+        return payload.copy(
+            followUpSuggestions = buildFollowUpSuggestions(payload, focusIntent)
+        )
+    }
+
+    private suspend fun buildBookOverviewAnswer(
+        context: Context,
+        repository: EmetRepository,
+        book: BibleBook,
+        topicKeywordsInBook: List<String>,
+        translationId: String,
+        translationShortName: String,
+        secondaryTranslationId: String,
+        booksById: Map<Int, BibleBook>,
+        allStrongEntries: List<StrongEntry>,
+        focusIntent: AssistantFollowUpIntent
+    ): AssistantAnswerPayload {
+        val panorama = buildPanoramaHit(book.id, booksById)
+        val rawPanorama = BookPanoramaAndHarmonyCatalog.getBookPanorama(book.id)
+
+        // Gather verses scoped strictly inside this book
+        val verseCandidates = linkedMapOf<String, BibleVerse>()
+        val keyPassages = mutableSetOf<String>()
+        val keyVerseObj = repository.getSingleVerse(
+            translationId,
+            book.id,
+            rawPanorama.keyVerseChapter,
+            rawPanorama.keyVerseNumber
+        )
+        if (keyVerseObj != null) {
+            val k = "${keyVerseObj.bookId}:${keyVerseObj.chapter}:${keyVerseObj.verse}"
+            verseCandidates[k] = keyVerseObj
+            keyPassages.add(k)
+        }
+
+        if (topicKeywordsInBook.isNotEmpty()) {
+            val expanded = expandWithSynonyms(topicKeywordsInBook)
+            val inflections = topicKeywordsInBook.flatMap { generatePortugueseInflections(it) }
+            val scopedTerms = (topicKeywordsInBook + inflections.take(3) + expanded.take(3)).distinct().take(6)
+            for (term in scopedTerms) {
+                val found = runCatching {
+                    repository.searchVerses(
+                        translationId = translationId,
+                        query = term,
+                        bookFilterId = book.id,
+                        ignorePunctuation = true
+                    )
+                }.getOrDefault(emptyList())
+                for (v in found.take(50)) {
+                    verseCandidates.putIfAbsent("${v.bookId}:${v.chapter}:${v.verse}", v)
+                }
+            }
+        }
+
+        val allNotes = runCatching { repository.getAllNotesOnce() }.getOrDefault(emptyList())
+        val allHighlights = runCatching { repository.getAllHighlightsOnce() }.getOrDefault(emptyList())
+        val personalNoteKeys = (allNotes.map { "${it.bookId}:${it.chapter}:${it.verse}" } +
+            allHighlights.map { "${it.bookId}:${it.chapter}:${it.verse}" }).toSet()
+
+        val verseHits = if (topicKeywordsInBook.isNotEmpty() && verseCandidates.size > 1) {
+            scoreAndRankThematicVerses(
+                candidates = verseCandidates.values.toList(),
+                coreKeywords = topicKeywordsInBook,
+                expandedTerms = expandWithSynonyms(topicKeywordsInBook),
+                keyPassageKeys = keyPassages,
+                personalNoteKeys = personalNoteKeys,
+                booksById = booksById,
+                translationShortName = translationShortName,
+                limit = 6
+            )
+        } else {
+            keyVerseObj?.let {
+                listOf(
+                    AssistantVerseHit(
+                        bookId = it.bookId,
+                        chapter = it.chapter,
+                        verse = it.verse,
+                        referenceLabel = "${book.name} ${it.chapter}:${it.verse}",
+                        text = it.text.trim(),
+                        translationShortName = translationShortName,
+                        badge = "Versículo-chave"
+                    )
+                )
+            } ?: emptyList()
+        }
+
+        val anchorVerse = verseHits.firstOrNull()
+        val anchorCh = anchorVerse?.chapter ?: rawPanorama.keyVerseChapter
+        val anchorV = anchorVerse?.verse ?: rawPanorama.keyVerseNumber
+        val anchorLabel = "${book.name} $anchorCh:$anchorV"
+
+        val comparisons = loadTranslationComparisons(
+            repository = repository,
+            bookId = book.id,
+            chapter = anchorCh,
+            verse = anchorV,
+            primaryTranslationId = translationId,
+            secondaryTranslationId = secondaryTranslationId
+        )
+
+        val rawCommentaries = runCatching {
+            repository.getCommentariesForVerse(book.id, anchorCh, anchorV, limit = 20)
+        }.getOrDefault(emptyList())
+        val commentaryHits = balanceCommentaries(rawCommentaries, limit = 4).map { c ->
+            AssistantCommentaryHit(
+                source = c.source,
+                referenceLabel = "${book.name} ${c.chapter}:${c.verse}",
+                title = c.title.trim(),
+                excerpt = trimExcerpt(c.content, 280),
+                bookId = c.bookId,
+                chapter = c.chapter,
+                verse = c.verse,
+                traditionLabel = classifyCommentaryTraditionLabel(c.source, c.type)
+            )
+        }
+
+        val strongHits = mutableListOf<AssistantStrongHit>()
+        val seenStrong = mutableSetOf<String>()
+        runCatching { repository.getInterlinearForVerse(book.id, anchorCh, anchorV) }
+            .getOrDefault(emptyList())
+            .filter { it.strongCode.isNotBlank() && it.glossPt.trim().length >= 3 }
+            .distinctBy { it.strongCode }
+            .take(4)
+            .forEach { w ->
+                if (!seenStrong.add(w.strongCode)) return@forEach
+                val entry = repository.getStrongByCode(w.strongCode)
+                    ?: allStrongEntries.firstOrNull { it.code.equals(w.strongCode, ignoreCase = true) }
+                if (entry != null) strongHits.add(entry.toAssistantHit(usageHint = w.glossPt))
+            }
+
+        val bookNotes = findPersonalNotesAndHighlights(
+            repository = repository,
+            booksById = booksById,
+            translationId = translationId,
+            targetRefs = listOf(DetectedBiblicalRef(book, anchorCh, null, null, book.name)),
+            keywords = topicKeywordsInBook,
+            knownVerses = verseHits,
+            limit = 4
+        )
+
+        val harmonyHits = if (BookPanoramaAndHarmonyCatalog.isGospelBook(book.id)) {
+            BookPanoramaAndHarmonyCatalog.getHarmonyEventsForChapter(book.id, anchorCh).take(2).map { ev ->
+                val p = ev.passages.firstOrNull { it.bookId == book.id && it.chapter == anchorCh } ?: ev.passages.first()
+                AssistantHarmonyHit(
+                    periodLabel = ev.periodLabel,
+                    title = ev.title,
+                    summaryPt = ev.summaryPt,
+                    parallelLabels = ev.passages.map { it.label },
+                    bookId = p.bookId,
+                    chapter = p.chapter,
+                    verseStart = p.verseStart
+                )
+            }
+        } else {
+            emptyList()
+        }
+
+        val dictHits = if (topicKeywordsInBook.isNotEmpty()) {
+            searchUnifiedDictionary(topicKeywordsInBook, limit = 3)
+        } else {
+            emptyList()
+        }
+
+        val devHits = runCatching { DevotionalCatalog.loadAll(context) }.getOrDefault(emptyList())
+            .filter { it.bookId == book.id }
+            .take(2)
+            .map { d ->
+                AssistantDevotionalHit(
+                    dateLabelPt = d.dateLabelPt,
+                    periodLabelPt = d.period.shortLabelPt,
+                    titlePt = d.titlePt,
+                    scriptureRefPt = d.scriptureRefPt,
+                    excerpt = trimExcerpt(d.paragraphsPt.firstOrNull().orEmpty(), 220),
+                    bookId = d.bookId,
+                    chapter = d.chapter,
+                    verseStart = d.verseStart
+                )
+            }
+
+        val panoramas = listOfNotNull(panorama)
+        val badges = buildList {
+            if (panoramas.isNotEmpty()) add("Panorama de ${book.name}")
+            if (verseHits.isNotEmpty()) add("${verseHits.size} versículo(s)")
+            if (comparisons.size > 1) add("${comparisons.size} traduções")
+            if (bookNotes.isNotEmpty()) add("${bookNotes.size} do Caderno")
+            if (strongHits.isNotEmpty()) add("${strongHits.size} termo(s) original")
+            if (commentaryHits.isNotEmpty()) add("${commentaryHits.size} comentário(s)")
+            if (dictHits.isNotEmpty()) add("${dictHits.size} verbete(s)")
+        }
+
+        val summary = if (panorama != null) {
+            val topicSuffix = if (topicKeywordsInBook.isNotEmpty()) {
+                val label = topicKeywordsInBook.joinToString(", ")
+                if (verseHits.isNotEmpty()) {
+                    " Sobre \"$label\" neste livro, destaque para ${verseHits.first().referenceLabel}."
+                } else {
+                    ""
+                }
+            } else {
+                ""
+            }
+            "${panorama.bookName} (${panorama.divisionLabel}) tem autoria atribuída a ${panorama.author} (${panorama.dateRange}). Tema central: ${panorama.centralTheme} Versículo-chave: ${book.name} ${rawPanorama.keyVerseChapter}:${rawPanorama.keyVerseNumber}.$topicSuffix"
+        } else {
+            "Panorama offline de ${book.name}: ${badges.joinToString(", ")}."
+        }
+
+        val nextContext = AssistantConversationContext(
+            activeRefs = listOf(AssistantActiveRef(book.id, anchorCh, anchorV, anchorV, anchorLabel)),
+            activeStrongCodes = strongHits.take(2).map { it.code },
+            activeTopicKeywords = topicKeywordsInBook.take(4),
+            activeTitleHint = book.name,
+            lastIntent = focusIntent
+        )
+
+        val payload = AssistantAnswerPayload(
+            summary = summary,
+            sourceBadges = badges,
+            verses = verseHits,
+            comparisonReferenceLabel = anchorLabel,
+            comparisonBookId = book.id,
+            comparisonChapter = anchorCh,
+            comparisonVerse = anchorV,
+            translationComparisons = comparisons,
+            personalNotes = bookNotes,
+            strongEntries = strongHits,
+            dictionaryEntries = dictHits,
+            commentaries = commentaryHits,
+            bookPanoramas = panoramas,
+            harmonyEvents = harmonyHits,
+            devotionals = devHits,
+            updatedContext = nextContext
+        )
+        return payload.copy(
+            followUpSuggestions = buildFollowUpSuggestions(payload, focusIntent)
         )
     }
 
     private suspend fun buildStrongDirectAnswer(
+        context: Context,
         repository: EmetRepository,
         strongCodes: List<String>,
         allStrongEntries: List<StrongEntry>,
         translationId: String,
         translationShortName: String,
-        booksById: Map<Int, BibleBook>
+        booksById: Map<Int, BibleBook>,
+        focusIntent: AssistantFollowUpIntent,
+        isContextFollowUp: Boolean = false
     ): AssistantAnswerPayload {
         val strongHits = mutableListOf<AssistantStrongHit>()
         val verseHits = mutableListOf<AssistantVerseHit>()
@@ -385,10 +832,9 @@ object OfflineBiblicalAssistantEngine {
                 ?: allStrongEntries.firstOrNull { it.code.equals(code, ignoreCase = true) }
             if (entry != null) {
                 strongHits.add(entry.toAssistantHit())
-                // Search dictionary entries citing this code
                 TheologicalAndTskCatalog.dictionaryEntries
                     .filter { it.strongCodes.any { c -> c.equals(entry.code, ignoreCase = true) } }
-                    .take(2)
+                    .take(3)
                     .forEach { d ->
                         dictHits.add(
                             AssistantDictHit(
@@ -396,55 +842,117 @@ object OfflineBiblicalAssistantEngine {
                                 category = d.category,
                                 originalTerms = d.originalTerms,
                                 strongCodes = d.strongCodes,
-                                summary = d.summary.trim()
+                                summary = d.summary.trim(),
+                                biblicalTheology = d.biblicalTheology.trim()
                             )
                         )
                     }
             }
         }
 
-        // Also resolve a few key biblical occurrences if shortDef gives good PT keywords
-        strongHits.firstOrNull()?.let { first ->
-            val gloss = first.shortDef.split(',', ';', '/').map { it.trim() }.firstOrNull { it.length >= 4 }
-            if (gloss != null) {
-                val found = runCatching { repository.searchVerses(translationId, gloss, ignorePunctuation = true) }
-                    .getOrDefault(emptyList())
-                found.take(3).forEach { v ->
-                    val bookName = booksById[v.bookId]?.name ?: "Livro ${v.bookId}"
-                    verseHits.add(
-                        AssistantVerseHit(
-                            bookId = v.bookId,
-                            chapter = v.chapter,
-                            verse = v.verse,
-                            referenceLabel = "$bookName ${v.chapter}:${v.verse}",
-                            text = v.text.trim(),
-                            translationShortName = translationShortName,
-                            badge = "Termo relacionado: $gloss"
+        // Resolve real verse occurrences from Interlinear first, falling back to gloss search
+        val primaryCode = strongHits.firstOrNull()?.code ?: strongCodes.first()
+        val occurrences = runCatching { repository.getStrongOccurrences(primaryCode) }.getOrDefault(emptyList())
+        val seenRefs = mutableSetOf<String>()
+        for (occ in occurrences) {
+            if (verseHits.size >= 4) break
+            val key = "${occ.bookId}:${occ.chapter}:${occ.verse}"
+            if (!seenRefs.add(key)) continue
+            val verse = repository.getSingleVerse(translationId, occ.bookId, occ.chapter, occ.verse) ?: continue
+            val bookName = booksById[occ.bookId]?.name ?: "Livro ${occ.bookId}"
+            verseHits.add(
+                AssistantVerseHit(
+                    bookId = occ.bookId,
+                    chapter = occ.chapter,
+                    verse = occ.verse,
+                    referenceLabel = "$bookName ${occ.chapter}:${occ.verse}",
+                    text = verse.text.trim(),
+                    translationShortName = translationShortName,
+                    badge = occ.glossPt.takeIf { it.isNotBlank() }?.let { "Glosa: $it" } ?: primaryCode
+                )
+            )
+        }
+
+        if (verseHits.isEmpty()) {
+            strongHits.firstOrNull()?.let { first ->
+                val gloss = first.shortDef.split(',', ';', '/').map { it.trim() }.firstOrNull { it.length >= 4 }
+                if (gloss != null) {
+                    val found = runCatching { repository.searchVerses(translationId, gloss, ignorePunctuation = true) }
+                        .getOrDefault(emptyList())
+                    found.take(3).forEach { v ->
+                        val bookName = booksById[v.bookId]?.name ?: "Livro ${v.bookId}"
+                        verseHits.add(
+                            AssistantVerseHit(
+                                bookId = v.bookId,
+                                chapter = v.chapter,
+                                verse = v.verse,
+                                referenceLabel = "$bookName ${v.chapter}:${v.verse}",
+                                text = v.text.trim(),
+                                translationShortName = translationShortName,
+                                badge = "Termo relacionado: $gloss"
+                            )
                         )
-                    )
+                    }
                 }
             }
         }
 
+        val glossKeywords = strongHits.flatMap {
+            it.shortDef.split(',', ';', '/').map { g -> g.trim() }.filter { g -> g.length >= 4 }
+        }.take(3)
+        val personalNotes = findPersonalNotesAndHighlights(
+            repository = repository,
+            booksById = booksById,
+            translationId = translationId,
+            targetRefs = emptyList(),
+            keywords = glossKeywords,
+            knownVerses = verseHits,
+            limit = 3
+        )
+        val devotionals = if (glossKeywords.isNotEmpty()) {
+            searchDevotionals(context, glossKeywords, limit = 1)
+        } else {
+            emptyList()
+        }
+
         val badges = buildList {
             if (strongHits.isNotEmpty()) add("${strongHits.size} léxico(s) Strong")
-            if (dictHits.isNotEmpty()) add("${dictHits.size} verbete(s)")
-            if (verseHits.isNotEmpty()) add("${verseHits.size} versículo(s)")
+            if (dictHits.isNotEmpty()) add("${dictHits.distinctBy { it.termPt }.size} verbete(s)")
+            if (verseHits.isNotEmpty()) add("${verseHits.size} ocorrência(s)")
+            if (personalNotes.isNotEmpty()) add("${personalNotes.size} do Caderno")
         }
 
         val summary = if (strongHits.isEmpty()) {
             "Não encontrei o código ${strongCodes.joinToString(", ")} no léxico Strong offline."
         } else {
             val top = strongHits.first()
-            "Consulta direta ao Léxico Strong offline: ${top.code} (${top.lemma} · ${top.transliteration}) — ${top.shortDef}. Toque no cartão para abrir etimologia, distribuição nos livros e ocorrências."
+            val prefix = if (isContextFollowUp) "Continuando no original: " else "No léxico Strong: "
+            val dictNote = dictHits.firstOrNull()?.let { " No Dicionário Teológico (${it.termPt}): ${trimExcerpt(it.summary, 140)}" }.orEmpty()
+            "$prefix${top.code} — ${top.lemma} (${top.transliteration}, ${top.language}) significa \"${top.shortDef}\".$dictNote"
         }
 
-        return AssistantAnswerPayload(
+        val nextContext = AssistantConversationContext(
+            activeRefs = verseHits.firstOrNull()?.let {
+                listOf(AssistantActiveRef(it.bookId, it.chapter, it.verse, it.verse, it.referenceLabel))
+            } ?: emptyList(),
+            activeStrongCodes = strongHits.map { it.code }.ifEmpty { strongCodes },
+            activeTopicKeywords = glossKeywords,
+            activeTitleHint = primaryCode,
+            lastIntent = focusIntent
+        )
+
+        val payload = AssistantAnswerPayload(
             summary = summary,
             sourceBadges = badges,
             verses = verseHits,
+            personalNotes = personalNotes,
             strongEntries = strongHits,
-            dictionaryEntries = dictHits.distinctBy { it.termPt }
+            dictionaryEntries = dictHits.distinctBy { it.termPt },
+            devotionals = devotionals,
+            updatedContext = nextContext
+        )
+        return payload.copy(
+            followUpSuggestions = buildFollowUpSuggestions(payload, focusIntent)
         )
     }
 
@@ -454,12 +962,14 @@ object OfflineBiblicalAssistantEngine {
         refs: List<DetectedBiblicalRef>,
         translationId: String,
         translationShortName: String,
+        secondaryTranslationId: String,
         booksById: Map<Int, BibleBook>,
-        allStrongEntries: List<StrongEntry>
+        allStrongEntries: List<StrongEntry>,
+        focusIntent: AssistantFollowUpIntent,
+        isContextFollowUp: Boolean = false
     ): AssistantAnswerPayload {
         val primaryRef = refs.first()
         val verseHits = mutableListOf<AssistantVerseHit>()
-        val commentaryHits = mutableListOf<AssistantCommentaryHit>()
         val crossRefHits = mutableListOf<AssistantVerseHit>()
         val strongHits = mutableListOf<AssistantStrongHit>()
         val seenStrong = mutableSetOf<String>()
@@ -467,7 +977,7 @@ object OfflineBiblicalAssistantEngine {
         for (ref in refs) {
             val isWholeChapter = ref.startVerse == null
             val startV = ref.startVerse ?: 1
-            val endV = if (isWholeChapter) 6 else (ref.endVerse ?: startV).coerceAtMost(startV + 3)
+            val endV = if (isWholeChapter) 6 else (ref.endVerse ?: startV).coerceAtMost(startV + 4)
             for (v in startV..endV) {
                 val found = repository.getSingleVerse(translationId, ref.book.id, ref.chapter, v) ?: continue
                 verseHits.add(
@@ -484,43 +994,91 @@ object OfflineBiblicalAssistantEngine {
         }
 
         val anchorVerse = primaryRef.startVerse ?: 1
-        // Commentaries (Aquifer / Catena / Massorética)
-        runCatching {
-            repository.getCommentariesForVerse(primaryRef.book.id, primaryRef.chapter, anchorVerse, limit = 6)
-        }.getOrDefault(emptyList()).forEach { c ->
-            commentaryHits.add(
-                AssistantCommentaryHit(
-                    source = c.source,
-                    referenceLabel = "${primaryRef.book.name} ${c.chapter}:${c.verse}",
-                    title = c.title.trim(),
-                    excerpt = trimExcerpt(c.content, 320),
-                    bookId = c.bookId,
-                    chapter = c.chapter,
-                    verse = c.verse
+        val anchorLabel = "${primaryRef.book.name} ${primaryRef.chapter}:$anchorVerse"
+
+        // Multi-translation inline comparison for anchor verse
+        val comparisons = loadTranslationComparisons(
+            repository = repository,
+            bookId = primaryRef.book.id,
+            chapter = primaryRef.chapter,
+            verse = anchorVerse,
+            primaryTranslationId = translationId,
+            secondaryTranslationId = secondaryTranslationId
+        )
+
+        // Personal Notes & Highlights on the requested passage
+        val personalNotes = findPersonalNotesAndHighlights(
+            repository = repository,
+            booksById = booksById,
+            translationId = translationId,
+            targetRefs = refs,
+            keywords = emptyList(),
+            knownVerses = verseHits,
+            limit = 4
+        )
+
+        // Balanced Commentaries (Aquifer + Catena Patrística + Nota Massorética)
+        val rawCommentaries = runCatching {
+            repository.getCommentariesForVerse(primaryRef.book.id, primaryRef.chapter, anchorVerse, limit = 24)
+        }.getOrDefault(emptyList())
+        val commentaryHits = balanceCommentaries(rawCommentaries, limit = 5).map { c ->
+            AssistantCommentaryHit(
+                source = c.source,
+                referenceLabel = "${primaryRef.book.name} ${c.chapter}:${c.verse}",
+                title = c.title.trim(),
+                excerpt = trimExcerpt(c.content, 300),
+                bookId = c.bookId,
+                chapter = c.chapter,
+                verse = c.verse,
+                traditionLabel = classifyCommentaryTraditionLabel(c.source, c.type)
+            )
+        }
+
+        // Direct AT <-> NT Citations & Synoptic Echoes (resolved to real text)
+        val citationHits = mutableListOf<AssistantCitationHit>()
+        val citationRows = runCatching {
+            BiblicalCitationsCatalog.findCitationsForVerse(primaryRef.book.id, primaryRef.chapter, anchorVerse)
+        }.getOrDefault(emptyList()).take(4)
+        for (c in citationRows) {
+            val targetVerse = repository.getSingleVerse(translationId, c.toBookId, c.toChapter, c.toVerse)
+            val targetBook = booksById[c.toBookId]?.name ?: "Livro ${c.toBookId}"
+            citationHits.add(
+                AssistantCitationHit(
+                    category = c.category,
+                    targetReferenceLabel = "$targetBook ${c.toChapter}:${c.toVerse}",
+                    targetText = targetVerse?.text?.trim().orEmpty(),
+                    note = c.note,
+                    bookId = c.toBookId,
+                    chapter = c.toChapter,
+                    verse = c.toVerse
                 )
             )
         }
 
-        // TSK Cross References resolved to real text
+        // TSK Cross References resolved to real text (excluding duplicates of citations)
+        val citationTargetKeys = citationHits.map { "${it.bookId}:${it.chapter}:${it.verse}" }.toSet()
         runCatching {
-            repository.getCrossReferencesForVerse(primaryRef.book.id, primaryRef.chapter, anchorVerse, limit = 6)
-        }.getOrDefault(emptyList()).forEach { xr ->
-            val targetVerse = repository.getSingleVerse(translationId, xr.toBookId, xr.toChapter, xr.toVerse)
-            val targetBook = booksById[xr.toBookId]?.name ?: "Livro ${xr.toBookId}"
-            if (targetVerse != null) {
-                crossRefHits.add(
-                    AssistantVerseHit(
-                        bookId = xr.toBookId,
-                        chapter = xr.toChapter,
-                        verse = xr.toVerse,
-                        referenceLabel = "$targetBook ${xr.toChapter}:${xr.toVerse}",
-                        text = targetVerse.text.trim(),
-                        translationShortName = translationShortName,
-                        badge = xr.category.ifBlank { "TSK" }
+            repository.getCrossReferencesForVerse(primaryRef.book.id, primaryRef.chapter, anchorVerse, limit = 8)
+        }.getOrDefault(emptyList())
+            .filter { "${it.toBookId}:${it.toChapter}:${it.toVerse}" !in citationTargetKeys }
+            .take(5)
+            .forEach { xr ->
+                val targetVerse = repository.getSingleVerse(translationId, xr.toBookId, xr.toChapter, xr.toVerse)
+                val targetBook = booksById[xr.toBookId]?.name ?: "Livro ${xr.toBookId}"
+                if (targetVerse != null) {
+                    crossRefHits.add(
+                        AssistantVerseHit(
+                            bookId = xr.toBookId,
+                            chapter = xr.toChapter,
+                            verse = xr.toVerse,
+                            referenceLabel = "$targetBook ${xr.toChapter}:${xr.toVerse}",
+                            text = targetVerse.text.trim(),
+                            translationShortName = translationShortName,
+                            badge = xr.category.ifBlank { "TSK" }
+                        )
                     )
-                )
+                }
             }
-        }
 
         // Key Strong words from Interlinear of anchor verse
         runCatching {
@@ -528,7 +1086,7 @@ object OfflineBiblicalAssistantEngine {
         }.getOrDefault(emptyList())
             .filter { it.strongCode.isNotBlank() && it.glossPt.trim().length >= 3 }
             .distinctBy { it.strongCode }
-            .take(5)
+            .take(6)
             .forEach { w ->
                 if (!seenStrong.add(w.strongCode)) return@forEach
                 val entry = repository.getStrongByCode(w.strongCode)
@@ -537,6 +1095,51 @@ object OfflineBiblicalAssistantEngine {
                     strongHits.add(entry.toAssistantHit(usageHint = w.glossPt))
                 }
             }
+
+        // Theological dictionary entries linked to anchor Strong codes
+        val dictHits = if (strongHits.isNotEmpty()) {
+            val codeSet = strongHits.map { it.code.uppercase(Locale.ROOT) }.toSet()
+            TheologicalAndTskCatalog.dictionaryEntries
+                .filter { entry -> entry.strongCodes.any { it.uppercase(Locale.ROOT) in codeSet } }
+                .take(2)
+                .map { d ->
+                    AssistantDictHit(
+                        termPt = d.termPt,
+                        category = d.category,
+                        originalTerms = d.originalTerms,
+                        strongCodes = d.strongCodes,
+                        summary = d.summary.trim(),
+                        biblicalTheology = d.biblicalTheology.trim()
+                    )
+                }
+        } else {
+            emptyList()
+        }
+
+        // Book Panorama & Gospel Harmony
+        val panoramas = refs.map { it.book.id }.distinct().take(2).mapNotNull { bId ->
+            buildPanoramaHit(bId, booksById)
+        }
+        val harmonyHits = if (BookPanoramaAndHarmonyCatalog.isGospelBook(primaryRef.book.id)) {
+            BookPanoramaAndHarmonyCatalog.getHarmonyEventsForChapter(primaryRef.book.id, primaryRef.chapter)
+                .take(2)
+                .map { ev ->
+                    val matchingPass = ev.passages.firstOrNull {
+                        it.bookId == primaryRef.book.id && it.chapter == primaryRef.chapter
+                    } ?: ev.passages.first()
+                    AssistantHarmonyHit(
+                        periodLabel = ev.periodLabel,
+                        title = ev.title,
+                        summaryPt = ev.summaryPt,
+                        parallelLabels = ev.passages.map { it.label },
+                        bookId = matchingPass.bookId,
+                        chapter = matchingPass.chapter,
+                        verseStart = matchingPass.verseStart
+                    )
+                }
+        } else {
+            emptyList()
+        }
 
         // Devotional entries anchored to same book/chapter
         val devHits = runCatching { DevotionalCatalog.loadAll(context) }.getOrDefault(emptyList())
@@ -558,27 +1161,424 @@ object OfflineBiblicalAssistantEngine {
 
         val badges = buildList {
             if (verseHits.isNotEmpty()) add("${verseHits.size} versículo(s)")
-            if (strongHits.isNotEmpty()) add("${strongHits.size} termo(s) no original")
+            if (comparisons.size > 1) add("${comparisons.size} traduções")
+            if (personalNotes.isNotEmpty()) add("${personalNotes.size} do Caderno")
+            if (strongHits.isNotEmpty()) add("${strongHits.size} termo(s) original")
             if (commentaryHits.isNotEmpty()) add("${commentaryHits.size} comentário(s)")
-            if (crossRefHits.isNotEmpty()) add("${crossRefHits.size} ref. cruzada(s)")
+            if (panoramas.isNotEmpty()) add("Panorama")
+            if (citationHits.isNotEmpty()) add("${citationHits.size} citação(ões) AT↔NT")
+            if (crossRefHits.isNotEmpty()) add("${crossRefHits.size} ref. TSK")
             if (devHits.isNotEmpty()) add("${devHits.size} devocional(is)")
         }
 
         val summary = if (verseHits.isEmpty()) {
             "Reconheci a referência ${primaryRef.label}, mas não encontrei o texto na tradução ativa ($translationShortName)."
         } else {
-            "Estudo offline reunido para ${primaryRef.label} na tradução $translationShortName: ${badges.joinToString(", ")}. Todos os dados vêm diretamente dos arquivos locais do Emet."
+            synthesizeReferenceSummary(
+                primaryRefLabel = primaryRef.label,
+                anchorLabel = anchorLabel,
+                translationShortName = translationShortName,
+                focusIntent = focusIntent,
+                isContextFollowUp = isContextFollowUp,
+                verses = verseHits,
+                comparisons = comparisons,
+                personalNotes = personalNotes,
+                strongEntries = strongHits,
+                commentaries = commentaryHits,
+                panoramas = panoramas,
+                harmonyEvents = harmonyHits,
+                citations = citationHits,
+                crossReferences = crossRefHits,
+                devotionals = devHits
+            )
         }
 
-        return AssistantAnswerPayload(
+        val nextContext = AssistantConversationContext(
+            activeRefs = refs.map {
+                AssistantActiveRef(it.book.id, it.chapter, it.startVerse, it.endVerse, it.label)
+            },
+            activeStrongCodes = strongHits.take(3).map { it.code },
+            activeTopicKeywords = emptyList(),
+            activeTitleHint = primaryRef.label,
+            lastIntent = focusIntent
+        )
+
+        val payload = AssistantAnswerPayload(
             summary = summary,
             sourceBadges = badges,
             verses = verseHits,
-            crossReferences = crossRefHits,
+            comparisonReferenceLabel = anchorLabel,
+            comparisonBookId = primaryRef.book.id,
+            comparisonChapter = primaryRef.chapter,
+            comparisonVerse = anchorVerse,
+            translationComparisons = comparisons,
+            personalNotes = personalNotes,
             strongEntries = strongHits,
+            dictionaryEntries = dictHits,
             commentaries = commentaryHits,
-            devotionals = devHits
+            bookPanoramas = panoramas,
+            harmonyEvents = harmonyHits,
+            citations = citationHits,
+            crossReferences = crossRefHits,
+            devotionals = devHits,
+            updatedContext = nextContext
         )
+        return payload.copy(
+            followUpSuggestions = buildFollowUpSuggestions(payload, focusIntent)
+        )
+    }
+
+    private suspend fun loadTranslationComparisons(
+        repository: EmetRepository,
+        bookId: Int,
+        chapter: Int,
+        verse: Int,
+        primaryTranslationId: String,
+        secondaryTranslationId: String
+    ): List<AssistantTranslationComparison> {
+        val allVersions = runCatching {
+            repository.getVerseAcrossAllVersions(bookId, chapter, verse)
+        }.getOrDefault(emptyList())
+        if (allVersions.isEmpty()) return emptyList()
+
+        val sorted = allVersions.sortedWith(
+            compareBy<com.example.data.model.VerseVersionComparison>(
+                {
+                    when {
+                        it.translation.id == primaryTranslationId -> 0
+                        secondaryTranslationId.isNotBlank() && it.translation.id == secondaryTranslationId -> 1
+                        !it.translation.isOriginal -> 2
+                        else -> 3
+                    }
+                },
+                { it.translation.shortName }
+            )
+        ).take(6)
+
+        val basePt = sorted.firstOrNull { !it.translation.isOriginal }
+        val baseWordSet = if (basePt != null) {
+            LexicalDiffEngine.extractNormalizedWordSet(basePt.text)
+        } else {
+            emptySet()
+        }
+
+        return sorted.map { item ->
+            val cleanText = item.text.trim()
+            val isBase = basePt != null && item.translation.id == basePt.translation.id
+            val diffs = if (isBase || baseWordSet.isEmpty()) {
+                emptyList()
+            } else {
+                LexicalDiffEngine.diffAgainstBase(
+                    candidateText = cleanText,
+                    baseWordSet = baseWordSet,
+                    isOriginalScript = item.translation.isOriginal
+                )
+            }
+            AssistantTranslationComparison(
+                translationId = item.translation.id,
+                shortName = item.translation.shortName,
+                fullName = item.translation.fullName,
+                text = cleanText,
+                isOriginal = item.translation.isOriginal,
+                diffTokens = diffs
+            )
+        }
+    }
+
+    private suspend fun findPersonalNotesAndHighlights(
+        repository: EmetRepository,
+        booksById: Map<Int, BibleBook>,
+        translationId: String,
+        targetRefs: List<DetectedBiblicalRef>,
+        keywords: List<String>,
+        knownVerses: List<AssistantVerseHit>,
+        limit: Int
+    ): List<AssistantPersonalNoteHit> {
+        val allNotes = runCatching { repository.getAllNotesOnce() }.getOrDefault(emptyList())
+        val allHighlights = runCatching { repository.getAllHighlightsOnce() }.getOrDefault(emptyList())
+        if (allNotes.isEmpty() && allHighlights.isEmpty()) return emptyList()
+
+        val highlightsByCoord = allHighlights.associateBy { Triple(it.bookId, it.chapter, it.verse) }
+        val knownTextByCoord = knownVerses.associate { Triple(it.bookId, it.chapter, it.verse) to it.text }
+
+        val hits = mutableListOf<AssistantPersonalNoteHit>()
+        val seenKeys = mutableSetOf<String>()
+
+        if (targetRefs.isNotEmpty()) {
+            val matchedNotes = allNotes.filter { note ->
+                targetRefs.any { ref ->
+                    note.bookId == ref.book.id && note.chapter == ref.chapter &&
+                        (ref.startVerse == null || note.verse in ref.startVerse..(ref.endVerse ?: ref.startVerse))
+                }
+            }.ifEmpty {
+                // Fall back to same chapter notes if exact verse has none
+                allNotes.filter { note ->
+                    targetRefs.any { ref -> note.bookId == ref.book.id && note.chapter == ref.chapter }
+                }
+            }
+
+            for (n in matchedNotes.take(limit)) {
+                val coord = Triple(n.bookId, n.chapter, n.verse)
+                val theme = HighlightTheme.fromId(highlightsByCoord[coord]?.themeId)
+                val bookName = booksById[n.bookId]?.name ?: "Livro ${n.bookId}"
+                val key = "${n.bookId}:${n.chapter}:${n.verse}:${n.id}"
+                if (seenKeys.add(key)) {
+                    hits.add(
+                        AssistantPersonalNoteHit(
+                            bookId = n.bookId,
+                            chapter = n.chapter,
+                            verse = n.verse,
+                            referenceLabel = "$bookName ${n.chapter}:${n.verse}",
+                            title = n.title.trim(),
+                            excerpt = trimExcerpt(n.contentRich, 220),
+                            tags = n.tags.trim(),
+                            highlightThemeLabel = theme?.label.orEmpty(),
+                            highlightThemeId = theme?.id.orEmpty(),
+                            isHighlightOnly = false
+                        )
+                    )
+                }
+            }
+
+            // Include highlighted verses on targetRefs that don't yet have a note hit
+            val coveredCoords = hits.map { Triple(it.bookId, it.chapter, it.verse) }.toSet()
+            for (ref in targetRefs) {
+                if (hits.size >= limit) break
+                val matchingHls = allHighlights.filter { hl ->
+                    hl.bookId == ref.book.id && hl.chapter == ref.chapter &&
+                        (ref.startVerse == null || hl.verse in ref.startVerse..(ref.endVerse ?: ref.startVerse)) &&
+                        Triple(hl.bookId, hl.chapter, hl.verse) !in coveredCoords
+                }
+                for (hl in matchingHls) {
+                    if (hits.size >= limit) break
+                    val coord = Triple(hl.bookId, hl.chapter, hl.verse)
+                    val theme = HighlightTheme.fromId(hl.themeId) ?: HighlightTheme.PROMESSA
+                    val bookName = booksById[hl.bookId]?.name ?: "Livro ${hl.bookId}"
+                    val vText = knownTextByCoord[coord]
+                        ?: repository.getSingleVerse(translationId, hl.bookId, hl.chapter, hl.verse)?.text?.trim().orEmpty()
+                    hits.add(
+                        AssistantPersonalNoteHit(
+                            bookId = hl.bookId,
+                            chapter = hl.chapter,
+                            verse = hl.verse,
+                            referenceLabel = "$bookName ${hl.chapter}:${hl.verse}",
+                            title = "Destaque: ${theme.label}",
+                            excerpt = trimExcerpt(vText.ifBlank { theme.description }, 200),
+                            highlightThemeLabel = theme.label,
+                            highlightThemeId = theme.id,
+                            isHighlightOnly = true
+                        )
+                    )
+                }
+            }
+            return hits
+        }
+
+        // Topic / keyword search across personal notes and highlighted verses
+        val normTerms = keywords.map { BibleSearchNormalizer.normalizeForBibleSearch(it) }.filter { it.length >= 3 }
+        if (normTerms.isEmpty()) return emptyList()
+
+        val scoredNotes = allNotes.mapNotNull { n ->
+            val hay = BibleSearchNormalizer.normalizeForBibleSearch("${n.title} ${n.contentRich} ${n.tags} ${n.folder}")
+            val titleNorm = BibleSearchNormalizer.normalizeForBibleSearch(n.title)
+            var score = 0
+            for (t in normTerms) {
+                if (titleNorm.contains(t)) score += 3 else if (hay.contains(t)) score += 1
+            }
+            if (score > 0) score to n else null
+        }.sortedByDescending { it.first }.take(limit)
+
+        for ((_, n) in scoredNotes) {
+            val coord = Triple(n.bookId, n.chapter, n.verse)
+            val theme = HighlightTheme.fromId(highlightsByCoord[coord]?.themeId)
+            val bookName = booksById[n.bookId]?.name ?: "Livro ${n.bookId}"
+            hits.add(
+                AssistantPersonalNoteHit(
+                    bookId = n.bookId,
+                    chapter = n.chapter,
+                    verse = n.verse,
+                    referenceLabel = "$bookName ${n.chapter}:${n.verse}",
+                    title = n.title.trim(),
+                    excerpt = trimExcerpt(n.contentRich, 220),
+                    tags = n.tags.trim(),
+                    highlightThemeLabel = theme?.label.orEmpty(),
+                    highlightThemeId = theme?.id.orEmpty(),
+                    isHighlightOnly = false
+                )
+            )
+        }
+
+        // Also surface highlights matching the found verses
+        if (hits.size < limit && knownVerses.isNotEmpty()) {
+            val covered = hits.map { Triple(it.bookId, it.chapter, it.verse) }.toSet()
+            for (vh in knownVerses) {
+                if (hits.size >= limit) break
+                val coord = Triple(vh.bookId, vh.chapter, vh.verse)
+                if (coord in covered) continue
+                val hl = highlightsByCoord[coord] ?: continue
+                val theme = HighlightTheme.fromId(hl.themeId) ?: HighlightTheme.PROMESSA
+                hits.add(
+                    AssistantPersonalNoteHit(
+                        bookId = vh.bookId,
+                        chapter = vh.chapter,
+                        verse = vh.verse,
+                        referenceLabel = vh.referenceLabel,
+                        title = "Destaque: ${theme.label}",
+                        excerpt = trimExcerpt(vh.text, 200),
+                        highlightThemeLabel = theme.label,
+                        highlightThemeId = theme.id,
+                        isHighlightOnly = true
+                    )
+                )
+            }
+        }
+        return hits
+    }
+
+    private fun buildPanoramaHit(bookId: Int, booksById: Map<Int, BibleBook>): AssistantPanoramaHit? {
+        if (bookId !in 1..66) return null
+        val entry = BookPanoramaAndHarmonyCatalog.getBookPanorama(bookId)
+        val bookName = booksById[bookId]?.name ?: "Livro $bookId"
+        return AssistantPanoramaHit(
+            bookId = bookId,
+            bookName = bookName,
+            divisionLabel = entry.division.shortLabel,
+            author = entry.author,
+            dateRange = entry.dateRange,
+            audienceAndContext = entry.audienceAndContext,
+            centralTheme = entry.centralTheme,
+            keyWordOriginal = entry.keyWordOriginal
+        )
+    }
+
+    internal fun searchUnifiedDictionary(terms: List<String>, limit: Int = 4): List<AssistantDictHit> {
+        return searchUnifiedDictionaryEntries(terms, limit).map { d ->
+            AssistantDictHit(
+                termPt = d.termPt,
+                category = d.category,
+                originalTerms = d.originalTerms,
+                strongCodes = d.strongCodes,
+                summary = d.summary.trim(),
+                biblicalTheology = trimExcerpt(d.biblicalTheology, 220)
+            )
+        }
+    }
+
+    private fun searchUnifiedDictionaryEntries(
+        terms: List<String>,
+        limit: Int = 4
+    ): List<TheologicalDictionaryEntry> {
+        val normTerms = terms.map { BibleSearchNormalizer.normalizeForBibleSearch(it) }.filter { it.length >= 3 }
+        if (normTerms.isEmpty()) return emptyList()
+
+        return TheologicalAndTskCatalog.dictionaryEntries
+            .mapNotNull { d ->
+                val titleNorm = BibleSearchNormalizer.normalizeForBibleSearch(d.termPt)
+                val origNorm = BibleSearchNormalizer.normalizeForBibleSearch(
+                    "${d.originalTerms} ${d.strongCodes.joinToString(" ")}"
+                )
+                val summaryNorm = BibleSearchNormalizer.normalizeForBibleSearch(d.summary)
+                val deepNorm = BibleSearchNormalizer.normalizeForBibleSearch(
+                    "${d.biblicalTheology} ${d.homileticalApplication} ${d.keyPassages.joinToString(" ") { it.label }}"
+                )
+                var score = 0
+                for (t in normTerms) {
+                    when {
+                        titleNorm.contains(t) -> score += 5
+                        origNorm.contains(t) -> score += 3
+                        summaryNorm.contains(t) -> score += 2
+                        deepNorm.contains(t) -> score += 1
+                    }
+                }
+                if (score > 0) score to d else null
+            }
+            .sortedByDescending { it.first }
+            .take(limit)
+            .map { it.second }
+    }
+
+    internal fun balanceCommentaries(
+        pool: List<com.example.data.model.VerseCommentary>,
+        limit: Int
+    ): List<com.example.data.model.VerseCommentary> {
+        if (pool.isEmpty()) return emptyList()
+        val deduped = pool.distinctBy { "${it.bookId}:${it.chapter}:${it.verse}:${it.source.trim().lowercase(Locale.ROOT)}" }
+        val buckets = linkedMapOf<String, MutableList<com.example.data.model.VerseCommentary>>()
+        for (item in deduped) {
+            val bucket = classifyCommentaryTraditionKey(item.source, item.type)
+            buckets.getOrPut(bucket) { mutableListOf() }.add(item)
+        }
+        val selected = mutableListOf<com.example.data.model.VerseCommentary>()
+        val queues = buckets.values.toList()
+        var round = 0
+        while (selected.size < limit) {
+            var addedThisRound = false
+            for (q in queues) {
+                if (round < q.size && selected.size < limit) {
+                    selected.add(q[round])
+                    addedThisRound = true
+                }
+            }
+            if (!addedThisRound) break
+            round++
+        }
+        return selected
+    }
+
+    private fun classifyCommentaryTraditionKey(source: String, type: String): String {
+        val s = source.lowercase(Locale.ROOT)
+        val t = type.lowercase(Locale.ROOT)
+        return when {
+            s.contains("aquifer") -> "AQUIFER"
+            s.contains("catena") || s.contains("patr") || s.contains("crisost") ||
+                s.contains("crisóst") || s.contains("agost") || s.contains("jeron") ||
+                s.contains("jerôn") || s.contains("atan") -> "PATRISTICA"
+            t.contains("massor") || s.contains("massor") -> "MASSORETICA"
+            else -> "SRC_$s"
+        }
+    }
+
+    private fun classifyCommentaryTraditionLabel(source: String, type: String): String {
+        return when (classifyCommentaryTraditionKey(source, type)) {
+            "AQUIFER" -> "Aquifer"
+            "PATRISTICA" -> "Patrística"
+            "MASSORETICA" -> "Nota Massorética"
+            else -> "Comentário"
+        }
+    }
+
+    private fun buildFollowUpSuggestions(
+        payload: AssistantAnswerPayload,
+        currentIntent: AssistantFollowUpIntent
+    ): List<String> {
+        if (payload.updatedContext.isEmpty) return emptyList()
+        val suggestions = mutableListOf<String>()
+        if (currentIntent != AssistantFollowUpIntent.ORIGINAL && payload.strongEntries.isNotEmpty()) {
+            suggestions.add("E no original?")
+        }
+        if (currentIntent != AssistantFollowUpIntent.TRANSLATIONS && payload.translationComparisons.size > 1) {
+            suggestions.add("Compare nas traduções")
+        }
+        if (currentIntent != AssistantFollowUpIntent.PANORAMA_CONTEXT &&
+            (payload.bookPanoramas.isNotEmpty() || payload.verses.isNotEmpty())
+        ) {
+            suggestions.add("Contexto histórico?")
+        }
+        if (currentIntent != AssistantFollowUpIntent.PERSONAL_NOTES) {
+            suggestions.add("O que tenho no Caderno?")
+        }
+        if (currentIntent != AssistantFollowUpIntent.COMMENTARIES && payload.commentaries.isNotEmpty()) {
+            suggestions.add("Comentários patrísticos")
+        }
+        if (currentIntent != AssistantFollowUpIntent.CROSS_REFS &&
+            (payload.crossReferences.isNotEmpty() || payload.citations.isNotEmpty())
+        ) {
+            suggestions.add("Referências cruzadas")
+        }
+        if (payload.updatedContext.activeRefs.isNotEmpty()) {
+            suggestions.add("Verso seguinte")
+        }
+        return suggestions.distinct().take(4)
     }
 
     private suspend fun searchDevotionals(
@@ -620,16 +1620,19 @@ object OfflineBiblicalAssistantEngine {
             }
     }
 
-    private fun extractKeywords(text: String): List<String> {
+    internal fun extractKeywords(text: String): List<String> {
         return text
             .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
             .split(Regex("\\s+"))
             .map { it.trim().lowercase(Locale.ROOT) }
-            .filter { it.length >= 3 && it !in stopWords }
+            .filter { kw ->
+                val norm = BibleSearchNormalizer.normalizeForBibleSearch(kw)
+                kw.length >= 3 && kw !in stopWords && norm !in stopWords
+            }
             .distinct()
     }
 
-    private fun expandWithSynonyms(keywords: List<String>): List<String> {
+    internal fun expandWithSynonyms(keywords: List<String>): List<String> {
         val extras = mutableListOf<String>()
         for (kw in keywords) {
             val normKw = BibleSearchNormalizer.normalizeForBibleSearch(kw)
@@ -637,12 +1640,351 @@ object OfflineBiblicalAssistantEngine {
                 val matches = group.any { BibleSearchNormalizer.normalizeForBibleSearch(it) == normKw }
                 if (matches) {
                     group.filter { BibleSearchNormalizer.normalizeForBibleSearch(it) != normKw }
-                        .take(2)
+                        .take(3)
                         .forEach { extras.add(it) }
+                }
+            }
+            if (normKw.length >= 4) {
+                for ((stem, stemsOut) in stemExpansions) {
+                    if (normKw.startsWith(stem)) {
+                        stemsOut.filter { it != normKw }.forEach { extras.add(it) }
+                    }
                 }
             }
         }
         return extras.distinct()
+    }
+
+    internal fun generatePortugueseInflections(rawWord: String): List<String> {
+        val w = BibleSearchNormalizer.normalizeForBibleSearch(rawWord.trim())
+        if (w.length < 4) return emptyList()
+        val variants = linkedSetOf<String>()
+
+        // Plurais e singulares comuns
+        when {
+            w.endsWith("oes") && w.length >= 5 -> variants.add(w.dropLast(3) + "ao")
+            w.endsWith("aes") && w.length >= 5 -> variants.add(w.dropLast(3) + "ao")
+            w.endsWith("eis") && w.length >= 5 -> variants.add(w.dropLast(3) + "el")
+            w.endsWith("ores") && w.length >= 6 -> variants.add(w.dropLast(2))
+            w.endsWith("ns") && w.length >= 4 -> variants.add(w.dropLast(2) + "m")
+            w.endsWith("s") && !w.endsWith("ss") && w.length >= 5 -> variants.add(w.dropLast(1))
+            w.endsWith("ao") && w.length >= 5 -> variants.add(w.dropLast(2) + "oes")
+            w.endsWith("el") && w.length >= 5 -> variants.add(w.dropLast(2) + "eis")
+            w.endsWith("m") && w.length >= 4 -> variants.add(w.dropLast(1) + "ns")
+        }
+
+        // Flexões verbais frequentes (infinitivo <-> presente / particípio / pretérito)
+        if (w.length >= 5) {
+            when {
+                w.endsWith("ar") -> {
+                    val stem = w.dropLast(2)
+                    if (stem.length >= 3) {
+                        variants.add("${stem}a")
+                        variants.add("${stem}ai")
+                        variants.add("${stem}ando")
+                        variants.add("${stem}ou")
+                    }
+                }
+                w.endsWith("er") -> {
+                    val stem = w.dropLast(2)
+                    if (stem.length >= 3) {
+                        variants.add("${stem}e")
+                        variants.add("${stem}endo")
+                        variants.add("${stem}eu")
+                    }
+                }
+                w.endsWith("ir") -> {
+                    val stem = w.dropLast(2)
+                    if (stem.length >= 3) {
+                        variants.add("${stem}e")
+                        variants.add("${stem}indo")
+                        variants.add("${stem}iu")
+                    }
+                }
+                w.endsWith("ando") || w.endsWith("endo") || w.endsWith("indo") -> {
+                    val stem = w.dropLast(4)
+                    val vowel = w[w.length - 4]
+                    if (stem.length >= 3) {
+                        variants.add("${stem}${vowel}r")
+                        variants.add("${stem}${if (vowel == 'a') 'a' else 'e'}")
+                    }
+                }
+                w.endsWith("ado") || w.endsWith("ida") || w.endsWith("ido") -> {
+                    val stem = w.dropLast(3)
+                    val vowel = w[w.length - 3]
+                    if (stem.length >= 4) {
+                        variants.add("${stem}${vowel}r")
+                    }
+                }
+            }
+        }
+        return variants.filter { it != w && it.length >= 4 }.take(4)
+    }
+
+    internal fun scoreAndRankThematicVerses(
+        candidates: List<BibleVerse>,
+        coreKeywords: List<String>,
+        expandedTerms: List<String>,
+        keyPassageKeys: Set<String>,
+        personalNoteKeys: Set<String>,
+        booksById: Map<Int, BibleBook>,
+        translationShortName: String,
+        limit: Int = 8
+    ): List<AssistantVerseHit> {
+        if (candidates.isEmpty()) return emptyList()
+
+        val normCore = coreKeywords.map { BibleSearchNormalizer.normalizeForBibleSearch(it) }.filter { it.length >= 3 }.distinct()
+        val inflectionsByCore = normCore.associateWith { kw ->
+            listOf(kw) + generatePortugueseInflections(kw)
+        }
+        val normExpanded = expandedTerms.map { BibleSearchNormalizer.normalizeForBibleSearch(it) }
+            .filter { it.length >= 3 && it !in normCore }
+            .distinct()
+
+        data class ScoredVerse(
+            val verse: BibleVerse,
+            val score: Int,
+            val matchedCoreCount: Int,
+            val matchedExpandedTerm: String?,
+            val isKeyPassage: Boolean
+        )
+
+        val scored = candidates.mapNotNull { v ->
+            val key = "${v.bookId}:${v.chapter}:${v.verse}"
+            val normText = BibleSearchNormalizer.normalizeForBibleSearch(v.text)
+            val words = normText.split(' ').filter { it.isNotBlank() }.toSet()
+
+            var matchedCoreCount = 0
+            var score = 0
+
+            for ((_, forms) in inflectionsByCore) {
+                val exactMatch = forms.any { f -> f in words }
+                val stemMatch = if (!exactMatch) {
+                    val base = forms.first()
+                    base.length >= 5 && words.any { w -> w.startsWith(base.take(5)) }
+                } else {
+                    false
+                }
+                when {
+                    exactMatch -> {
+                        matchedCoreCount++
+                        score += 14
+                    }
+                    stemMatch -> {
+                        matchedCoreCount++
+                        score += 9
+                    }
+                }
+            }
+
+            if (matchedCoreCount >= 2) {
+                score += (matchedCoreCount - 1) * 18
+            }
+
+            // Phrase adjacency bonus for 2+ core keywords near each other
+            if (normCore.size >= 2) {
+                for (i in 0 until normCore.lastIndex) {
+                    val pairPattern = Regex("""\b${Regex.escape(normCore[i])}\s+(?:\S+\s+)?${Regex.escape(normCore[i + 1])}\b""")
+                    if (pairPattern.containsMatchIn(normText)) {
+                        score += 12
+                        break
+                    }
+                }
+            }
+
+            var matchedExp: String? = null
+            var expMatches = 0
+            for (exp in normExpanded) {
+                if (exp in words) {
+                    expMatches++
+                    if (matchedExp == null) matchedExp = exp
+                    if (expMatches <= 3) score += 5
+                }
+            }
+
+            val isKey = key in keyPassageKeys
+            if (isKey) score += 16
+            if (key in personalNoteKeys) score += 4
+
+            if (score <= 0) return@mapNotNull null
+            ScoredVerse(v, score, matchedCoreCount, matchedExp, isKey)
+        }.sortedWith(
+            compareByDescending<ScoredVerse> { it.score }
+                .thenByDescending { it.matchedCoreCount }
+                .thenBy { it.verse.bookId }
+                .thenBy { it.verse.chapter }
+                .thenBy { it.verse.verse }
+        )
+
+        return scored.take(limit).map { item ->
+            val v = item.verse
+            val bookName = booksById[v.bookId]?.name ?: "Livro ${v.bookId}"
+            val badge = when {
+                item.isKeyPassage -> "Passagem-chave"
+                item.matchedCoreCount >= 2 -> "Combina ${item.matchedCoreCount} termos"
+                item.matchedCoreCount == 0 && item.matchedExpandedTerm != null -> "Relacionado a \"${item.matchedExpandedTerm}\""
+                else -> ""
+            }
+            AssistantVerseHit(
+                bookId = v.bookId,
+                chapter = v.chapter,
+                verse = v.verse,
+                referenceLabel = "$bookName ${v.chapter}:${v.verse}",
+                text = v.text.trim(),
+                translationShortName = translationShortName,
+                badge = badge
+            )
+        }
+    }
+
+    internal fun synthesizeTopicSummary(
+        searchedLabel: String,
+        focusIntent: AssistantFollowUpIntent,
+        isContextFollowUp: Boolean,
+        prefersOriginal: Boolean,
+        verses: List<AssistantVerseHit>,
+        comparisons: List<AssistantTranslationComparison>,
+        personalNotes: List<AssistantPersonalNoteHit>,
+        strongEntries: List<AssistantStrongHit>,
+        dictionaryEntries: List<AssistantDictHit>,
+        commentaries: List<AssistantCommentaryHit>,
+        panoramas: List<AssistantPanoramaHit>,
+        badges: List<String>
+    ): String {
+        if (badges.isEmpty()) {
+            return "Não encontrei registros exatos para \"$searchedLabel\" no acervo offline. Tente termos bíblicos mais simples, o nome de um livro (ex.: Romanos), uma referência direta (ex.: Filipenses 4:6) ou um código Strong."
+        }
+
+        val lead = when {
+            (focusIntent == AssistantFollowUpIntent.ORIGINAL || prefersOriginal) && strongEntries.isNotEmpty() -> {
+                val s = strongEntries.first()
+                val dictSnippet = dictionaryEntries.firstOrNull()?.let { " ${trimExcerpt(it.summary, 130)}" }.orEmpty()
+                "No original, ${s.code} — ${s.lemma} (${s.transliteration}, ${s.language}) significa \"${s.shortDef}\".$dictSnippet"
+            }
+            focusIntent == AssistantFollowUpIntent.PERSONAL_NOTES -> {
+                if (personalNotes.isNotEmpty()) {
+                    val top = personalNotes.first()
+                    "No seu Caderno há ${personalNotes.size} registro(s) sobre \"$searchedLabel\", começando por ${top.referenceLabel}: \"${trimExcerpt(top.excerpt, 130)}\""
+                } else {
+                    "Você ainda não tem anotações ou destaques salvos no Caderno sobre \"$searchedLabel\". Abaixo reuni o material da base offline."
+                }
+            }
+            focusIntent == AssistantFollowUpIntent.COMMENTARIES && commentaries.isNotEmpty() -> {
+                val c = commentaries.first()
+                "${c.source} (${c.traditionLabel}) em ${c.referenceLabel}: ${trimExcerpt(c.excerpt, 170)}"
+            }
+            focusIntent == AssistantFollowUpIntent.PANORAMA_CONTEXT && panoramas.isNotEmpty() -> {
+                val p = panoramas.first()
+                "${p.bookName} (${p.author}, ${p.dateRange}): ${p.centralTheme}"
+            }
+            focusIntent == AssistantFollowUpIntent.TRANSLATIONS && comparisons.size > 1 -> {
+                val preview = comparisons.take(2).joinToString(" | ") { "${it.shortName}: \"${trimExcerpt(it.text, 75)}\"" }
+                "Comparação de versões para ${verses.firstOrNull()?.referenceLabel ?: searchedLabel}: $preview."
+            }
+            dictionaryEntries.isNotEmpty() -> {
+                val d = dictionaryEntries.first()
+                val orig = if (d.originalTerms.isNotBlank()) " (${d.originalTerms})" else ""
+                val topVerse = verses.firstOrNull()?.let { " Passagem em destaque: ${it.referenceLabel}." }.orEmpty()
+                "${d.termPt}$orig: ${trimExcerpt(d.summary, 170)}$topVerse"
+            }
+            verses.isNotEmpty() -> {
+                val top = verses.first()
+                val prefix = if (isContextFollowUp) "Continuando em \"$searchedLabel\" — " else "Sobre \"$searchedLabel\" — "
+                "$prefix${top.referenceLabel} (${top.translationShortName}): \"${trimExcerpt(top.text, 155)}\""
+            }
+            else -> "Consulta offline sobre \"$searchedLabel\"."
+        }
+        return "$lead (${badges.joinToString(" · ")})."
+    }
+
+    internal fun synthesizeReferenceSummary(
+        primaryRefLabel: String,
+        anchorLabel: String,
+        translationShortName: String,
+        focusIntent: AssistantFollowUpIntent,
+        isContextFollowUp: Boolean,
+        verses: List<AssistantVerseHit>,
+        comparisons: List<AssistantTranslationComparison>,
+        personalNotes: List<AssistantPersonalNoteHit>,
+        strongEntries: List<AssistantStrongHit>,
+        commentaries: List<AssistantCommentaryHit>,
+        panoramas: List<AssistantPanoramaHit>,
+        harmonyEvents: List<AssistantHarmonyHit>,
+        citations: List<AssistantCitationHit>,
+        crossReferences: List<AssistantVerseHit>,
+        devotionals: List<AssistantDevotionalHit>
+    ): String {
+        val topVerse = verses.firstOrNull()
+        val lead = when (focusIntent) {
+            AssistantFollowUpIntent.ORIGINAL -> {
+                if (strongEntries.isNotEmpty()) {
+                    val terms = strongEntries.take(2).joinToString("; ") {
+                        "${it.code} ${it.lemma} (${it.transliteration}) = \"${it.shortDef}\""
+                    }
+                    "Em $anchorLabel no original: $terms."
+                } else {
+                    "Não encontrei palavras interlineares mapeadas para $anchorLabel, mas reuni o texto e comentários abaixo."
+                }
+            }
+            AssistantFollowUpIntent.TRANSLATIONS -> {
+                if (comparisons.size > 1) {
+                    val pair = comparisons.take(2).joinToString(" | ") { "${it.shortName}: \"${trimExcerpt(it.text, 85)}\"" }
+                    "Comparando $anchorLabel entre ${comparisons.size} traduções: $pair."
+                } else {
+                    "$anchorLabel ($translationShortName): \"${trimExcerpt(topVerse?.text.orEmpty(), 155)}\""
+                }
+            }
+            AssistantFollowUpIntent.PANORAMA_CONTEXT -> {
+                val p = panoramas.firstOrNull()
+                val harm = harmonyEvents.firstOrNull()?.let { " Na harmonia dos Evangelhos: ${it.title}." }.orEmpty()
+                if (p != null) {
+                    "${p.bookName} foi escrito por ${p.author} (${p.dateRange}); tema central: ${p.centralTheme}$harm"
+                } else {
+                    "Contexto de $primaryRefLabel ($translationShortName): \"${trimExcerpt(topVerse?.text.orEmpty(), 145)}\"$harm"
+                }
+            }
+            AssistantFollowUpIntent.PERSONAL_NOTES -> {
+                if (personalNotes.isNotEmpty()) {
+                    val n = personalNotes.first()
+                    "Você salvou ${personalNotes.size} registro(s) no Caderno para $primaryRefLabel — ${n.referenceLabel}: \"${trimExcerpt(n.excerpt, 145)}\""
+                } else {
+                    "Você ainda não salvou notas ou destaques pessoais em $primaryRefLabel. Abaixo está o estudo completo da passagem."
+                }
+            }
+            AssistantFollowUpIntent.COMMENTARIES -> {
+                val c = commentaries.firstOrNull()
+                if (c != null) {
+                    "${c.source} (${c.traditionLabel}) em $anchorLabel: ${trimExcerpt(c.excerpt, 175)}"
+                } else {
+                    "Não há comentário indexado especificamente para $anchorLabel; confira as referências e o léxico abaixo."
+                }
+            }
+            AssistantFollowUpIntent.CROSS_REFS -> {
+                val cit = citations.firstOrNull()
+                val xr = crossReferences.firstOrNull()
+                when {
+                    cit != null -> "Conexão direta em $anchorLabel → ${cit.targetReferenceLabel} (${cit.category}): ${cit.note}"
+                    xr != null -> "Referência TSK principal para $anchorLabel → ${xr.referenceLabel}: \"${trimExcerpt(xr.text, 130)}\""
+                    else -> "Não encontrei referências TSK ou citações indexadas para $anchorLabel."
+                }
+            }
+            AssistantFollowUpIntent.DEVOTIONALS -> {
+                val dev = devotionals.firstOrNull()
+                if (dev != null) {
+                    "Devocional de Spurgeon ligado a $primaryRefLabel — \"${dev.titlePt}\" (${dev.dateLabelPt}): ${trimExcerpt(dev.excerpt, 145)}"
+                } else {
+                    "Não há devocional ligado diretamente a $primaryRefLabel; veja o texto e comentários abaixo."
+                }
+            }
+            AssistantFollowUpIntent.DICTIONARY,
+            AssistantFollowUpIntent.NONE -> {
+                val prefix = if (isContextFollowUp) "Continuando em $primaryRefLabel" else "$primaryRefLabel ($translationShortName)"
+                val quote = topVerse?.text?.let { ": \"${trimExcerpt(it, 150)}\"" }.orEmpty()
+                val strongNote = strongEntries.firstOrNull()?.let { " · Destaque no original: ${it.lemma} (${it.transliteration}, \"${it.shortDef}\")." }.orEmpty()
+                "$prefix$quote$strongNote"
+            }
+        }
+        return lead
     }
 
     private fun StrongEntry.toAssistantHit(usageHint: String = ""): AssistantStrongHit {

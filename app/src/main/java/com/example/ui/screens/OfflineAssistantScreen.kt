@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -29,15 +29,23 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.HistoryEdu
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,29 +67,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.AssistantAnswerPayload
-import com.example.domain.AssistantCommentaryHit
-import com.example.domain.AssistantDevotionalHit
-import com.example.domain.AssistantDictHit
+import com.example.domain.AssistantConversationContext
+import com.example.domain.AssistantFollowUpIntent
 import com.example.domain.AssistantMessage
-import com.example.domain.AssistantStrongHit
-import com.example.domain.AssistantVerseHit
 import com.example.domain.VerseShareFormatter
 import com.example.ui.theme.EditorialSerifFamily
-import com.example.ui.theme.ScholarMonoFamily
 
 private val QuickAssistantPrompts = listOf(
     "Explique João 3:16",
     "O que significa graça no grego?",
+    "Compare Romanos 8:28 nas traduções",
     "Versículos sobre ansiedade",
-    "Como perdoar?",
-    "O que diz H2617?",
-    "Salmo 23"
+    "Como vencer o desânimo?",
+    "O que diz H2617?"
 )
 
 @Composable
@@ -89,10 +92,13 @@ fun OfflineAssistantScreen(
     messages: List<AssistantMessage>,
     isBusy: Boolean,
     activeTranslationName: String,
+    conversationContext: AssistantConversationContext = AssistantConversationContext(),
     onAskQuestion: (String) -> Unit,
     onClearConversation: () -> Unit,
+    onClearContext: () -> Unit = {},
     onJumpToVerse: (Int, Int, Int?) -> Unit,
     onSelectStrong: (String) -> Unit,
+    onConvertToOutline: (String, AssistantAnswerPayload) -> Unit = { _, _ -> },
     onCopiedMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -113,6 +119,13 @@ fun OfflineAssistantScreen(
         onAskQuestion(clean)
     }
 
+    val lastFollowUps = messages
+        .lastOrNull { !it.isUser && it.answer != null }
+        ?.answer
+        ?.followUpSuggestions
+        .orEmpty()
+    val suggestionStrip = if (lastFollowUps.isNotEmpty()) lastFollowUps else QuickAssistantPrompts
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -127,7 +140,7 @@ fun OfflineAssistantScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -143,7 +156,7 @@ fun OfflineAssistantScreen(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "100% offline · Base local ($activeTranslationName, Strong, Comentários e Devocionais)",
+                        text = "100% offline · Base local ($activeTranslationName, Strong, Comentários, Panorama e Caderno)",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         maxLines = 2,
@@ -192,10 +205,16 @@ fun OfflineAssistantScreen(
                             ?.text
                             .orEmpty()
                         AssistantAnswerCard(
+                            messageId = msg.id,
                             text = msg.text,
                             answer = msg.answer,
                             onJumpToVerse = onJumpToVerse,
                             onSelectStrong = onSelectStrong,
+                            onConvertToOutline = {
+                                msg.answer?.let { payload ->
+                                    onConvertToOutline(lastUserQuestion, payload)
+                                }
+                            },
                             onCopySummary = {
                                 val plain = msg.answer?.toPlainText(lastUserQuestion) ?: msg.text
                                 VerseShareFormatter.copyToClipboard(context, "Resposta Emet", plain)
@@ -221,7 +240,7 @@ fun OfflineAssistantScreen(
                                     strokeWidth = 2.dp
                                 )
                                 Text(
-                                    text = "Consultando Bíblia, Strong, comentários e devocionais locais...",
+                                    text = "Consultando traduções, Strong, comentários, panorama e Caderno...",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -232,13 +251,52 @@ fun OfflineAssistantScreen(
             }
         }
 
-        // Quick prompt strip when conversation is active
+        // Active conversation context bar
+        if (!conversationContext.isEmpty && messages.isNotEmpty()) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("assistant_active_context_bar")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Contexto ativo: ${conversationContext.summaryLabel()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = onClearContext,
+                        modifier = Modifier.testTag("assistant_clear_context_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Clear,
+                            contentDescription = "Limpar contexto ativo",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Quick / contextual follow-up chips strip when conversation is active
         if (messages.isNotEmpty()) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(QuickAssistantPrompts, key = { it }) { prompt ->
+                items(suggestionStrip, key = { it }) { prompt ->
                     SuggestionChip(
                         onClick = { submit(prompt) },
                         label = {
@@ -248,7 +306,9 @@ fun OfflineAssistantScreen(
                                 maxLines = 1
                             )
                         },
-                        modifier = Modifier.testTag("assistant_prompt_chip")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("assistant_prompt_chip")
                     )
                 }
             }
@@ -273,7 +333,11 @@ fun OfflineAssistantScreen(
                 onValueChange = { inputText = it },
                 placeholder = {
                     Text(
-                        "Pergunte sobre um versículo, tema ou Strong...",
+                        text = if (!conversationContext.isEmpty) {
+                            "Continue sobre o contexto ou faça nova pergunta..."
+                        } else {
+                            "Pergunte sobre um versículo, tema ou Strong..."
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -365,7 +429,7 @@ private fun AssistantWelcomeCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Consulta sem inventar conteúdo · 100% no aparelho",
+                        text = "100% no aparelho · Zero alucinação · Multi-turno",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.secondary
                     )
@@ -373,13 +437,13 @@ private fun AssistantWelcomeCard(
             }
 
             Text(
-                text = "Faça perguntas sobre passagens, doutrinas, temas da vida cristã ou termos no hebraico/grego. Cada resposta cita exclusivamente textos reais da sua base offline ($activeTranslationName, Léxico Strong, Dicionário Teológico, Comentários, Referências Cruzadas e Devocionais de Spurgeon).",
+                text = "Pergunte sobre passagens, compare traduções, investigue o grego/hebraico, cruze com seu Caderno pessoal e transforme respostas em esboços com 1 toque — tudo direto da base local ($activeTranslationName, Strong, Aquifer, Patrística, TSK, Panorama e Spurgeon).",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Text(
-                text = "Experimente perguntar:",
+                text = "Experimente começar com:",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -439,13 +503,135 @@ private fun UserQuestionBubble(text: String) {
     }
 }
 
+private enum class AssistantSectionKind(val shortLabel: String) {
+    VERSES("Versículos"),
+    TRANSLATIONS("Traduções"),
+    PERSONAL_NOTES("Caderno"),
+    STRONG("Original (Strong)"),
+    DICTIONARY("Dicionário"),
+    COMMENTARIES("Comentários"),
+    PANORAMA("Panorama & Citações"),
+    CROSS_REFS("TSK"),
+    DEVOTIONALS("Devocionais")
+}
+
+@Composable
+private fun RenderAssistantSection(
+    kind: AssistantSectionKind,
+    answer: AssistantAnswerPayload,
+    intent: AssistantFollowUpIntent,
+    onJumpToVerse: (Int, Int, Int?) -> Unit,
+    onSelectStrong: (String) -> Unit
+) {
+    when (kind) {
+        AssistantSectionKind.VERSES -> {
+            AssistantSectionLabel(
+                icon = Icons.AutoMirrored.Rounded.MenuBook,
+                label = "Versículos"
+            )
+            answer.verses.forEach { hit ->
+                AssistantVerseHitRow(hit = hit, onClick = { onJumpToVerse(hit.bookId, hit.chapter, hit.verse) })
+            }
+        }
+        AssistantSectionKind.TRANSLATIONS -> {
+            AssistantSectionLabel(
+                icon = Icons.Rounded.CompareArrows,
+                label = "Comparação entre Traduções"
+            )
+            TranslationComparisonBlock(
+                referenceLabel = answer.comparisonReferenceLabel,
+                comparisons = answer.translationComparisons,
+                expandByDefault = intent == AssistantFollowUpIntent.TRANSLATIONS,
+                onJumpToAnchor = {
+                    if (answer.comparisonBookId > 0) {
+                        onJumpToVerse(answer.comparisonBookId, answer.comparisonChapter, answer.comparisonVerse)
+                    }
+                }
+            )
+        }
+        AssistantSectionKind.PERSONAL_NOTES -> {
+            AssistantSectionLabel(
+                icon = Icons.Rounded.Bookmark,
+                label = "Do seu Caderno (Notas & Destaques)"
+            )
+            answer.personalNotes.forEach { note ->
+                PersonalNoteHitRow(
+                    hit = note,
+                    onClick = { onJumpToVerse(note.bookId, note.chapter, note.verse) }
+                )
+            }
+        }
+        AssistantSectionKind.STRONG -> {
+            AssistantSectionLabel(
+                icon = Icons.Rounded.Translate,
+                label = "Original (Léxico Strong)"
+            )
+            answer.strongEntries.forEach { hit ->
+                AssistantStrongHitRow(hit = hit, onClick = { onSelectStrong(hit.code) })
+            }
+        }
+        AssistantSectionKind.DICTIONARY -> {
+            AssistantSectionLabel(
+                icon = Icons.Rounded.AutoAwesome,
+                label = "Dicionário Teológico"
+            )
+            answer.dictionaryEntries.forEach { d ->
+                AssistantDictHitRow(hit = d, onSelectStrong = onSelectStrong)
+            }
+        }
+        AssistantSectionKind.COMMENTARIES -> {
+            AssistantSectionLabel(
+                icon = Icons.AutoMirrored.Rounded.MenuBook,
+                label = "Comentários (Aquifer & Patrística)"
+            )
+            answer.commentaries.forEach { c ->
+                AssistantCommentaryHitRow(hit = c, onClick = { onJumpToVerse(c.bookId, c.chapter, c.verse) })
+            }
+        }
+        AssistantSectionKind.PANORAMA -> {
+            AssistantSectionLabel(
+                icon = Icons.Rounded.HistoryEdu,
+                label = "Panorama, Harmonia & Citações AT↔NT"
+            )
+            PanoramaAndHarmonyBlock(
+                panoramas = answer.bookPanoramas,
+                harmonyEvents = answer.harmonyEvents,
+                citations = answer.citations,
+                expandByDefault = intent == AssistantFollowUpIntent.PANORAMA_CONTEXT ||
+                    intent == AssistantFollowUpIntent.CROSS_REFS,
+                onJumpToVerse = onJumpToVerse
+            )
+        }
+        AssistantSectionKind.CROSS_REFS -> {
+            AssistantSectionLabel(
+                icon = Icons.Rounded.Link,
+                label = "Referências Cruzadas (TSK)"
+            )
+            answer.crossReferences.forEach { xr ->
+                AssistantVerseHitRow(hit = xr, onClick = { onJumpToVerse(xr.bookId, xr.chapter, xr.verse) })
+            }
+        }
+        AssistantSectionKind.DEVOTIONALS -> {
+            AssistantSectionLabel(
+                icon = Icons.Rounded.WbSunny,
+                label = "Devocionais (Spurgeon)"
+            )
+            answer.devotionals.forEach { d ->
+                AssistantDevotionalHitRow(hit = d, onClick = { onJumpToVerse(d.bookId, d.chapter, d.verseStart) })
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AssistantAnswerCard(
+    messageId: Long,
     text: String,
     answer: AssistantAnswerPayload?,
     onJumpToVerse: (Int, Int, Int?) -> Unit,
     onSelectStrong: (String) -> Unit,
+    onConvertToOutline: () -> Unit,
     onCopySummary: () -> Unit
 ) {
     Surface(
@@ -486,73 +672,173 @@ private fun AssistantAnswerCard(
             }
 
             if (answer != null) {
-                if (answer.verses.isNotEmpty()) {
-                    SectionLabel(
-                        icon = Icons.AutoMirrored.Rounded.MenuBook,
-                        label = "Versículos"
-                    )
-                    answer.verses.forEach { hit ->
-                        VerseHitRow(hit = hit, onClick = { onJumpToVerse(hit.bookId, hit.chapter, hit.verse) })
+                val intent = answer.updatedContext.lastIntent
+                val defaultOrder = listOf(
+                    AssistantSectionKind.VERSES,
+                    AssistantSectionKind.TRANSLATIONS,
+                    AssistantSectionKind.PERSONAL_NOTES,
+                    AssistantSectionKind.DICTIONARY,
+                    AssistantSectionKind.STRONG,
+                    AssistantSectionKind.COMMENTARIES,
+                    AssistantSectionKind.PANORAMA,
+                    AssistantSectionKind.CROSS_REFS,
+                    AssistantSectionKind.DEVOTIONALS
+                )
+                val present = defaultOrder.filter { kind ->
+                    when (kind) {
+                        AssistantSectionKind.VERSES -> answer.verses.isNotEmpty()
+                        AssistantSectionKind.TRANSLATIONS -> answer.translationComparisons.size > 1
+                        AssistantSectionKind.PERSONAL_NOTES -> answer.personalNotes.isNotEmpty()
+                        AssistantSectionKind.STRONG -> answer.strongEntries.isNotEmpty()
+                        AssistantSectionKind.DICTIONARY -> answer.dictionaryEntries.isNotEmpty()
+                        AssistantSectionKind.COMMENTARIES -> answer.commentaries.isNotEmpty()
+                        AssistantSectionKind.PANORAMA ->
+                            answer.bookPanoramas.isNotEmpty() ||
+                                answer.harmonyEvents.isNotEmpty() ||
+                                answer.citations.isNotEmpty()
+                        AssistantSectionKind.CROSS_REFS -> answer.crossReferences.isNotEmpty()
+                        AssistantSectionKind.DEVOTIONALS -> answer.devotionals.isNotEmpty()
                     }
                 }
 
-                if (answer.strongEntries.isNotEmpty()) {
-                    SectionLabel(
-                        icon = Icons.Rounded.Translate,
-                        label = "Original (Léxico Strong)"
+                val requestedOrder = when (intent) {
+                    AssistantFollowUpIntent.ORIGINAL ->
+                        listOf(AssistantSectionKind.STRONG, AssistantSectionKind.DICTIONARY)
+                    AssistantFollowUpIntent.DICTIONARY ->
+                        listOf(AssistantSectionKind.DICTIONARY, AssistantSectionKind.STRONG, AssistantSectionKind.VERSES)
+                    AssistantFollowUpIntent.TRANSLATIONS ->
+                        listOf(AssistantSectionKind.TRANSLATIONS, AssistantSectionKind.VERSES)
+                    AssistantFollowUpIntent.PERSONAL_NOTES ->
+                        listOf(AssistantSectionKind.PERSONAL_NOTES)
+                    AssistantFollowUpIntent.PANORAMA_CONTEXT ->
+                        listOf(AssistantSectionKind.PANORAMA, AssistantSectionKind.VERSES)
+                    AssistantFollowUpIntent.COMMENTARIES ->
+                        listOf(AssistantSectionKind.COMMENTARIES)
+                    AssistantFollowUpIntent.CROSS_REFS ->
+                        listOf(AssistantSectionKind.CROSS_REFS, AssistantSectionKind.PANORAMA)
+                    AssistantFollowUpIntent.DEVOTIONALS ->
+                        listOf(AssistantSectionKind.DEVOTIONALS)
+                    AssistantFollowUpIntent.NONE -> emptyList()
+                }
+
+                val primarySections = if (intent != AssistantFollowUpIntent.NONE) {
+                    requestedOrder.filter { it in present }
+                        .ifEmpty { present }
+                } else {
+                    present
+                }
+                val secondarySections = if (intent != AssistantFollowUpIntent.NONE) {
+                    present.filter { it !in primarySections }
+                } else {
+                    emptyList()
+                }
+
+                primarySections.forEach { kind ->
+                    RenderAssistantSection(
+                        kind = kind,
+                        answer = answer,
+                        intent = intent,
+                        onJumpToVerse = onJumpToVerse,
+                        onSelectStrong = onSelectStrong
                     )
-                    answer.strongEntries.forEach { hit ->
-                        StrongHitRow(hit = hit, onClick = { onSelectStrong(hit.code) })
+                }
+
+                if (secondarySections.isNotEmpty()) {
+                    var showSecondary by rememberSaveable(messageId) { mutableStateOf(false) }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(0.65.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable { showSecondary = !showSecondary }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .testTag("assistant_secondary_sections_toggle"),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = if (showSecondary) {
+                                            "Ocultar evidências complementares"
+                                        } else {
+                                            "Ver mais evidências do acervo (${secondarySections.size})"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = secondarySections.joinToString(" · ") { it.shortLabel },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(
+                                    imageVector = if (showSecondary) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = if (showSecondary) "Recolher evidências complementares" else "Expandir evidências complementares",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+
+                            AnimatedVisibility(visible = showSecondary) {
+                                Column(
+                                    modifier = Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    secondarySections.forEach { kind ->
+                                        RenderAssistantSection(
+                                            kind = kind,
+                                            answer = answer,
+                                            intent = intent,
+                                            onJumpToVerse = onJumpToVerse,
+                                            onSelectStrong = onSelectStrong
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
-                if (answer.dictionaryEntries.isNotEmpty()) {
-                    SectionLabel(
-                        icon = Icons.Rounded.AutoAwesome,
-                        label = "Dicionário Teológico"
-                    )
-                    answer.dictionaryEntries.forEach { d ->
-                        DictHitRow(hit = d, onSelectStrong = onSelectStrong)
-                    }
-                }
-
-                if (answer.commentaries.isNotEmpty()) {
-                    SectionLabel(
-                        icon = Icons.AutoMirrored.Rounded.MenuBook,
-                        label = "Comentários Bíblicos"
-                    )
-                    answer.commentaries.forEach { c ->
-                        CommentaryHitRow(hit = c, onClick = { onJumpToVerse(c.bookId, c.chapter, c.verse) })
-                    }
-                }
-
-                if (answer.crossReferences.isNotEmpty()) {
-                    SectionLabel(
-                        icon = Icons.Rounded.Link,
-                        label = "Referências Cruzadas"
-                    )
-                    answer.crossReferences.forEach { xr ->
-                        VerseHitRow(hit = xr, onClick = { onJumpToVerse(xr.bookId, xr.chapter, xr.verse) })
-                    }
-                }
-
-                if (answer.devotionals.isNotEmpty()) {
-                    SectionLabel(
-                        icon = Icons.Rounded.WbSunny,
-                        label = "Devocionais (Spurgeon)"
-                    )
-                    answer.devotionals.forEach { d ->
-                        DevotionalHitRow(hit = d, onClick = { onJumpToVerse(d.bookId, d.chapter, d.verseStart) })
-                    }
-                }
-
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    if (answer.totalEvidenceCount > 0) {
+                        FilledTonalButton(
+                            onClick = onConvertToOutline,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("assistant_convert_outline_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.NoteAdd,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Virar Esboço", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                     TextButton(
                         onClick = onCopySummary,
-                        modifier = Modifier.heightIn(min = 48.dp)
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("assistant_copy_answer_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ContentCopy,
@@ -564,290 +850,6 @@ private fun AssistantAnswerCard(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SectionLabel(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.padding(top = 4.dp)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(16.dp)
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary
-        )
-    }
-}
-
-@Composable
-private fun VerseHitRow(
-    hit: AssistantVerseHit,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clickable(onClick = onClick)
-    ) {
-        Column(
-            modifier = Modifier.padding(11.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "${hit.referenceLabel} (${hit.translationShortName})",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                if (hit.badge.isNotBlank()) {
-                    Text(
-                        text = hit.badge,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary,
-                        maxLines = 1
-                    )
-                }
-            }
-            Text(
-                text = hit.text,
-                fontFamily = EditorialSerifFamily,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
-    }
-}
-
-@Composable
-private fun StrongHitRow(
-    hit: AssistantStrongHit,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clickable(onClick = onClick)
-    ) {
-        Column(
-            modifier = Modifier.padding(11.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer
-                ) {
-                    Text(
-                        text = hit.code,
-                        fontFamily = ScholarMonoFamily,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-                Text(
-                    text = hit.lemma,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "(${hit.transliteration})",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontStyle = FontStyle.Italic,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Text(
-                text = hit.shortDef,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (hit.usageHint.isNotBlank()) {
-                Text(
-                    text = "No versículo: \"${hit.usageHint}\"",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun DictHitRow(
-    hit: AssistantDictHit,
-    onSelectStrong: (String) -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(11.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = "${hit.termPt} · ${hit.category}",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            if (hit.originalTerms.isNotBlank()) {
-                Text(
-                    text = hit.originalTerms,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontStyle = FontStyle.Italic,
-                    color = MaterialTheme.colorScheme.secondary
-                )
-            }
-            Text(
-                text = hit.summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (hit.strongCodes.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    hit.strongCodes.take(4).forEach { code ->
-                        Surface(
-                            onClick = { onSelectStrong(code) },
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            ) {
-                                Text(
-                                    text = code,
-                                    fontFamily = ScholarMonoFamily,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CommentaryHitRow(
-    hit: AssistantCommentaryHit,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clickable(onClick = onClick)
-    ) {
-        Column(
-            modifier = Modifier.padding(11.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = "${hit.source} · ${hit.referenceLabel}",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
-            )
-            if (hit.title.isNotBlank()) {
-                Text(
-                    text = hit.title,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            Text(
-                text = hit.excerpt,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
-private fun DevotionalHitRow(
-    hit: AssistantDevotionalHit,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clickable(onClick = onClick)
-    ) {
-        Column(
-            modifier = Modifier.padding(11.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = "${hit.dateLabelPt} (${hit.periodLabelPt}) · ${hit.scriptureRefPt}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.secondary,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = hit.titlePt,
-                fontFamily = EditorialSerifFamily,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = hit.excerpt,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }
