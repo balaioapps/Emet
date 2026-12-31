@@ -15,13 +15,20 @@ import com.example.domain.AssistantPersonalNoteHit
 import com.example.domain.AssistantStrongHit
 import com.example.domain.AssistantTranslationComparison
 import com.example.domain.AssistantVerseHit
+import com.example.domain.AssistantModelStatus
+import com.example.domain.BiblicalCharacterCatalog
+import com.example.domain.E5LiteRtBackend
+import com.example.domain.EmbeddingGemmaBackend
 import com.example.domain.ExtractedSourceKind
 import com.example.domain.OfflineBiblicalAssistantEngine
 import com.example.domain.OfflineNarrativeSynthesizer
 import com.example.domain.OfflineOutlineStructurer
 import com.example.domain.OfflinePortugueseProofreader
 import com.example.domain.OfflineReferenceDetector
+import com.example.domain.PersonQuestionAspect
 import com.example.domain.PtBrLiteRtNeuralEngine
+import com.example.domain.SentencePieceTokenizer
+import com.example.domain.XlmrUnigramTokenizer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -746,5 +753,404 @@ class OfflineStudyIntelligenceTest {
             maxChars = 110
         )
         assertTrue("Expected short term 'fé' to rank sentence 2, got: $shortTermExtract", shortTermExtract.contains("promessa de Deus"))
+    }
+
+    @Test
+    fun personQueryJesabelBlocksOovNoiseRecoversSpellingAndSkipsEnglishInNarrative() {
+        warmUpRealTfliteAssetsForTest()
+
+        // 1) "era" must be filtered out as auxiliary verb stopword -> only ["jesabel"] remains
+        val kws = OfflineBiblicalAssistantEngine.extractKeywords("quem era jesabel?")
+        assertEquals(listOf("jesabel"), kws)
+
+        // 2) Person query detection distinguishes biographical query from book-authorship query
+        assertTrue(OfflineBiblicalAssistantEngine.isPersonBiographicalQuery("quem era jesabel?"))
+        assertTrue(OfflineBiblicalAssistantEngine.isPersonBiographicalQuery("Quem foi Davi?"))
+        assertFalse(OfflineBiblicalAssistantEngine.isPersonBiographicalQuery("Quem escreveu Romanos?"))
+
+        // 3) Out-of-vocabulary proper name must NOT activate topical concept signal
+        assertFalse(
+            "Expected no topical concept signal for 'quem era jesabel?'",
+            PtBrLiteRtNeuralEngine.hasTopicalConceptSignal("quem era jesabel?")
+        )
+        assertTrue(
+            "Expected topical concept signal for pastoral query",
+            PtBrLiteRtNeuralEngine.hasTopicalConceptSignal("estou esgotado e sem forças para continuar")
+        )
+
+        // 4) Phonetic biblical spelling recovery turns "jesabel" -> "jezabel"
+        val variants = OfflineBiblicalAssistantEngine.generateBiblicalSpellingVariants("jesabel")
+        assertTrue("Expected 'jezabel' in variants $variants", "jezabel" in variants)
+
+        // 5) Unmatched keyPassage must NOT leak into verse hits when core term doesn't match
+        val unrelatedKeyPassage = BibleVerse(
+            translationId = "pt-kjf",
+            bookId = 5,
+            chapter = 7,
+            verse = 7,
+            text = "Não vos teve o Senhor afeição porque fôsseis mais numerosos."
+        )
+        val realJezabelVerse = BibleVerse(
+            translationId = "pt-kjf",
+            bookId = 11,
+            chapter = 16,
+            verse = 31,
+            text = "E tomou por mulher a Jezabel, filha de Etbaal, rei dos sidônios."
+        )
+        val booksWith1Kings = sampleBooks + BibleBook(11, "1 Reis", "1Rs", "AT", "HEBREW", 22)
+        val ranked = OfflineBiblicalAssistantEngine.scoreAndRankThematicVerses(
+            candidates = listOf(unrelatedKeyPassage, realJezabelVerse),
+            coreKeywords = listOf("jezabel"),
+            expandedTerms = emptyList(),
+            keyPassageKeys = setOf("5:7:7"),
+            personalNoteKeys = emptySet(),
+            booksById = booksWith1Kings.associateBy { it.id },
+            translationShortName = "KJF",
+            limit = 5
+        )
+        assertEquals(1, ranked.size)
+        assertEquals("1 Reis 16:31", ranked[0].referenceLabel)
+
+        // 6) PT-BR narrative skips raw English Matthew Henry text and avoids duplicate '(Comentário)'
+        val narrative = OfflineNarrativeSynthesizer.synthesizeTopicNarrative(
+            searchedLabel = "jezabel",
+            focusIntent = AssistantFollowUpIntent.NONE,
+            neuralIntent = null,
+            isContextFollowUp = false,
+            prefersOriginal = false,
+            verses = listOf(
+                AssistantVerseHit(11, 16, 31, "1 Reis 16:31", "E tomou por mulher a Jezabel, filha de Etbaal.", "KJF")
+            ),
+            comparisons = emptyList(),
+            personalNotes = emptyList(),
+            strongEntries = emptyList(),
+            dictionaryEntries = emptyList(),
+            commentaries = listOf(
+                AssistantCommentaryHit(
+                    source = "Matthew Henry (Versículo a Versículo)",
+                    referenceLabel = "Gênesis 1:1",
+                    title = "",
+                    excerpt = "Concerning this the pagan philosophers wretchedly blundered, and became vain in their imaginations, some asserting the world's eternity.",
+                    bookId = 1,
+                    chapter = 1,
+                    verse = 1,
+                    traditionLabel = "Comentário"
+                )
+            ),
+            panoramas = emptyList(),
+            devotionals = emptyList(),
+            badges = listOf("1 versículo(s)", "1 comentário(s)")
+        )
+        assertFalse("English commentary must not pollute PT-BR narrative:\n$narrative", narrative.contains("pagan philosophers"))
+        assertFalse("Must not duplicate '(Comentário)' label:\n$narrative", narrative.contains("(Comentário)"))
+        assertTrue("Expected real 1 Reis 16:31 quote:\n$narrative", narrative.contains("1 Reis 16:31"))
+    }
+
+    @Test
+    fun biblicalCharacterCatalogFollowUpsAndMultiChapterDiversityWork() {
+        // 1) Alias & typo resolution
+        assertEquals("jezabel", BiblicalCharacterCatalog.findInKeywords(listOf("gezabel"), "quem era gezabel?")?.id)
+        assertEquals("jezabel", BiblicalCharacterCatalog.findInKeywords(listOf("jesabel"), "quem era jesabel?")?.id)
+        assertEquals("jezabel", BiblicalCharacterCatalog.findInKeywords(listOf("jezabel"), "Jezabel")?.id)
+        assertEquals("davi", BiblicalCharacterCatalog.findInKeywords(listOf("davi"), "quem foi davi?")?.id)
+        assertEquals("joao_batista", BiblicalCharacterCatalog.findInKeywords(listOf("joao", "batista"), "quem era joão batista?")?.id)
+
+        // 2) Biographical aspect detection
+        assertEquals(PersonQuestionAspect.WHO, BiblicalCharacterCatalog.detectAspect("quem era gezabel?"))
+        assertEquals(PersonQuestionAspect.ACTIONS, BiblicalCharacterCatalog.detectAspect("o que ela fez?"))
+        assertEquals(PersonQuestionAspect.END, BiblicalCharacterCatalog.detectAspect("como ela morreu?"))
+        assertEquals(PersonQuestionAspect.LESSON, BiblicalCharacterCatalog.detectAspect("qual a lição?"))
+
+        // 3) Narrative pronoun follow-up detection
+        assertTrue(BiblicalCharacterCatalog.isNarrativePronounFollowUp("o que ela fez?"))
+        assertTrue(BiblicalCharacterCatalog.isNarrativePronounFollowUp("como ele morreu?"))
+        assertTrue(BiblicalCharacterCatalog.isNarrativePronounFollowUp("e depois?"))
+        assertFalse(BiblicalCharacterCatalog.isNarrativePronounFollowUp("E no original?"))
+        assertFalse(BiblicalCharacterCatalog.isNarrativePronounFollowUp("versículos sobre ansiedade"))
+
+        // 4) Context pill prioritizes active person name over generic Strong codes
+        val ctx = AssistantConversationContext(
+            activeRefs = listOf(AssistantActiveRef(11, 16, 31, 31, "1 Reis 16:31")),
+            activeStrongCodes = listOf("H1961", "H7043"),
+            activeTopicKeywords = listOf("jezabel"),
+            activePersonId = "jezabel",
+            activePersonName = "Jezabel",
+            lastPersonAspect = PersonQuestionAspect.WHO.name
+        )
+        assertEquals("Jezabel · 1 Reis 16:31", ctx.summaryLabel())
+
+        // 5) Generic grammatical Strong codes are filtered and circular proper-name defs are omitted in narrative prose
+        assertTrue("H1961" in OfflineBiblicalAssistantEngine.genericStrongCodes)
+        assertTrue("G1510" in OfflineBiblicalAssistantEngine.genericStrongCodes)
+        assertFalse("H2617" in OfflineBiblicalAssistantEngine.genericStrongCodes)
+        val refNarrative = OfflineNarrativeSynthesizer.synthesizeReferenceNarrative(
+            primaryRefLabel = "1 Reis 16:31",
+            anchorLabel = "1 Reis 16:31",
+            translationShortName = "KJF",
+            focusIntent = AssistantFollowUpIntent.NONE,
+            isContextFollowUp = false,
+            verses = listOf(AssistantVerseHit(11, 16, 31, "1 Reis 16:31", "E tomou por mulher Jezabel.", "KJF")),
+            comparisons = emptyList(),
+            personalNotes = emptyList(),
+            strongEntries = listOf(AssistantStrongHit("H0348", "אִיזֶבֶל", "Iyzebel", "Hebraico", "Jezabel (Nome próprio bíblico)")),
+            commentaries = emptyList(),
+            panoramas = emptyList(),
+            harmonyEvents = emptyList(),
+            citations = emptyList(),
+            crossReferences = emptyList(),
+            devotionals = emptyList()
+        )
+        assertFalse("Circular proper-name Strong definition must be omitted from narrative:\n$refNarrative", refNarrative.contains("Nome próprio bíblico"))
+
+        // 6) Multi-chapter diversity and anchor exclusion avoid repeating 1 Reis 16:31
+        val books = sampleBooks + listOf(
+            BibleBook(11, "1 Reis", "1Rs", "AT", "HEBREW", 22),
+            BibleBook(12, "2 Reis", "2Rs", "AT", "HEBREW", 25)
+        )
+        val candidates = listOf(
+            BibleVerse(translationId = "pt-kjf", bookId = 11, chapter = 16, verse = 31, text = "E tomou por esposa Jezabel, filha de Etbaal."),
+            BibleVerse(translationId = "pt-kjf", bookId = 11, chapter = 16, verse = 32, text = "E levantou altar onde Jezabel servia a Baal."),
+            BibleVerse(translationId = "pt-kjf", bookId = 11, chapter = 18, verse = 4, text = "Porque sucedeu que, destruindo Jezabel os profetas do Senhor, Obadias escondeu cem."),
+            BibleVerse(translationId = "pt-kjf", bookId = 11, chapter = 21, verse = 7, text = "E Jezabel, sua mulher, lhe disse: eu te darei a vinha de Nabote."),
+            BibleVerse(translationId = "pt-kjf", bookId = 12, chapter = 9, verse = 33, text = "E ela morreu quando Jeú entrou e Jezabel foi lançada da janela.")
+        )
+        val diversified = OfflineBiblicalAssistantEngine.scoreAndRankThematicVerses(
+            candidates = candidates,
+            coreKeywords = listOf("jezabel"),
+            expandedTerms = emptyList(),
+            keyPassageKeys = emptySet(),
+            personalNoteKeys = emptySet(),
+            booksById = books.associateBy { it.id },
+            translationShortName = "KJF",
+            limit = 3,
+            diversifyByChapter = true,
+            excludeRefKeys = setOf("11:16:31"),
+            boostNarrativeTerms = listOf("destruindo", "matou", "morreu", "lancada")
+        )
+        assertEquals(3, diversified.size)
+        assertTrue("Excluded verse 1 Reis 16:31 must not repeat", diversified.none { it.referenceLabel == "1 Reis 16:31" })
+        val chapters = diversified.map { "${it.bookId}:${it.chapter}" }.toSet()
+        assertEquals("Expected 3 distinct chapters, got: ${diversified.map { it.referenceLabel }}", 3, chapters.size)
+    }
+
+    @Test
+    fun xlmrTokenizerAndE5IndexCacheRoundTripWork() {
+        val tsv = listOf(
+            "<s>\t0.0",
+            "<pad>\t0.0",
+            "</s>\t0.0",
+            "<unk>\t0.0",
+            "\u2581query\t-2.1",
+            ":\t-1.5",
+            "\u2581\t-1.0",
+            "\u2581amor\t-2.0",
+            "\u2581de\t-1.2",
+            "\u2581Deus\t-1.8",
+            "a\t-4.5",
+            "m\t-4.8",
+            "o\t-4.2",
+            "r\t-4.4",
+            "\u2581fe\t-2.2",
+            "\u2581fé\t-2.1"
+        ).joinToString("\n")
+
+        val tokenizer = XlmrUnigramTokenizer.loadFromTsvText(tsv)
+        assertEquals(0, tokenizer.bosId)
+        assertEquals(1, tokenizer.padId)
+        assertEquals(2, tokenizer.eosId)
+        assertEquals(3, tokenizer.unkId)
+
+        val encoded = tokenizer.encode("query: amor de Deus", maxLength = 16)
+        assertEquals(16, encoded.inputIds.size)
+        assertEquals(16, encoded.attentionMask.size)
+        assertEquals(0L, encoded.inputIds[0]) // <s>
+        assertEquals(4L, encoded.inputIds[1]) // ▁query
+        assertEquals(7L, encoded.inputIds[3]) // ▁amor preferred over char split
+        assertEquals(8L, encoded.inputIds[4]) // ▁de
+        assertEquals(9L, encoded.inputIds[5]) // ▁Deus
+        assertEquals(2L, encoded.inputIds[encoded.activeTokenCount - 1]) // </s>
+        assertEquals(1L, encoded.attentionMask[encoded.activeTokenCount - 1])
+        assertEquals(0L, encoded.attentionMask[encoded.activeTokenCount])
+        assertEquals(1L, encoded.inputIds[encoded.activeTokenCount]) // <pad>
+
+        // Verify binary vector cache save/load round-trip
+        val tmpFile = File.createTempFile("e5_cache_test", ".bin")
+        try {
+            val dim = 4
+            val original = E5LiteRtBackend.CachedE5Index(
+                dictVectors = mapOf("graca" to floatArrayOf(0.5f, 0.5f, 0.5f, 0.5f)),
+                panoramaVectors = mapOf(45 to floatArrayOf(0.1f, 0.2f, 0.3f, 0.4f)),
+                harmonyVectors = mapOf("ev1" to floatArrayOf(0.25f, 0.25f, 0.25f, 0.75f)),
+                characterVectors = mapOf("jezabel" to floatArrayOf(0.8f, 0.1f, 0.2f, 0.3f)),
+                devotionalVectors = mapOf(0 to floatArrayOf(0.9f, 0.0f, 0.1f, 0.2f))
+            )
+            E5LiteRtBackend.saveIndexCache(tmpFile, original, dim)
+            val loaded = E5LiteRtBackend.loadIndexCache(
+                file = tmpFile,
+                expectedDim = dim,
+                expectedDictCount = 1,
+                expectedPanoramaCount = 1,
+                expectedHarmonyCount = 1,
+                expectedCharacterCount = 1,
+                expectedDevotionalCount = 1
+            )
+            assertNotNull(loaded)
+            assertEquals(0.8f, loaded!!.characterVectors["jezabel"]!![0], 1e-6f)
+            assertEquals(0.4f, loaded.panoramaVectors[45]!![3], 1e-6f)
+            assertNull(
+                "Cache mismatch in counts must invalidate cleanly",
+                E5LiteRtBackend.loadIndexCache(tmpFile, dim, 2, 1, 1, 1, 1)
+            )
+        } finally {
+            tmpFile.delete()
+        }
+
+        assertTrue(AssistantModelStatus.READY_E5_NEURAL.barLabel.contains("E5"))
+        assertTrue(AssistantModelStatus.DOWNLOADING_E5.barLabel.contains("E5"))
+    }
+
+    @Test
+    fun embeddingGemmaTokenizerPromptsAndCacheIsolationWork() {
+        // Minimal protobuf encoder matching sentencepiece_model.proto
+        fun writeVarint(out: java.io.ByteArrayOutputStream, value: Int) {
+            var v = value
+            while ((v and 0x7F.inv()) != 0) {
+                out.write((v and 0x7F) or 0x80)
+                v = v ushr 7
+            }
+            out.write(v and 0x7F)
+        }
+        fun writeTag(out: java.io.ByteArrayOutputStream, fieldNumber: Int, wireType: Int) {
+            writeVarint(out, (fieldNumber shl 3) or wireType)
+        }
+        fun writeBytesField(out: java.io.ByteArrayOutputStream, fieldNumber: Int, payload: ByteArray) {
+            writeTag(out, fieldNumber, 2)
+            writeVarint(out, payload.size)
+            out.write(payload)
+        }
+        fun writeFloatField(out: java.io.ByteArrayOutputStream, fieldNumber: Int, f: Float) {
+            writeTag(out, fieldNumber, 5)
+            val bb = java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putFloat(f)
+            out.write(bb.array())
+        }
+        fun writeIntField(out: java.io.ByteArrayOutputStream, fieldNumber: Int, v: Int) {
+            writeTag(out, fieldNumber, 0)
+            writeVarint(out, v)
+        }
+        fun addPiece(root: java.io.ByteArrayOutputStream, piece: String, score: Float, type: Int = 1) {
+            val sub = java.io.ByteArrayOutputStream()
+            writeBytesField(sub, 1, piece.toByteArray(Charsets.UTF_8))
+            writeFloatField(sub, 2, score)
+            writeIntField(sub, 3, type)
+            writeBytesField(root, 1, sub.toByteArray())
+        }
+
+        val proto = java.io.ByteArrayOutputStream()
+        // Gemma-style special IDs: 0=<pad>, 1=<eos>, 2=<bos>, 3=<unk>
+        addPiece(proto, "<pad>", 0f, 3)
+        addPiece(proto, "<eos>", 0f, 3)
+        addPiece(proto, "<bos>", 0f, 3)
+        addPiece(proto, "<unk>", 0f, 2)
+        // Normal pieces for BPE merge test: "▁amor" beats char split
+        addPiece(proto, "\u2581", -1f)       // 4
+        addPiece(proto, "a", -2f)            // 5
+        addPiece(proto, "m", -2f)            // 6
+        addPiece(proto, "o", -2f)            // 7
+        addPiece(proto, "r", -2f)            // 8
+        addPiece(proto, "\u2581a", -0.8f)    // 9
+        addPiece(proto, "mo", -0.5f)         // 10 (highest merge)
+        addPiece(proto, "mor", -0.7f)        // 11
+        addPiece(proto, "\u2581amor", -0.9f) // 12
+        // Byte fallback token for 'é' (0xC3 0xA9)
+        addPiece(proto, "<0xC3>", -5f, 6)    // 13
+        addPiece(proto, "<0xA9>", -5f, 6)    // 14
+
+        // TrainerSpec (field 2): model_type=BPE(2), byte_fallback=true(35), unk=3(40), bos=2(41), eos=1(42), pad=0(43)
+        val trainer = java.io.ByteArrayOutputStream()
+        writeIntField(trainer, 3, 2)
+        writeIntField(trainer, 35, 1)
+        writeIntField(trainer, 40, 3)
+        writeIntField(trainer, 41, 2)
+        writeIntField(trainer, 42, 1)
+        writeIntField(trainer, 43, 0)
+        writeBytesField(proto, 2, trainer.toByteArray())
+
+        // NormalizerSpec (field 3): add_dummy_prefix=true(3), remove_extra_whitespaces=true(4), escape_whitespaces=true(5)
+        val norm = java.io.ByteArrayOutputStream()
+        writeIntField(norm, 3, 1)
+        writeIntField(norm, 4, 1)
+        writeIntField(norm, 5, 1)
+        writeBytesField(proto, 3, norm.toByteArray())
+
+        val tok = SentencePieceTokenizer.loadFromBytes(proto.toByteArray())
+        assertEquals(0, tok.padId)
+        assertEquals(1, tok.eosId)
+        assertEquals(2, tok.bosId)
+        assertEquals(3, tok.unkId)
+
+        val seq = tok.encode("amor", maxLength = 10)
+        assertEquals(2L, seq.inputIds[0]) // <bos>
+        assertEquals(12L, seq.inputIds[1]) // ▁amor merged via BPE
+        assertEquals(1L, seq.inputIds[2]) // <eos>
+        assertEquals(0L, seq.inputIds[3]) // <pad>
+        assertEquals(3, seq.activeTokenCount)
+
+        // Byte fallback encodes UTF-8 'é' into <0xC3>, <0xA9> instead of <unk>
+        val accentSeq = tok.encode("é", maxLength = 10)
+        assertEquals(2L, accentSeq.inputIds[0]) // <bos>
+        assertEquals(4L, accentSeq.inputIds[1]) // ▁ dummy prefix
+        assertEquals(13L, accentSeq.inputIds[2]) // <0xC3>
+        assertEquals(14L, accentSeq.inputIds[3]) // <0xA9>
+        assertEquals(1L, accentSeq.inputIds[4]) // <eos>
+
+        // Asymmetric EmbeddingGemma task prompts
+        assertEquals(
+            "task: search result | query: quem era jezabel?",
+            EmbeddingGemmaBackend.formatQueryPrompt("  quem era jezabel? ")
+        )
+        assertEquals(
+            "title: none | text: Graça imerecida.",
+            EmbeddingGemmaBackend.formatPassagePrompt("Graça imerecida.")
+        )
+        assertEquals(
+            "title: Graça | text: Favor imerecido de Deus.",
+            EmbeddingGemmaBackend.formatPassagePrompt("Favor imerecido de Deus.", title = "Graça")
+        )
+
+        // 768-dim cache round-trip and magic isolation vs E5 cache
+        val tmpFile = File.createTempFile("gemma_cache_test", ".bin")
+        try {
+            val dim = 768
+            val vec = FloatArray(dim) { i -> if (i == 0) 0.75f else 0.001f }
+            val idx = E5LiteRtBackend.CachedE5Index(
+                dictVectors = mapOf("graca" to vec),
+                panoramaVectors = mapOf(1 to vec),
+                harmonyVectors = mapOf("h1" to vec),
+                characterVectors = mapOf("jezabel" to vec),
+                devotionalVectors = mapOf(0 to vec)
+            )
+            E5LiteRtBackend.saveIndexCache(tmpFile, idx, dim, magic = EmbeddingGemmaBackend.CACHE_MAGIC)
+            // Reading with E5 magic must return null (no cross-model corruption)
+            assertNull(E5LiteRtBackend.loadIndexCache(tmpFile, dim, 1, 1, 1, 1, 1))
+            // Reading with Gemma magic succeeds
+            val loaded = E5LiteRtBackend.loadIndexCache(
+                file = tmpFile,
+                expectedDim = dim,
+                expectedDictCount = 1,
+                expectedPanoramaCount = 1,
+                expectedHarmonyCount = 1,
+                expectedCharacterCount = 1,
+                expectedDevotionalCount = 1,
+                expectedMagic = EmbeddingGemmaBackend.CACHE_MAGIC
+            )
+            assertNotNull(loaded)
+            assertEquals(768, loaded!!.characterVectors["jezabel"]!!.size)
+            assertEquals(0.75f, loaded.characterVectors["jezabel"]!![0], 1e-6f)
+        } finally {
+            tmpFile.delete()
+        }
+
+        assertTrue(AssistantModelStatus.READY_EMBEDDING_GEMMA.barLabel.contains("Gemma"))
+        assertTrue(AssistantModelStatus.DOWNLOADING_GEMMA.barLabel.contains("Gemma"))
     }
 }

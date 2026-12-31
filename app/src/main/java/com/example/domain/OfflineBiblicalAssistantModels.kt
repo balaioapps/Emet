@@ -36,20 +36,29 @@ data class AssistantConversationContext(
     val activeStrongCodes: List<String> = emptyList(),
     val activeTopicKeywords: List<String> = emptyList(),
     val activeTitleHint: String = "",
-    val lastIntent: AssistantFollowUpIntent = AssistantFollowUpIntent.NONE
+    val lastIntent: AssistantFollowUpIntent = AssistantFollowUpIntent.NONE,
+    val activePersonId: String = "",
+    val activePersonName: String = "",
+    val lastPersonAspect: String = ""
 ) {
     val isEmpty: Boolean
-        get() = activeRefs.isEmpty() && activeStrongCodes.isEmpty() && activeTopicKeywords.isEmpty()
+        get() = activeRefs.isEmpty() && activeStrongCodes.isEmpty() &&
+            activeTopicKeywords.isEmpty() && activePersonId.isBlank()
 
     fun summaryLabel(): String {
         val parts = mutableListOf<String>()
-        if (activeRefs.isNotEmpty()) {
-            parts.add(activeRefs.take(2).joinToString(", ") { it.label })
+        if (activePersonName.isNotBlank()) {
+            parts.add(activePersonName)
         }
-        if (activeStrongCodes.isNotEmpty()) {
+        if (activeRefs.isNotEmpty() && activePersonName.isBlank()) {
+            parts.add(activeRefs.take(2).joinToString(", ") { it.label })
+        } else if (activeRefs.isNotEmpty() && activePersonName.isNotBlank()) {
+            parts.add(activeRefs.first().label)
+        }
+        if (activeStrongCodes.isNotEmpty() && activePersonName.isBlank()) {
             parts.add(activeStrongCodes.take(2).joinToString(", "))
         }
-        if (activeRefs.isEmpty() && activeTopicKeywords.isNotEmpty()) {
+        if (activeRefs.isEmpty() && activePersonName.isBlank() && activeTopicKeywords.isNotEmpty()) {
             parts.add("Tema: ${activeTopicKeywords.take(3).joinToString(", ")}")
         }
         return parts.joinToString(" · ")

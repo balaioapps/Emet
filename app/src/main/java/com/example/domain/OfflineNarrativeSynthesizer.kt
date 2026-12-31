@@ -54,15 +54,14 @@ object OfflineNarrativeSynthesizer {
             .filter { it.length >= 3 || it == "fe" }
             .distinct()
 
-        var bestScore = Float.NEGATIVE_INFINITY
-        var bestIdx = 0
+        val activeModel = if (queryVector.isNotEmpty()) PtBrLiteRtNeuralEngine.activeSemanticModel else ActiveSemanticModel.LIGHTWEIGHT
+        val transformerActive = activeModel != ActiveSemanticModel.LIGHTWEIGHT
 
-        sentences.forEachIndexed { idx, sent ->
-            val normSent = BibleSearchNormalizer.normalizeForBibleSearch(sent)
+        // Pre-compute fast lexical score per sentence so E5 transformer only runs on the top candidates
+        val lexicalScores = FloatArray(sentences.size) { idx ->
+            val normSent = BibleSearchNormalizer.normalizeForBibleSearch(sentences[idx])
             val words = normSent.split(' ').filter { it.isNotBlank() }.toSet()
             var score = 0f
-
-            // 1) Lexical / rare-term BM25-like overlap
             var termHits = 0
             for (t in normTerms) {
                 if (t in words) {
@@ -74,15 +73,6 @@ object OfflineNarrativeSynthesizer {
                 }
             }
             if (termHits >= 2) score += 2.5f
-
-            // 2) LiteRT semantic cosine similarity (if model warmed up)
-            if (queryVector.isNotEmpty()) {
-                val sentVec = PtBrLiteRtNeuralEngine.encodeSemanticBlocking(sent)
-                val sim = PtBrLiteRtNeuralEngine.cosineSimilarity(queryVector, sentVec)
-                if (sim > 0.25f) score += sim * 8.0f
-            }
-
-            // 3) Discourse-cue alignment for causal ("por quê?") or comparative questions
             if (isCausalWhy && (normSent.contains("porque") || normSent.contains("pois ") ||
                     normSent.contains("para que") || normSent.contains("razao") ||
                     normSent.contains("motivo") || normSent.contains("revela") ||
@@ -96,11 +86,44 @@ object OfflineNarrativeSynthesizer {
             ) {
                 score += 2.8f
             }
+            if (sentences[idx].length in 45..260) score += 1.0f
+            if (idx == 0) score += 0.3f
+            score
+        }
 
-            // Prefer substantive sentences (avoid tiny stubs)
-            if (sent.length in 45..260) score += 1.0f
-            if (idx == 0) score += 0.3f // Mild tie-breaker for opening thesis
+        val neuralCandidateIndices: Set<Int> = if (queryVector.isEmpty()) {
+            emptySet()
+        } else if (transformerActive && sentences.size > 6) {
+            sentences.indices
+                .sortedWith(compareByDescending<Int> { lexicalScores[it] }.thenBy { it })
+                .take(6)
+                .toSet()
+        } else {
+            sentences.indices.toSet()
+        }
 
+        var bestScore = Float.NEGATIVE_INFINITY
+        var bestIdx = 0
+
+        sentences.forEachIndexed { idx, sent ->
+            var score = lexicalScores[idx]
+            if (idx in neuralCandidateIndices) {
+                val sentVec = PtBrLiteRtNeuralEngine.encodePassageBlocking(sent)
+                val sim = PtBrLiteRtNeuralEngine.cosineSimilarity(queryVector, sentVec)
+                when (activeModel) {
+                    ActiveSemanticModel.EMBEDDING_GEMMA -> {
+                        val normGemma = ((sim - 0.32f) / 0.45f).coerceIn(0f, 1f)
+                        score += normGemma * 11.0f
+                    }
+                    ActiveSemanticModel.E5_SMALL -> {
+                        val normE5 = ((sim - 0.72f) / 0.22f).coerceIn(0f, 1f)
+                        score += normE5 * 10.0f
+                    }
+                    ActiveSemanticModel.LIGHTWEIGHT -> {
+                        if (sim > 0.25f) score += sim * 8.0f
+                    }
+                }
+            }
             if (score > bestScore) {
                 bestScore = score
                 bestIdx = idx
@@ -178,15 +201,16 @@ object OfflineNarrativeSynthesizer {
             focusIntent == AssistantFollowUpIntent.COMMENTARIES && commentaries.isNotEmpty() -> {
                 val c = commentaries.first()
                 val second = commentaries.getOrNull(1)?.let { c2 ->
+                    val c2Label = formatCommentarySource(c2)
                     val bridge = if (c2.traditionLabel != c.traditionLabel) {
-                        "Em diálogo com outra tradição (${c2.source} · ${c2.traditionLabel}, em ${c2.referenceLabel})"
+                        "Em diálogo com outra tradição ($c2Label, em ${c2.referenceLabel})"
                     } else {
                         "Em complemento, ${c2.source} observa em ${c2.referenceLabel}"
                     }
                     "\n\n$bridge: \"${trimExcerpt(c2.excerpt, 185)}\""
                 }.orEmpty()
                 paragraphs.add(
-                    "Sobre \"$searchedLabel\", ${c.source} (${c.traditionLabel}) observa em ${c.referenceLabel}: \"${trimExcerpt(c.excerpt, 210)}\"$second"
+                    "Sobre \"$searchedLabel\", ${formatCommentarySource(c)} observa em ${c.referenceLabel}: \"${trimExcerpt(c.excerpt, 210)}\"$second"
                 )
             }
 
@@ -262,10 +286,10 @@ object OfflineNarrativeSynthesizer {
                 if (!secondBridge.isNullOrBlank()) paragraphs.add(secondBridge)
             }
 
-            isCausalWhy && (commentaries.isNotEmpty() || dictionaryEntries.isNotEmpty()) -> {
+            isCausalWhy && (commentaries.any { !isLikelyEnglish(it.excerpt) } || dictionaryEntries.isNotEmpty()) -> {
                 val anchor = verses.firstOrNull()?.let { " tendo ${it.referenceLabel} como referência-chave" }.orEmpty()
-                val causalAnswer = commentaries.firstOrNull()?.let { c ->
-                    "Considerando \"$searchedLabel\"$anchor, ${c.source} (${c.traditionLabel}) explica: ${trimExcerpt(c.excerpt, 200)}"
+                val causalAnswer = commentaries.firstOrNull { !isLikelyEnglish(it.excerpt) }?.let { c ->
+                    "Considerando \"$searchedLabel\"$anchor, ${formatCommentarySource(c)} explica: ${trimExcerpt(c.excerpt, 200)}"
                 } ?: dictionaryEntries.first().let { d ->
                     "Sobre \"$searchedLabel\"$anchor, ${d.termPt} esclarece: ${trimExcerpt(d.summary, 195)}"
                 }
@@ -295,13 +319,15 @@ object OfflineNarrativeSynthesizer {
         // Second/supporting narrative paragraph weaving Strong + Commentaries + Personal Notes (without repeating paragraph 1)
         val p1 = paragraphs.firstOrNull().orEmpty()
         val extraClauses = mutableListOf<String>()
-        if (strongEntries.isNotEmpty() && !p1.contains(strongEntries.first().code) && !isComparative) {
-            val s = strongEntries.first()
-            extraClauses.add("No original (${s.language}), ${s.lemma} (${s.transliteration}, ${s.code}) aponta para \"${s.shortDef}\".")
+        val nonCircularStrong = strongEntries.firstOrNull { !isGenericProperNameDef(it.shortDef) }
+        if (nonCircularStrong != null && !p1.contains(nonCircularStrong.code) && !isComparative) {
+            extraClauses.add("No original (${nonCircularStrong.language}), ${nonCircularStrong.lemma} (${nonCircularStrong.transliteration}, ${nonCircularStrong.code}) aponta para \"${nonCircularStrong.shortDef}\".")
         }
-        if (commentaries.isNotEmpty() && focusIntent != AssistantFollowUpIntent.COMMENTARIES && !p1.contains(commentaries.first().source)) {
-            val c = commentaries.first()
-            extraClauses.add("${c.source} (${c.traditionLabel}) acrescenta em ${c.referenceLabel}: ${trimExcerpt(c.excerpt, 155)}")
+        val preferredPtCommentary = commentaries.firstOrNull { !isLikelyEnglish(it.excerpt) }
+        if (preferredPtCommentary != null && focusIntent != AssistantFollowUpIntent.COMMENTARIES &&
+            !p1.contains(preferredPtCommentary.source)
+        ) {
+            extraClauses.add("${formatCommentarySource(preferredPtCommentary)} acrescenta em ${preferredPtCommentary.referenceLabel}: ${trimExcerpt(preferredPtCommentary.excerpt, 155)}")
         }
         if (personalNotes.isNotEmpty() && focusIntent != AssistantFollowUpIntent.PERSONAL_NOTES) {
             extraClauses.add("No seu Caderno há ${personalNotes.size} registro(s) relacionados, começando por ${personalNotes.first().referenceLabel}.")
@@ -354,8 +380,8 @@ object OfflineNarrativeSynthesizer {
                         "${it.code} ${it.lemma} (${it.transliteration}) = \"${it.shortDef}\""
                     }
                     paragraphs.add("Na leitura original de $anchorLabel, destacam-se estes termos: $terms.")
-                    commentaries.firstOrNull()?.let { c ->
-                        paragraphs.add("${c.source} (${c.traditionLabel}) ilumina o sentido da passagem: ${trimExcerpt(c.excerpt, 175)}")
+                    commentaries.firstOrNull { !isLikelyEnglish(it.excerpt) }?.let { c ->
+                        paragraphs.add("${formatCommentarySource(c)} ilumina o sentido da passagem: ${trimExcerpt(c.excerpt, 175)}")
                     }
                 } else {
                     paragraphs.add("Não encontrei termos interlineares mapeados especificamente para $anchorLabel, mas reuni o texto bíblico e comentários abaixo.")
@@ -389,9 +415,9 @@ object OfflineNarrativeSynthesizer {
             AssistantFollowUpIntent.COMMENTARIES -> {
                 val c = commentaries.firstOrNull()
                 if (c != null) {
-                    paragraphs.add("${c.source} (${c.traditionLabel}) analisa $anchorLabel assim: ${trimExcerpt(c.excerpt, 200)}")
+                    paragraphs.add("${formatCommentarySource(c)} analisa $anchorLabel assim: ${trimExcerpt(c.excerpt, 200)}")
                     commentaries.getOrNull(1)?.let { c2 ->
-                        paragraphs.add("Em complemento, ${c2.source} (${c2.traditionLabel}) destaca: ${trimExcerpt(c2.excerpt, 170)}")
+                        paragraphs.add("Em complemento, ${formatCommentarySource(c2)} destaca: ${trimExcerpt(c2.excerpt, 170)}")
                     }
                 } else {
                     paragraphs.add("Não há comentário indexado especificamente para $anchorLabel; confira as referências cruzadas e o léxico abaixo.")
@@ -426,11 +452,11 @@ object OfflineNarrativeSynthesizer {
                 paragraphs.add("$prefix$chapterNote$quote")
 
                 val p2Parts = mutableListOf<String>()
-                strongEntries.firstOrNull()?.let {
+                strongEntries.firstOrNull { !isGenericProperNameDef(it.shortDef) }?.let {
                     p2Parts.add("No original, destaca-se ${it.lemma} (${it.transliteration}, ${it.code}: \"${it.shortDef}\").")
                 }
-                commentaries.firstOrNull()?.let { c ->
-                    p2Parts.add("${c.source} (${c.traditionLabel}) comenta: ${trimExcerpt(c.excerpt, 160)}")
+                commentaries.firstOrNull { !isLikelyEnglish(it.excerpt) }?.let { c ->
+                    p2Parts.add("${formatCommentarySource(c)} comenta: ${trimExcerpt(c.excerpt, 160)}")
                 }
                 if (personalNotes.isNotEmpty()) {
                     p2Parts.add("Você também possui ${personalNotes.size} registro(s) no Caderno nesta passagem.")
@@ -491,10 +517,10 @@ object OfflineNarrativeSynthesizer {
                     "$prefix, a passagem em maior destaque é ${top.referenceLabel} (${top.translationShortName}): \"${trimExcerpt(top.text, 175)}\""
                 )
             }
-            neuralIntent?.isCausalWhy == true && commentaries.isNotEmpty() -> {
-                val c = commentaries.first()
+            neuralIntent?.isCausalWhy == true && commentaries.any { !isLikelyEnglish(it.excerpt) } -> {
+                val c = commentaries.first { !isLikelyEnglish(it.excerpt) }
                 paragraphs.add(
-                    "$bookName foi dirigido a ${panorama.audienceAndContext} (${panorama.author}, ${panorama.dateRange}). Sobre essa questão, ${c.source} observa em ${c.referenceLabel}: ${trimExcerpt(c.excerpt, 185)}"
+                    "$bookName foi dirigido a ${panorama.audienceAndContext} (${panorama.author}, ${panorama.dateRange}). Sobre essa questão, ${formatCommentarySource(c)} observa em ${c.referenceLabel}: ${trimExcerpt(c.excerpt, 185)}"
                 )
             }
             else -> {
@@ -512,8 +538,8 @@ object OfflineNarrativeSynthesizer {
                 p2.add("Versículo-chave em foco: ${v.referenceLabel} (${v.translationShortName}) — \"${trimExcerpt(v.text, 145)}\"")
             }
         }
-        commentaries.firstOrNull()?.takeIf { !paragraphs.first().contains(it.source) }?.let { c ->
-            p2.add("${c.source} (${c.traditionLabel}) comenta em ${c.referenceLabel}: ${trimExcerpt(c.excerpt, 150)}")
+        commentaries.firstOrNull { !isLikelyEnglish(it.excerpt) }?.takeIf { !paragraphs.first().contains(it.source) }?.let { c ->
+            p2.add("${formatCommentarySource(c)} comenta em ${c.referenceLabel}: ${trimExcerpt(c.excerpt, 150)}")
         }
         if (p2.isNotEmpty()) {
             paragraphs.add(p2.joinToString(" "))
@@ -552,6 +578,30 @@ object OfflineNarrativeSynthesizer {
             paragraphs.add(p2.joinToString(" "))
         }
         return paragraphs.joinToString("\n\n")
+    }
+
+    private fun formatCommentarySource(hit: AssistantCommentaryHit): String {
+        val src = hit.source.trim()
+        val label = hit.traditionLabel.trim()
+        return when {
+            label.isBlank() || label.equals("Comentário", ignoreCase = true) -> src
+            src.contains(label, ignoreCase = true) -> src
+            else -> "$src ($label)"
+        }
+    }
+
+    internal fun isGenericProperNameDef(shortDef: String): Boolean {
+        val norm = BibleSearchNormalizer.normalizeForBibleSearch(shortDef)
+        return norm.contains("nome proprio")
+    }
+
+    private fun isLikelyEnglish(text: String): Boolean {
+        val lower = " " + text.lowercase(Locale.ROOT).replace(Regex("""[^\p{L}\s]"""), " ") + " "
+        val enMarkers = listOf(" the ", " and ", " concerning ", " which ", " with ", " from ", " their ", " this ", " that ", " not ")
+        val ptMarkers = listOf(" que ", " dos ", " das ", " para ", " com ", " não ", " nao ", " pela ", " pelo ", " uma ", " sobre ", " mais ")
+        val enHits = enMarkers.count { lower.contains(it) }
+        val ptHits = ptMarkers.count { lower.contains(it) }
+        return enHits >= 3 && enHits > ptHits + 1
     }
 
     private fun trimExcerpt(raw: String, maxChars: Int): String {
