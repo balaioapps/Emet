@@ -75,6 +75,7 @@ import com.example.domain.AssistantAnswerPayload
 import com.example.domain.AssistantConversationContext
 import com.example.domain.AssistantFollowUpIntent
 import com.example.domain.AssistantMessage
+import com.example.domain.AssistantModelStatus
 import com.example.domain.VerseShareFormatter
 import com.example.ui.theme.EditorialSerifFamily
 
@@ -93,6 +94,7 @@ fun OfflineAssistantScreen(
     isBusy: Boolean,
     activeTranslationName: String,
     conversationContext: AssistantConversationContext = AssistantConversationContext(),
+    modelStatus: AssistantModelStatus = AssistantModelStatus.READY_LITERT,
     onAskQuestion: (String) -> Unit,
     onClearConversation: () -> Unit,
     onClearContext: () -> Unit = {},
@@ -147,16 +149,26 @@ fun OfflineAssistantScreen(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("assistant_model_status_bar")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.OfflinePin,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    if (modelStatus == AssistantModelStatus.INDEXING) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 1.8.dp,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.OfflinePin,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                     Text(
-                        text = "100% offline · Base local ($activeTranslationName, Strong, Comentários, Panorama e Caderno)",
+                        text = "100% offline · ${modelStatus.barLabel} · $activeTranslationName, Strong, Comentários e Caderno",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         maxLines = 2,
@@ -517,6 +529,7 @@ private enum class AssistantSectionKind(val shortLabel: String) {
 
 @Composable
 private fun RenderAssistantSection(
+    messageId: Long,
     kind: AssistantSectionKind,
     answer: AssistantAnswerPayload,
     intent: AssistantFollowUpIntent,
@@ -525,12 +538,46 @@ private fun RenderAssistantSection(
 ) {
     when (kind) {
         AssistantSectionKind.VERSES -> {
+            val canExpandChapter = answer.expandedChapterVerses.size > answer.verses.size
+            var showFullChapter by rememberSaveable(messageId) { mutableStateOf(false) }
+            val displayedVerses = if (canExpandChapter && showFullChapter) {
+                answer.expandedChapterVerses
+            } else {
+                answer.verses
+            }
             AssistantSectionLabel(
                 icon = Icons.AutoMirrored.Rounded.MenuBook,
-                label = "Versículos"
+                label = if (canExpandChapter && !showFullChapter) {
+                    "Versículos-chave (${answer.verses.size} de ${answer.expandedChapterVerses.size})"
+                } else {
+                    "Versículos"
+                }
             )
-            answer.verses.forEach { hit ->
+            displayedVerses.forEach { hit ->
                 AssistantVerseHitRow(hit = hit, onClick = { onJumpToVerse(hit.bookId, hit.chapter, hit.verse) })
+            }
+            if (canExpandChapter) {
+                TextButton(
+                    onClick = { showFullChapter = !showFullChapter },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("assistant_toggle_full_chapter_button")
+                ) {
+                    Icon(
+                        imageVector = if (showFullChapter) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (showFullChapter) {
+                            "Mostrar apenas destaques (${answer.verses.size})"
+                        } else {
+                            "Ver capítulo completo (${answer.expandedChapterVerses.size} versículos)"
+                        },
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
             }
         }
         AssistantSectionKind.TRANSLATIONS -> {
@@ -644,11 +691,19 @@ private fun AssistantAnswerCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = answer?.summary ?: text,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            val summaryParagraphs = (answer?.summary ?: text)
+                .split("\n\n")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                summaryParagraphs.forEach { paragraph ->
+                    Text(
+                        text = paragraph,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
 
             if (answer != null && answer.sourceBadges.isNotEmpty()) {
                 FlowRow(
@@ -735,6 +790,7 @@ private fun AssistantAnswerCard(
 
                 primarySections.forEach { kind ->
                     RenderAssistantSection(
+                        messageId = messageId,
                         kind = kind,
                         answer = answer,
                         intent = intent,
@@ -798,6 +854,7 @@ private fun AssistantAnswerCard(
                                 ) {
                                     secondarySections.forEach { kind ->
                                         RenderAssistantSection(
+                                            messageId = messageId,
                                             kind = kind,
                                             answer = answer,
                                             intent = intent,

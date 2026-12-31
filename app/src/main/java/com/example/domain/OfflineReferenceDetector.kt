@@ -226,7 +226,7 @@ object OfflineReferenceDetector {
         }
 
         val normText = normalizeNoAccents(text)
-        val hasBookCue = Regex(
+        val hasBookCue = isCrossBookFollowUpCue(text) || Regex(
             """\b(livro|carta|epistola|evangelho|profeta|tema|contexto|panorama|autor|autoria|escreveu|escrito|data|destinatario|destinatarios|resumo|esboco)\b"""
         ).containsMatchIn(normText)
 
@@ -258,7 +258,65 @@ object OfflineReferenceDetector {
                 return book
             }
         }
+
+        // Tolerância leve a erros de digitação em nomes de livros longos (não-ambíguos)
+        val queryWords = normText
+            .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
+            .split(Regex("\\s+"))
+            .filter { it.length >= 6 }
+        if (queryWords.isNotEmpty()) {
+            var bestBook: BibleBook? = null
+            var bestDist = Int.MAX_VALUE
+            for (word in queryWords) {
+                for ((token, book) in candidates) {
+                    if (book.id in ambiguousBookIds || token.length < 6 || token.contains(' ')) continue
+                    if (kotlin.math.abs(word.length - token.length) > 2) continue
+                    val maxAllowed = if (token.length >= 9) 2 else 1
+                    val dist = boundedEditDistance(word, token, maxAllowed)
+                    if (dist <= maxAllowed && dist < bestDist) {
+                        bestDist = dist
+                        bestBook = book
+                    }
+                }
+            }
+            if (bestBook != null) return bestBook
+        }
         return null
+    }
+
+    /**
+     * Indica se o usuário pediu explicitamente para olhar o mesmo tema/episódio em outro livro
+     * (ex.: "e em Mateus?", "como Lucas conta?", "e em Romanos?", "agora em Efésios").
+     */
+    fun isCrossBookFollowUpCue(rawQuestion: String): Boolean {
+        val norm = normalizeNoAccents(rawQuestion).trim()
+        if (norm.length > 56) return false
+        return Regex("""\b(e\s+em|e\s+no|e\s+na|e\s+o|como\s+\S+\s+conta|como\s+esta\s+em|agora\s+em|e\s+nos|sobre\s+isso\s+em)\b""")
+            .containsMatchIn(norm) ||
+            Regex("""^(em|no|na|em\s+o)\s+[\p{L}\d\s]+\??$""").containsMatchIn(norm)
+    }
+
+    internal fun boundedEditDistance(a: String, b: String, maxDist: Int): Int {
+        if (a == b) return 0
+        if (kotlin.math.abs(a.length - b.length) > maxDist) return maxDist + 1
+        val prev = IntArray(b.length + 1) { it }
+        val curr = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            curr[0] = i
+            var rowMin = curr[0]
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                curr[j] = minOf(
+                    prev[j] + 1,
+                    curr[j - 1] + 1,
+                    prev[j - 1] + cost
+                )
+                if (curr[j] < rowMin) rowMin = curr[j]
+            }
+            if (rowMin > maxDist) return maxDist + 1
+            curr.copyInto(prev)
+        }
+        return prev[b.length]
     }
 
     /**

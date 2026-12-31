@@ -64,7 +64,7 @@ android {
     buildConfig = true
   }
   androidResources {
-    noCompress += listOf("gz")
+    noCompress += listOf("gz", "tflite")
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   lint {
@@ -132,6 +132,7 @@ dependencies {
   implementation(libs.mlkit.text.recognition)
   implementation("com.k2fsa.sherpa:sherpa-onnx:1.12.35@aar")
   implementation(libs.commons.compress)
+  implementation(libs.litert)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)

@@ -57,7 +57,9 @@ import com.example.domain.LexicalDiffEngine
 import com.example.domain.AssistantAnswerPayload
 import com.example.domain.AssistantConversationContext
 import com.example.domain.AssistantMessage
+import com.example.domain.AssistantModelStatus
 import com.example.domain.AssistantOutlineConverter
+import com.example.domain.PtBrLiteRtNeuralEngine
 import com.example.domain.ExtractedSourceKind
 import com.example.domain.LuminaCommandAction
 import com.example.domain.OfflineBiblicalAssistantEngine
@@ -151,6 +153,7 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     val assistantBusy: StateFlow<Boolean> = _assistantBusy.asStateFlow()
     private val _assistantContext = MutableStateFlow(AssistantConversationContext())
     val assistantContext: StateFlow<AssistantConversationContext> = _assistantContext.asStateFlow()
+    val assistantModelStatus: StateFlow<AssistantModelStatus> = PtBrLiteRtNeuralEngine.status
     private var nextAssistantMsgId = 1L
 
     // Rotation-safe Smart Document/Image -> Outline Importer state
@@ -468,6 +471,9 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
                 historyIndex = 0
                 syncHistoryNavState()
             }
+        }
+        viewModelScope.launch(Dispatchers.Default) {
+            runCatching { PtBrLiteRtNeuralEngine.ensureWarmup(application) }
         }
         viewModelScope.launch {
             val loadedEntries = runCatching { DevotionalCatalog.loadAll(application) }.getOrDefault(emptyList())

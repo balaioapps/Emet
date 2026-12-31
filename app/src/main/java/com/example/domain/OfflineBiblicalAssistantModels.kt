@@ -163,6 +163,8 @@ data class AssistantAnswerPayload(
     val summary: String,
     val sourceBadges: List<String>,
     val verses: List<AssistantVerseHit> = emptyList(),
+    val expandedChapterVerses: List<AssistantVerseHit> = emptyList(),
+    val chapterExpandLabel: String = "",
     val comparisonReferenceLabel: String = "",
     val comparisonBookId: Int = 0,
     val comparisonChapter: Int = 0,
@@ -190,10 +192,11 @@ data class AssistantAnswerPayload(
         appendLine("Pergunta: $question")
         appendLine()
         appendLine(summary)
-        if (verses.isNotEmpty()) {
+        val versesToExport = if (expandedChapterVerses.size > verses.size) expandedChapterVerses else verses
+        if (versesToExport.isNotEmpty()) {
             appendLine()
             appendLine("VERSÍCULOS")
-            verses.forEach { appendLine("• ${it.referenceLabel} (${it.translationShortName}): ${it.text}") }
+            versesToExport.forEach { appendLine("• ${it.referenceLabel} (${it.translationShortName}): ${it.text}") }
         }
         if (translationComparisons.size > 1) {
             appendLine()

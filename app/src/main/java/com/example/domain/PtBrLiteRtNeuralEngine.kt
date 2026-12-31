@@ -1,0 +1,724 @@
+package com.example.domain
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.tensorflow.lite.Interpreter
+import java.io.FileInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.channels.FileChannel
+import kotlin.math.exp
+import kotlin.math.sqrt
+
+enum class AssistantModelStatus(val barLabel: String) {
+    UNINITIALIZED("Motor local pronto"),
+    INDEXING("Aquecendo LiteRT PT-BR…"),
+    READY_LITERT("LiteRT PT-BR ativo"),
+    LIGHTWEIGHT_FALLBACK("Modo leve local")
+}
+
+data class NeuralIntentPrediction(
+    val topLabel: String,
+    val confidence: Float,
+    val suggestedFocusIntent: AssistantFollowUpIntent,
+    val isComparative: Boolean,
+    val isCausalWhy: Boolean,
+    val isPastoralCounsel: Boolean,
+    val probabilities: Map<String, Float> = emptyMap()
+)
+
+/**
+ * Vectorizer PT-BR determinístico (idêntico ao pipeline de treino dos modelos .tflite):
+ *  - 128 slots conceituais curados (teologia, emoções, perguntas comparativas/causais)
+ *  - 256 buckets de subword hashing (tokens, trigramas, tetragramas e bigramas)
+ */
+internal class PtBrSubwordVectorizer(
+    val featureDim: Int,
+    val hashOffset: Int,
+    val hashBuckets: Int,
+    val embeddingDim: Int,
+    val intentLabels: List<String>,
+    conceptSlots: List<List<String>>
+) {
+    private val tokenToSlots: Map<String, List<Int>>
+    private val stemKeys: List<Pair<String, List<Int>>>
+
+    init {
+        val map = mutableMapOf<String, MutableList<Int>>()
+        conceptSlots.forEachIndexed { idx, words ->
+            words.forEach { raw ->
+                val norm = normalizePt(raw)
+                if (norm.isNotBlank()) {
+                    map.getOrPut(norm) { mutableListOf() }.add(idx)
+                }
+            }
+        }
+        tokenToSlots = map
+        stemKeys = map.entries.filter { it.key.length >= 5 }.map { it.key to it.value }
+    }
+
+    fun vectorize(text: String): FloatArray {
+        val vec = FloatArray(featureDim)
+        val norm = normalizePt(text)
+        if (norm.isBlank()) return vec
+        val tokens = norm.split(' ').filter { it.length >= 2 }
+
+        for (tok in tokens) {
+            val exactSlots = tokenToSlots[tok]
+            if (exactSlots != null) {
+                for (slot in exactSlots) vec[slot] += 1.6f
+            } else if (tok.length >= 5) {
+                val prefix = tok.substring(0, 5)
+                for ((key, slots) in stemKeys) {
+                    if (key.startsWith(prefix)) {
+                        for (slot in slots) vec[slot] += 0.9f
+                    }
+                }
+            }
+
+            if (tok.length >= 3) {
+                val hTok = fnv1a32("w:$tok")
+                val bucket = hashOffset + ((hTok.toLong() and 0xFFFFFFFFL) % hashBuckets).toInt()
+                val sign = if (((hTok ushr 31) and 1) == 0) 1.0f else -1.0f
+                vec[bucket] += sign * 0.75f
+
+                val padded = "#$tok#"
+                for (n in 3..4) {
+                    if (padded.length >= n) {
+                        for (i in 0..(padded.length - n)) {
+                            val ng = padded.substring(i, i + n)
+                            val hNg = fnv1a32(ng)
+                            val bNg = hashOffset + ((hNg.toLong() and 0xFFFFFFFFL) % hashBuckets).toInt()
+                            val sNg = if (((hNg ushr 31) and 1) == 0) 1.0f else -1.0f
+                            vec[bNg] += sNg * 0.35f
+                        }
+                    }
+                }
+            }
+        }
+
+        for (i in 0 until (tokens.size - 1)) {
+            val bg = "${tokens[i]}_${tokens[i + 1]}"
+            val hBg = fnv1a32("bg:$bg")
+            val bBg = hashOffset + ((hBg.toLong() and 0xFFFFFFFFL) % hashBuckets).toInt()
+            val sBg = if (((hBg ushr 31) and 1) == 0) 1.0f else -1.0f
+            vec[bBg] += sBg * 0.65f
+        }
+
+        l2NormalizeInPlace(vec)
+        return vec
+    }
+
+    companion object {
+        fun fromJson(jsonText: String): PtBrSubwordVectorizer {
+            var pos = 0
+            val len = jsonText.length
+
+            fun skipWs() {
+                while (pos < len && jsonText[pos].isWhitespace()) pos++
+            }
+
+            fun readString(): String {
+                skipWs()
+                check(pos < len && jsonText[pos] == '"') { "Expected '\"' at $pos" }
+                pos++
+                val sb = StringBuilder()
+                while (pos < len) {
+                    val ch = jsonText[pos++]
+                    when (ch) {
+                        '"' -> return sb.toString()
+                        '\\' -> {
+                            val esc = jsonText[pos++]
+                            when (esc) {
+                                '"', '\\', '/' -> sb.append(esc)
+                                'b' -> sb.append('\b')
+                                'f' -> sb.append('\u000C')
+                                'n' -> sb.append('\n')
+                                'r' -> sb.append('\r')
+                                't' -> sb.append('\t')
+                                'u' -> {
+                                    val hex = jsonText.substring(pos, pos + 4)
+                                    pos += 4
+                                    sb.append(hex.toInt(16).toChar())
+                                }
+                                else -> sb.append(esc)
+                            }
+                        }
+                        else -> sb.append(ch)
+                    }
+                }
+                error("Unterminated JSON string")
+            }
+
+            fun readValue(): Any? {
+                skipWs()
+                check(pos < len) { "Unexpected EOF" }
+                return when (jsonText[pos]) {
+                    '"' -> readString()
+                    '[' -> {
+                        pos++
+                        val list = mutableListOf<Any?>()
+                        skipWs()
+                        if (pos < len && jsonText[pos] == ']') {
+                            pos++
+                            return list
+                        }
+                        while (pos < len) {
+                            list.add(readValue())
+                            skipWs()
+                            if (pos < len && jsonText[pos] == ',') {
+                                pos++
+                            } else {
+                                break
+                            }
+                        }
+                        skipWs()
+                        check(pos < len && jsonText[pos] == ']') { "Expected ']' at $pos" }
+                        pos++
+                        list
+                    }
+                    '{' -> {
+                        pos++
+                        val map = linkedMapOf<String, Any?>()
+                        skipWs()
+                        if (pos < len && jsonText[pos] == '}') {
+                            pos++
+                            return map
+                        }
+                        while (pos < len) {
+                            val key = readString()
+                            skipWs()
+                            check(pos < len && jsonText[pos] == ':') { "Expected ':' at $pos" }
+                            pos++
+                            map[key] = readValue()
+                            skipWs()
+                            if (pos < len && jsonText[pos] == ',') {
+                                pos++
+                            } else {
+                                break
+                            }
+                        }
+                        skipWs()
+                        check(pos < len && jsonText[pos] == '}') { "Expected '}' at $pos" }
+                        pos++
+                        map
+                    }
+                    't' -> { pos += 4; true }
+                    'f' -> { pos += 5; false }
+                    'n' -> { pos += 4; null }
+                    else -> {
+                        val start = pos
+                        while (pos < len && (jsonText[pos].isDigit() || jsonText[pos] in "-+.eE")) pos++
+                        val numStr = jsonText.substring(start, pos)
+                        if ('.' in numStr || 'e' in numStr || 'E' in numStr) numStr.toDouble() else numStr.toLong()
+                    }
+                }
+            }
+
+            @Suppress("UNCHECKED_CAST")
+            val root = readValue() as Map<String, Any?>
+            val featureDim = (root["featureDim"] as Number).toInt()
+            val hashOffset = (root["hashOffset"] as Number).toInt()
+            val hashBuckets = (root["hashBuckets"] as Number).toInt()
+            val embeddingDim = (root["embeddingDim"] as Number).toInt()
+            @Suppress("UNCHECKED_CAST")
+            val labels = (root["intentLabels"] as List<String>)
+            @Suppress("UNCHECKED_CAST")
+            val slots = (root["conceptSlots"] as List<List<String>>)
+
+            return PtBrSubwordVectorizer(
+                featureDim = featureDim,
+                hashOffset = hashOffset,
+                hashBuckets = hashBuckets,
+                embeddingDim = embeddingDim,
+                intentLabels = labels,
+                conceptSlots = slots
+            )
+        }
+
+        fun normalizePt(raw: String): String {
+            val sb = StringBuilder(raw.length)
+            var lastWasSpace = true
+            for (ch in raw) {
+                val type = Character.getType(ch)
+                if (type == Character.NON_SPACING_MARK.toInt() ||
+                    type == Character.COMBINING_SPACING_MARK.toInt() ||
+                    type == Character.ENCLOSING_MARK.toInt()
+                ) {
+                    continue
+                }
+                val plain = when (ch.lowercaseChar()) {
+                    'á', 'à', 'â', 'ã', 'ä' -> 'a'
+                    'é', 'è', 'ê', 'ë' -> 'e'
+                    'í', 'ì', 'î', 'ï' -> 'i'
+                    'ó', 'ò', 'ô', 'õ', 'ö' -> 'o'
+                    'ú', 'ù', 'û', 'ü' -> 'u'
+                    'ç' -> 'c'
+                    else -> ch.lowercaseChar()
+                }
+                if (plain.isLetterOrDigit() || plain == '_') {
+                    sb.append(plain)
+                    lastWasSpace = false
+                } else if (!lastWasSpace) {
+                    sb.append(' ')
+                    lastWasSpace = true
+                }
+            }
+            return sb.toString().trim()
+        }
+
+        private fun fnv1a32(text: String): Int {
+            var h = 0x811C9DC5.toInt()
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            for (b in bytes) {
+                h = h xor (b.toInt() and 0xFF)
+                h *= 0x01000193
+            }
+            return h
+        }
+
+        fun l2NormalizeInPlace(vec: FloatArray) {
+            var sumSq = 0.0
+            for (v in vec) sumSq += (v * v).toDouble()
+            if (sumSq > 1e-12) {
+                val inv = (1.0 / sqrt(sumSq)).toFloat()
+                for (i in vec.indices) vec[i] *= inv
+            }
+        }
+    }
+}
+
+/**
+ * Leitor puro em Kotlin dos pesos FLOAT32 armazenados dentro dos arquivos .tflite (FlatBuffer TFL3),
+ * garantindo inferência numericamente idêntica em testes JVM sem JNI Android ou em contingência.
+ */
+internal class PureKotlinTfliteMlp private constructor(
+    private val layers: List<DenseLayer>,
+    private val applySoftmax: Boolean
+) {
+    private class DenseLayer(
+        val outDim: Int,
+        val inDim: Int,
+        val weights: FloatArray,
+        val biases: FloatArray,
+        val relu: Boolean
+    )
+
+    fun run(input: FloatArray): FloatArray {
+        var cur = input
+        for (layer in layers) {
+            val out = FloatArray(layer.outDim)
+            val w = layer.weights
+            val b = layer.biases
+            val inDim = layer.inDim
+            for (o in 0 until layer.outDim) {
+                var acc = b[o]
+                val rowOff = o * inDim
+                for (i in 0 until inDim) {
+                    acc += w[rowOff + i] * cur[i]
+                }
+                out[o] = if (layer.relu && acc < 0f) 0f else acc
+            }
+            cur = out
+        }
+        if (applySoftmax && cur.isNotEmpty()) {
+            var mx = cur[0]
+            for (i in 1 until cur.size) if (cur[i] > mx) mx = cur[i]
+            var sum = 0.0
+            val exps = DoubleArray(cur.size)
+            for (i in cur.indices) {
+                val e = exp((cur[i] - mx).toDouble())
+                exps[i] = e
+                sum += e
+            }
+            val inv = if (sum > 1e-12) (1.0 / sum).toFloat() else 1.0f / cur.size
+            for (i in cur.indices) cur[i] = (exps[i] * inv).toFloat()
+        }
+        return cur
+    }
+
+    companion object {
+        fun parseFromTfliteBytes(bytes: ByteArray, applySoftmax: Boolean): PureKotlinTfliteMlp {
+            val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val rootPos = bb.getInt(0)
+
+            fun fieldPos(tablePos: Int, fid: Int): Int? {
+                val soff = bb.getInt(tablePos)
+                val vt = tablePos - soff
+                val vtSize = bb.getShort(vt).toInt() and 0xFFFF
+                val slot = 4 + 2 * fid
+                if (slot >= vtSize) return null
+                val foff = bb.getShort(vt + slot).toInt() and 0xFFFF
+                return if (foff == 0) null else tablePos + foff
+            }
+
+            fun readOffVec(tablePos: Int, fid: Int): IntArray {
+                val p = fieldPos(tablePos, fid) ?: return IntArray(0)
+                val vecPos = p + bb.getInt(p)
+                val n = bb.getInt(vecPos)
+                return IntArray(n) { i ->
+                    val slot = vecPos + 4 + 4 * i
+                    slot + bb.getInt(slot)
+                }
+            }
+
+            fun readIntVec(tablePos: Int, fid: Int): IntArray {
+                val p = fieldPos(tablePos, fid) ?: return IntArray(0)
+                val vecPos = p + bb.getInt(p)
+                val n = bb.getInt(vecPos)
+                return IntArray(n) { i -> bb.getInt(vecPos + 4 + 4 * i) }
+            }
+
+            fun readBufferFloats(bufTablePos: Int): FloatArray {
+                val dataSlot = fieldPos(bufTablePos, 0) ?: return FloatArray(0)
+                val vecPos = dataSlot + bb.getInt(dataSlot)
+                val byteLen = bb.getInt(vecPos)
+                val floatCount = byteLen / 4
+                val res = FloatArray(floatCount)
+                val dataStart = vecPos + 4
+                for (i in 0 until floatCount) {
+                    res[i] = bb.getFloat(dataStart + 4 * i)
+                }
+                return res
+            }
+
+            val subgraphs = readOffVec(rootPos, 2)
+            val buffers = readOffVec(rootPos, 4)
+            val tensors = readOffVec(subgraphs[0], 0)
+            val operators = readOffVec(subgraphs[0], 3)
+
+            val parsedLayers = mutableListOf<DenseLayer>()
+            for (opPos in operators) {
+                val optType = fieldPos(opPos, 3)?.let { bb.get(it).toInt() and 0xFF } ?: 0
+                if (optType != 8) continue // BuiltinOptions_FullyConnectedOptions
+                val inputs = readIntVec(opPos, 1)
+                if (inputs.size < 3) continue
+                val wTensorPos = tensors[inputs[1]]
+                val bTensorPos = tensors[inputs[2]]
+                val wShape = readIntVec(wTensorPos, 0)
+                val wBufIdx = fieldPos(wTensorPos, 2)?.let { bb.getInt(it) } ?: 0
+                val bBufIdx = fieldPos(bTensorPos, 2)?.let { bb.getInt(it) } ?: 0
+
+                val optsPos = fieldPos(opPos, 4)?.let { it + bb.getInt(it) }
+                val act = if (optsPos != null) fieldPos(optsPos, 0)?.let { bb.get(it).toInt() } ?: 0 else 0
+
+                parsedLayers.add(
+                    DenseLayer(
+                        outDim = wShape[0],
+                        inDim = wShape[1],
+                        weights = readBufferFloats(buffers[wBufIdx]),
+                        biases = readBufferFloats(buffers[bBufIdx]),
+                        relu = (act == 1)
+                    )
+                )
+            }
+            return PureKotlinTfliteMlp(parsedLayers, applySoftmax)
+        }
+    }
+}
+
+/**
+ * Runtime neural PT-BR baseado em Google AI Edge LiteRT (.tflite).
+ * Indexa o acervo local em segundo plano sem travar o usuário e fornece fallback
+ * transparente em aparelhos modestos ou ambiente JVM de testes.
+ */
+object PtBrLiteRtNeuralEngine {
+
+    private const val ASSET_DIR = "ml_ptbr"
+    private const val CONFIG_FILE = "$ASSET_DIR/emet_ptbr_config.json"
+    private const val SEMANTIC_MODEL_FILE = "$ASSET_DIR/emet_ptbr_semantic.tflite"
+    private const val INTENT_MODEL_FILE = "$ASSET_DIR/emet_ptbr_intent.tflite"
+
+    private val initMutex = Mutex()
+    private val inferenceLock = Any()
+
+    private val _status = MutableStateFlow(AssistantModelStatus.UNINITIALIZED)
+    val status: StateFlow<AssistantModelStatus> = _status.asStateFlow()
+
+    private var vectorizer: PtBrSubwordVectorizer? = null
+    private var semanticInterpreter: Interpreter? = null
+    private var intentInterpreter: Interpreter? = null
+    private var semanticFallbackMlp: PureKotlinTfliteMlp? = null
+    private var intentFallbackMlp: PureKotlinTfliteMlp? = null
+
+    private var dictVectors: Map<String, FloatArray> = emptyMap()
+    private var panoramaVectors: Map<Int, FloatArray> = emptyMap()
+    private var harmonyVectors: Map<String, FloatArray> = emptyMap()
+    private var devotionalVectors: Map<Int, FloatArray> = emptyMap()
+
+    @Volatile
+    private var isIndexReady = false
+
+    suspend fun ensureWarmup(context: Context) {
+        if (isIndexReady && vectorizer != null) return
+        initMutex.withLock {
+            if (isIndexReady && vectorizer != null) return
+            _status.value = AssistantModelStatus.INDEXING
+            withContext(Dispatchers.Default) {
+                val loadedLiteRt = ensureModelsLoadedLocked(context)
+                buildCatalogVectorsLocked(context)
+                isIndexReady = true
+                _status.value = if (loadedLiteRt) {
+                    AssistantModelStatus.READY_LITERT
+                } else {
+                    AssistantModelStatus.LIGHTWEIGHT_FALLBACK
+                }
+            }
+        }
+    }
+
+    private fun ensureModelsLoadedLocked(context: Context): Boolean {
+        val vec = vectorizer ?: runCatching {
+            context.assets.open(CONFIG_FILE).bufferedReader(Charsets.UTF_8).use {
+                PtBrSubwordVectorizer.fromJson(it.readText())
+            }
+        }.getOrNull()?.also { vectorizer = it } ?: return false
+
+        val semanticBytes = runCatching {
+            context.assets.open(SEMANTIC_MODEL_FILE).use { it.readBytes() }
+        }.getOrNull()
+        val intentBytes = runCatching {
+            context.assets.open(INTENT_MODEL_FILE).use { it.readBytes() }
+        }.getOrNull()
+
+        if (semanticBytes == null || intentBytes == null) return false
+
+        // Always keep parsed PureKotlin weights ready as zero-crash contingency
+        if (semanticFallbackMlp == null) {
+            semanticFallbackMlp = runCatching { PureKotlinTfliteMlp.parseFromTfliteBytes(semanticBytes, applySoftmax = false) }.getOrNull()
+        }
+        if (intentFallbackMlp == null) {
+            intentFallbackMlp = runCatching { PureKotlinTfliteMlp.parseFromTfliteBytes(intentBytes, applySoftmax = true) }.getOrNull()
+        }
+
+        // Try native LiteRT Interpreter (mmap asset preferred, direct ByteBuffer fallback)
+        if (semanticInterpreter != null && intentInterpreter != null) return true
+        return try {
+            val opts = Interpreter.Options().apply {
+                setNumThreads(2)
+                setUseXNNPACK(true)
+            }
+            val semBuf = loadAssetBuffer(context, SEMANTIC_MODEL_FILE, semanticBytes)
+            val intBuf = loadAssetBuffer(context, INTENT_MODEL_FILE, intentBytes)
+            semanticInterpreter = Interpreter(semBuf, opts)
+            intentInterpreter = Interpreter(intBuf, opts)
+            // Smoke test output dims match config
+            semanticInterpreter!!.allocateTensors()
+            intentInterpreter!!.allocateTensors()
+            vec.embeddingDim > 0
+        } catch (_: Throwable) {
+            runCatching { semanticInterpreter?.close() }
+            runCatching { intentInterpreter?.close() }
+            semanticInterpreter = null
+            intentInterpreter = null
+            false
+        }
+    }
+
+    private fun loadAssetBuffer(context: Context, assetPath: String, rawFallback: ByteArray): ByteBuffer {
+        return runCatching {
+            context.assets.openFd(assetPath).use { afd ->
+                FileInputStream(afd.fileDescriptor).channel.map(
+                    FileChannel.MapMode.READ_ONLY,
+                    afd.startOffset,
+                    afd.declaredLength
+                )
+            }
+        }.getOrElse {
+            ByteBuffer.allocateDirect(rawFallback.size).order(ByteOrder.nativeOrder()).apply {
+                put(rawFallback)
+                rewind()
+            }
+        }
+    }
+
+    private suspend fun buildCatalogVectorsLocked(context: Context) {
+        if (dictVectors.isEmpty()) {
+            dictVectors = TheologicalAndTskCatalog.dictionaryEntries.associate { entry ->
+                val text = "${entry.termPt} ${entry.category} ${entry.summary} ${entry.biblicalTheology}"
+                entry.id to encodeSemanticBlocking(text)
+            }
+        }
+        if (panoramaVectors.isEmpty()) {
+            panoramaVectors = (1..66).associateWith { bookId ->
+                val p = BookPanoramaAndHarmonyCatalog.getBookPanorama(bookId)
+                encodeSemanticBlocking("${p.centralTheme} ${p.audienceAndContext} ${p.keyWordOriginal}")
+            }
+        }
+        if (harmonyVectors.isEmpty()) {
+            harmonyVectors = BookPanoramaAndHarmonyCatalog.gospelHarmonyEvents.associate { ev ->
+                ev.id to encodeSemanticBlocking("${ev.title} ${ev.summaryPt}")
+            }
+        }
+        if (devotionalVectors.isEmpty()) {
+            val allDevs = runCatching { DevotionalCatalog.loadAll(context) }.getOrDefault(emptyList())
+            val map = HashMap<Int, FloatArray>(allDevs.size)
+            allDevs.forEachIndexed { idx, d ->
+                val text = "${d.titlePt} ${d.themeTags.joinToString(" ")} ${d.paragraphsPt.firstOrNull().orEmpty().take(240)}"
+                map[idx] = encodeSemanticBlocking(text)
+            }
+            devotionalVectors = map
+        }
+    }
+
+    fun encodeSemanticBlocking(text: String): FloatArray {
+        val vec = vectorizer ?: return FloatArray(0)
+        val x = vec.vectorize(text)
+        val out = runSemanticForward(x, vec.embeddingDim)
+        PtBrSubwordVectorizer.l2NormalizeInPlace(out)
+        return out
+    }
+
+    fun classifyIntentBlocking(text: String): NeuralIntentPrediction? {
+        val vec = vectorizer ?: return null
+        val x = vec.vectorize(text)
+        val probs = runIntentForward(x, vec.intentLabels.size)
+        if (probs.size != vec.intentLabels.size) return null
+
+        var bestIdx = 0
+        for (i in 1 until probs.size) {
+            if (probs[i] > probs[bestIdx]) bestIdx = i
+        }
+        val probMap = vec.intentLabels.indices.associate { idx -> vec.intentLabels[idx] to probs[idx] }
+        val topLabel = vec.intentLabels[bestIdx]
+        val topConf = probs[bestIdx]
+
+        val suggestedFocus = when (topLabel) {
+            "ORIGINAL" -> AssistantFollowUpIntent.ORIGINAL
+            "DICTIONARY" -> AssistantFollowUpIntent.DICTIONARY
+            "TRANSLATIONS" -> AssistantFollowUpIntent.TRANSLATIONS
+            "PANORAMA_CONTEXT" -> AssistantFollowUpIntent.PANORAMA_CONTEXT
+            "COMMENTARIES" -> AssistantFollowUpIntent.COMMENTARIES
+            "CROSS_REFS" -> AssistantFollowUpIntent.CROSS_REFS
+            "DEVOTIONALS" -> AssistantFollowUpIntent.DEVOTIONALS
+            "PERSONAL_NOTES" -> AssistantFollowUpIntent.PERSONAL_NOTES
+            else -> AssistantFollowUpIntent.NONE
+        }
+
+        val compProb = probMap["COMPARATIVE"] ?: 0f
+        val causalProb = probMap["CAUSAL_WHY"] ?: 0f
+        val pastoralProb = probMap["PASTORAL_COUNSEL"] ?: 0f
+
+        return NeuralIntentPrediction(
+            topLabel = topLabel,
+            confidence = topConf,
+            suggestedFocusIntent = if (topConf >= 0.45f) suggestedFocus else AssistantFollowUpIntent.NONE,
+            isComparative = topLabel == "COMPARATIVE" || compProb >= 0.35f,
+            isCausalWhy = topLabel == "CAUSAL_WHY" || causalProb >= 0.35f,
+            isPastoralCounsel = topLabel == "PASTORAL_COUNSEL" || pastoralProb >= 0.38f,
+            probabilities = probMap
+        )
+    }
+
+    private fun runSemanticForward(x: FloatArray, outDim: Int): FloatArray {
+        val interp = semanticInterpreter
+        if (interp != null) {
+            synchronized(inferenceLock) {
+                val inputArr = arrayOf(x)
+                val outputArr = arrayOf(FloatArray(outDim))
+                val ok = runCatching { interp.run(inputArr, outputArr) }.isSuccess
+                if (ok) return outputArr[0]
+            }
+        }
+        return semanticFallbackMlp?.run(x) ?: FloatArray(outDim)
+    }
+
+    private fun runIntentForward(x: FloatArray, numClasses: Int): FloatArray {
+        val interp = intentInterpreter
+        if (interp != null) {
+            synchronized(inferenceLock) {
+                val inputArr = arrayOf(x)
+                val outputArr = arrayOf(FloatArray(numClasses))
+                val ok = runCatching { interp.run(inputArr, outputArr) }.isSuccess
+                if (ok) return outputArr[0]
+            }
+        }
+        return intentFallbackMlp?.run(x) ?: FloatArray(numClasses)
+    }
+
+    fun cosineSimilarity(a: FloatArray, b: FloatArray): Float {
+        if (a.isEmpty() || b.isEmpty() || a.size != b.size) return 0f
+        var dot = 0f
+        for (i in a.indices) dot += a[i] * b[i]
+        return dot
+    }
+
+    fun searchSemanticDictionary(
+        queryVector: FloatArray,
+        limit: Int = 4,
+        minSimilarity: Float = 0.42f
+    ): List<Pair<TheologicalDictionaryEntry, Float>> {
+        if (queryVector.isEmpty() || dictVectors.isEmpty()) return emptyList()
+        return TheologicalAndTskCatalog.dictionaryEntries
+            .mapNotNull { entry ->
+                val vec = dictVectors[entry.id] ?: return@mapNotNull null
+                val sim = cosineSimilarity(queryVector, vec)
+                if (sim >= minSimilarity) entry to sim else null
+            }
+            .sortedByDescending { it.second }
+            .take(limit)
+    }
+
+    fun searchSemanticHarmony(
+        queryVector: FloatArray,
+        limit: Int = 2,
+        minSimilarity: Float = 0.45f
+    ): List<Pair<GospelHarmonyEvent, Float>> {
+        if (queryVector.isEmpty() || harmonyVectors.isEmpty()) return emptyList()
+        return BookPanoramaAndHarmonyCatalog.gospelHarmonyEvents
+            .mapNotNull { ev ->
+                val vec = harmonyVectors[ev.id] ?: return@mapNotNull null
+                val sim = cosineSimilarity(queryVector, vec)
+                if (sim >= minSimilarity) ev to sim else null
+            }
+            .sortedByDescending { it.second }
+            .take(limit)
+    }
+
+    suspend fun searchSemanticDevotionals(
+        context: Context,
+        queryVector: FloatArray,
+        limit: Int = 2,
+        minSimilarity: Float = 0.44f
+    ): List<Pair<DailyDevotionalEntry, Float>> {
+        if (queryVector.isEmpty() || devotionalVectors.isEmpty()) return emptyList()
+        val all = runCatching { DevotionalCatalog.loadAll(context) }.getOrDefault(emptyList())
+        if (all.isEmpty()) return emptyList()
+        return all.mapIndexedNotNull { idx, d ->
+            val vec = devotionalVectors[idx] ?: return@mapIndexedNotNull null
+            val sim = cosineSimilarity(queryVector, vec)
+            if (sim >= minSimilarity) d to sim else null
+        }
+            .sortedByDescending { it.second }
+            .take(limit)
+    }
+
+    /**
+     * Carregamento direto por streams em testes unitários JVM (sem precisar de Android Context).
+     */
+    internal fun initializeFromStreamsForTest(
+        configJson: String,
+        semanticBytes: ByteArray,
+        intentBytes: ByteArray
+    ) {
+        synchronized(inferenceLock) {
+            vectorizer = PtBrSubwordVectorizer.fromJson(configJson)
+            semanticFallbackMlp = PureKotlinTfliteMlp.parseFromTfliteBytes(semanticBytes, applySoftmax = false)
+            intentFallbackMlp = PureKotlinTfliteMlp.parseFromTfliteBytes(intentBytes, applySoftmax = true)
+            dictVectors = TheologicalAndTskCatalog.dictionaryEntries.associate { entry ->
+                entry.id to encodeSemanticBlocking("${entry.termPt} ${entry.category} ${entry.summary} ${entry.biblicalTheology}")
+            }
+            harmonyVectors = BookPanoramaAndHarmonyCatalog.gospelHarmonyEvents.associate { ev ->
+                ev.id to encodeSemanticBlocking("${ev.title} ${ev.summaryPt}")
+            }
+            isIndexReady = true
+            _status.value = AssistantModelStatus.LIGHTWEIGHT_FALLBACK
+        }
+    }
+}

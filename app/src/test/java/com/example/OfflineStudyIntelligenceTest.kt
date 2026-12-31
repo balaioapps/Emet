@@ -17,14 +17,18 @@ import com.example.domain.AssistantTranslationComparison
 import com.example.domain.AssistantVerseHit
 import com.example.domain.ExtractedSourceKind
 import com.example.domain.OfflineBiblicalAssistantEngine
+import com.example.domain.OfflineNarrativeSynthesizer
 import com.example.domain.OfflineOutlineStructurer
 import com.example.domain.OfflinePortugueseProofreader
 import com.example.domain.OfflineReferenceDetector
+import com.example.domain.PtBrLiteRtNeuralEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class OfflineStudyIntelligenceTest {
 
@@ -400,5 +404,237 @@ class OfflineStudyIntelligenceTest {
         assertTrue("Expected dictionary definition in summary: $topicSummary", topicSummary.contains("Favor imerecido"))
         assertTrue("Expected highlighted ref in summary: $topicSummary", topicSummary.contains("Efésios 2:8"))
     }
-}
 
+    @Test
+    fun detectorHandlesFuzzyBookTyposAndCrossBookFollowUpCues() {
+        val books = sampleBooks + listOf(
+            BibleBook(40, "Mateus", "Mt", "NT", "GREEK", 28),
+            BibleBook(41, "Marcos", "Mc", "NT", "GREEK", 16),
+            BibleBook(42, "Lucas", "Lc", "NT", "GREEK", 24),
+            BibleBook(66, "Apocalipse", "Ap", "NT", "GREEK", 22)
+        )
+
+        assertEquals(66, OfflineReferenceDetector.detectMentionedBook("Qual o tema de apocalipce?", books)?.id)
+        assertEquals(50, OfflineReferenceDetector.detectMentionedBook("Resumo de felipenses", books)?.id)
+
+        assertTrue(OfflineReferenceDetector.isCrossBookFollowUpCue("e em Mateus?"))
+        assertTrue(OfflineReferenceDetector.isCrossBookFollowUpCue("como Lucas conta?"))
+        assertTrue(OfflineReferenceDetector.isCrossBookFollowUpCue("e em Romanos?"))
+        assertEquals(42, OfflineReferenceDetector.detectMentionedBook("como Lucas conta?", books)?.id)
+        assertEquals(40, OfflineReferenceDetector.detectMentionedBook("e em Mateus?", books)?.id)
+        // Regular sentence mentioning a proper name without cross-book or book cue must not match Gospel book
+        assertNull(OfflineReferenceDetector.detectMentionedBook("Lucas foi ao culto ontem", books))
+    }
+
+    @Test
+    fun assistantSelectsWholeChapterKeyVersesInCanonicalOrder() {
+        val verses = (1..16).map { v ->
+            BibleVerse(
+                translationId = "pt-kjf",
+                bookId = 45,
+                chapter = 8,
+                verse = v,
+                text = "Texto de exemplo do versículo $v com extensão suficiente para estudo bíblico."
+            )
+        }
+        val selection = OfflineBiblicalAssistantEngine.selectWholeChapterKeyVerses(
+            chapterVerses = verses,
+            bookName = "Romanos",
+            translationShortName = "KJF",
+            panoramaKeyVerse = 1,
+            dictKeyVerses = setOf(14),
+            cadernoVerses = setOf(9),
+            citationVerses = setOf(11),
+            maxHighlights = 6
+        )
+
+        assertEquals(6, selection.highlightedVerses.size)
+        val nums = selection.highlightedVerses.map { it.verse }
+        assertTrue("Expected panorama key verse 1 in $nums", 1 in nums)
+        assertTrue("Expected Caderno verse 9 in $nums", 9 in nums)
+        assertTrue("Expected citation verse 11 in $nums", 11 in nums)
+        assertTrue("Expected dictionary verse 14 in $nums", 14 in nums)
+        assertEquals("Highlights should be sorted canonically", nums.sorted(), nums)
+        assertEquals(1, selection.topAnchorVerse)
+    }
+
+    @Test
+    fun assistantRanksStrongHitsByExactGlossAndDictLinkBeforeDetailedDef() {
+        val buriedMention = com.example.data.model.StrongEntry(
+            code = "G0001",
+            language = "GREEK",
+            lemma = "ἄλφα",
+            transliteration = "alpha",
+            pronunciation = "al-fah",
+            shortDef = "primeira letra",
+            detailedDef = "Usado também em saudações desejando paz e graça.",
+            etymology = "",
+            usageSummary = ""
+        )
+        val exactPeace = com.example.data.model.StrongEntry(
+            code = "G1515",
+            language = "GREEK",
+            lemma = "εἰρήνη",
+            transliteration = "eirene",
+            pronunciation = "i-ray-nay",
+            shortDef = "paz, tranquilidade, harmonia",
+            detailedDef = "Estado de paz espiritual com Deus.",
+            etymology = "",
+            usageSummary = ""
+        )
+
+        val ranked = OfflineBiblicalAssistantEngine.scoreAndRankStrongHits(
+            entries = listOf(buriedMention, exactPeace),
+            queryTerms = listOf("paz"),
+            preferredDictCodes = setOf("G1515"),
+            limit = 4
+        )
+        assertEquals(2, ranked.size)
+        assertEquals("G1515", ranked[0].code)
+    }
+
+    @Test
+    fun assistantMatchesHarmonyEventsAndExactCompoundPhrasesAndFuzzyDict() {
+        val harmony = OfflineBiblicalAssistantEngine.searchHarmonyEventsByQuery(
+            rawQuestion = "Onde está o sermão do monte?",
+            keywords = listOf("sermão", "monte")
+        )
+        assertTrue("Expected Sermon on the Mount harmony event", harmony.any { it.id == "sermao_monte_planicie" })
+
+        val fuzzyDict = OfflineBiblicalAssistantEngine.searchUnifiedDictionary(listOf("justificassao"))
+        assertTrue("Expected Justificação via bounded typo tolerance, got ${fuzzyDict.map { it.termPt }}",
+            fuzzyDict.any { it.termPt.contains("Justific", ignoreCase = true) }
+        )
+
+        val looseMatch = BibleVerse(
+            translationId = "pt-kjf",
+            bookId = 1,
+            chapter = 4,
+            verse = 2,
+            text = "O pastor cuidava das ovelhas e tudo era bom."
+        )
+        val exactPhrase = BibleVerse(
+            translationId = "pt-kjf",
+            bookId = 43,
+            chapter = 10,
+            verse = 11,
+            text = "Eu sou o bom pastor; o bom pastor dá a sua vida pelas ovelhas."
+        )
+        val ranked = OfflineBiblicalAssistantEngine.scoreAndRankThematicVerses(
+            candidates = listOf(looseMatch, exactPhrase),
+            coreKeywords = listOf("bom", "pastor"),
+            expandedTerms = emptyList(),
+            keyPassageKeys = emptySet(),
+            personalNoteKeys = emptySet(),
+            booksById = sampleBooks.associateBy { it.id },
+            translationShortName = "KJF",
+            limit = 5,
+            exactPhrases = listOf("bom pastor")
+        )
+        assertEquals("João 10:11", ranked[0].referenceLabel)
+        assertEquals("Frase exata", ranked[0].badge)
+    }
+
+    private fun resolveMlAsset(name: String): File {
+        val candidates = listOf(
+            File("src/main/assets/ml_ptbr/$name"),
+            File("app/src/main/assets/ml_ptbr/$name")
+        )
+        return candidates.firstOrNull { it.exists() }
+            ?: error("Missing ML asset in test runner: $name (checked ${candidates.map { it.absolutePath }})")
+    }
+
+    private fun warmUpRealTfliteAssetsForTest() {
+        val config = resolveMlAsset("emet_ptbr_config.json").readText(Charsets.UTF_8)
+        val semBytes = resolveMlAsset("emet_ptbr_semantic.tflite").readBytes()
+        val intBytes = resolveMlAsset("emet_ptbr_intent.tflite").readBytes()
+        PtBrLiteRtNeuralEngine.initializeFromStreamsForTest(config, semBytes, intBytes)
+    }
+
+    @Test
+    fun ptBrLiteRtTfliteModelsEncodeSemanticsAndClassifyNaturalIntent() {
+        warmUpRealTfliteAssetsForTest()
+
+        // 1) Semantic proximity on bundled .tflite weights
+        val qExhausted = PtBrLiteRtNeuralEngine.encodeSemanticBlocking("estou esgotado e sem forças para continuar")
+        val vRest = PtBrLiteRtNeuralEngine.encodeSemanticBlocking("descanso, paz, consolo para a alma cansada e abatida")
+        val vMoney = PtBrLiteRtNeuralEngine.encodeSemanticBlocking("dinheiro, riquezas, ofertas, dízimo e mordomia financeira")
+        assertTrue("Semantic output must be non-empty", qExhausted.isNotEmpty())
+        val simRest = PtBrLiteRtNeuralEngine.cosineSimilarity(qExhausted, vRest)
+        val simMoney = PtBrLiteRtNeuralEngine.cosineSimilarity(qExhausted, vMoney)
+        assertTrue("Expected exhausted query closer to rest ($simRest) than money ($simMoney)", simRest > simMoney + 0.25f)
+
+        val semanticDictHits = PtBrLiteRtNeuralEngine.searchSemanticDictionary(qExhausted, limit = 4, minSimilarity = 0.25f)
+        assertTrue("Expected semantic dictionary hits from TFLite index", semanticDictHits.isNotEmpty())
+
+        // 2) Natural intent + tone classification on bundled .tflite classifier
+        val comp = PtBrLiteRtNeuralEngine.classifyIntentBlocking("Qual a diferença entre graça e misericórdia?")
+        assertNotNull(comp)
+        assertTrue("Expected comparative flag for difference query, got $comp", comp!!.isComparative)
+
+        val causal = PtBrLiteRtNeuralEngine.classifyIntentBlocking("Por que Deus permite tanto sofrimento?")
+        assertNotNull(causal)
+        assertTrue("Expected causal flag for why query, got $causal", causal!!.isCausalWhy)
+
+        val pastoral = PtBrLiteRtNeuralEngine.classifyIntentBlocking("Estou muito ansioso e não consigo dormir à noite")
+        assertNotNull(pastoral)
+        assertTrue("Expected pastoral counsel flag, got $pastoral", pastoral!!.isPastoralCounsel)
+
+        val original = PtBrLiteRtNeuralEngine.classifyIntentBlocking("Qual é a palavra grega usada para graça?")
+        assertNotNull(original)
+        assertEquals(AssistantFollowUpIntent.ORIGINAL, original!!.suggestedFocusIntent)
+    }
+
+    @Test
+    fun extractiveQaPicksAnsweringSentenceAndSynthesizerBuildsMultiParagraphNarrative() {
+        warmUpRealTfliteAssetsForTest()
+
+        val commentary = "Este texto abre a segunda seção da carta escrita em Éfeso durante o inverno. " +
+            "Paulo relembra brevemente a saudação inicial aos leitores da Ásia Menor. " +
+            "A razão pela qual Deus permite a provação é produzir perseverança e caráter aprovado no crente."
+        val query = "Por que Deus permite a provação?"
+        val qVec = PtBrLiteRtNeuralEngine.encodeSemanticBlocking(query)
+        val extracted = OfflineNarrativeSynthesizer.extractBestPassage(
+            text = commentary,
+            queryTerms = listOf("Deus", "provação"),
+            queryVector = qVec,
+            isCausalWhy = true,
+            maxChars = 175
+        )
+        assertTrue(
+            "Expected extractive QA to select sentence 3 explaining 'provação', got: $extracted",
+            extracted.contains("produzir perseverança")
+        )
+
+        // Multi-paragraph synthesis for comparative question
+        val compIntent = PtBrLiteRtNeuralEngine.classifyIntentBlocking("Qual a diferença entre graça e misericórdia?")
+        val narrative = OfflineNarrativeSynthesizer.synthesizeTopicNarrative(
+            searchedLabel = "graça, misericórdia",
+            focusIntent = AssistantFollowUpIntent.NONE,
+            neuralIntent = compIntent,
+            isContextFollowUp = false,
+            prefersOriginal = false,
+            verses = listOf(
+                AssistantVerseHit(49, 2, 8, "Efésios 2:8", "Porque pela graça sois salvos, por meio da fé.", "KJF")
+            ),
+            comparisons = emptyList(),
+            personalNotes = emptyList(),
+            strongEntries = listOf(
+                AssistantStrongHit("G5485", "χάρις", "charis", "Grego", "favor imerecido"),
+                AssistantStrongHit("G1656", "ἔλεος", "eleos", "Grego", "compaixão ativa")
+            ),
+            dictionaryEntries = listOf(
+                AssistantDictHit("Graça", "Soteriologia", "χάρις", listOf("G5485"), "Favor imerecido concedido ao culpado."),
+                AssistantDictHit("Misericórdia", "Atributos", "ἔλεος", listOf("G1656"), "Compaixão que retém o juízo merecido.")
+            ),
+            commentaries = listOf(
+                AssistantCommentaryHit("Aquifer", "Efésios 2:8", "Salvação", "A graça dá o que não merecemos; a misericórdia poupa do que merecíamos.", 49, 2, 8, "Aquifer")
+            ),
+            panoramas = emptyList(),
+            devotionals = emptyList(),
+            badges = listOf("2 verbete(s)", "1 versículo(s)", "1 comentário(s)")
+        )
+        assertTrue("Expected multi-paragraph narrative, got:\n$narrative", narrative.contains("\n\n"))
+        assertTrue("Expected comparison contrast in narrative, got:\n$narrative", narrative.contains("Graça") && narrative.contains("Misericórdia"))
+    }
+}
