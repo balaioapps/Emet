@@ -342,7 +342,7 @@ fun OfflineAssistantScreen(
         ) {
             OutlinedTextField(
                 value = inputText,
-                onValueChange = { inputText = it },
+                onValueChange = { inputText = it.take(500) },
                 placeholder = {
                     Text(
                         text = if (!conversationContext.isEmpty) {
@@ -593,7 +593,8 @@ private fun RenderAssistantSection(
                     if (answer.comparisonBookId > 0) {
                         onJumpToVerse(answer.comparisonBookId, answer.comparisonChapter, answer.comparisonVerse)
                     }
-                }
+                },
+                messageId = messageId
             )
         }
         AssistantSectionKind.PERSONAL_NOTES -> {
@@ -646,7 +647,8 @@ private fun RenderAssistantSection(
                 citations = answer.citations,
                 expandByDefault = intent == AssistantFollowUpIntent.PANORAMA_CONTEXT ||
                     intent == AssistantFollowUpIntent.CROSS_REFS,
-                onJumpToVerse = onJumpToVerse
+                onJumpToVerse = onJumpToVerse,
+                messageId = messageId
             )
         }
         AssistantSectionKind.CROSS_REFS -> {

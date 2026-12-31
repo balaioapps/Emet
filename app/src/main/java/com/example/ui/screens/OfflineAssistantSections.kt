@@ -85,9 +85,10 @@ internal fun TranslationComparisonBlock(
     referenceLabel: String,
     comparisons: List<AssistantTranslationComparison>,
     expandByDefault: Boolean,
-    onJumpToAnchor: () -> Unit
+    onJumpToAnchor: () -> Unit,
+    messageId: Long = 0L
 ) {
-    var expandedAll by rememberSaveable(referenceLabel) { mutableStateOf(expandByDefault) }
+    var expandedAll by rememberSaveable(messageId, referenceLabel) { mutableStateOf(expandByDefault) }
     val visibleItems = if (expandedAll || comparisons.size <= 3) comparisons else comparisons.take(3)
 
     Surface(
@@ -290,9 +291,10 @@ internal fun PanoramaAndHarmonyBlock(
     harmonyEvents: List<AssistantHarmonyHit>,
     citations: List<AssistantCitationHit>,
     expandByDefault: Boolean,
-    onJumpToVerse: (Int, Int, Int?) -> Unit
+    onJumpToVerse: (Int, Int, Int?) -> Unit,
+    messageId: Long = 0L
 ) {
-    var expanded by rememberSaveable { mutableStateOf(expandByDefault || citations.isNotEmpty() || harmonyEvents.isNotEmpty()) }
+    var expanded by rememberSaveable(messageId) { mutableStateOf(expandByDefault || citations.isNotEmpty() || harmonyEvents.isNotEmpty()) }
 
     Surface(
         shape = RoundedCornerShape(14.dp),

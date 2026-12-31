@@ -637,4 +637,114 @@ class OfflineStudyIntelligenceTest {
         assertTrue("Expected multi-paragraph narrative, got:\n$narrative", narrative.contains("\n\n"))
         assertTrue("Expected comparison contrast in narrative, got:\n$narrative", narrative.contains("Graça") && narrative.contains("Misericórdia"))
     }
+
+    @Test
+    fun auditedShortKeywordFeWholeWordMatchingAndConceptualComparisonIntentWork() {
+        val kws = OfflineBiblicalAssistantEngine.extractKeywords("Qual a diferença entre fé e obras?")
+        assertTrue("Expected short word 'fé' preserved in $kws", kws.any { it == "fé" || it == "fe" })
+
+        val dictFe = OfflineBiblicalAssistantEngine.searchUnifiedDictionary(listOf("fe"))
+        assertTrue("Expected dictionary match for 'fe', got ${dictFe.map { it.termPt }}", dictFe.isNotEmpty())
+
+        val falseSubstringVerse = BibleVerse(
+            translationId = "pt-kjf",
+            bookId = 1,
+            chapter = 1,
+            verse = 31,
+            text = "E viu Deus tudo quanto tinha feito, e eis que era muito bom."
+        )
+        val realFaithVerse = BibleVerse(
+            translationId = "pt-kjf",
+            bookId = 58,
+            chapter = 11,
+            verse = 1,
+            text = "Ora, a fé é o firme fundamento das coisas que se esperam."
+        )
+        val booksWithHebrews = sampleBooks + BibleBook(58, "Hebreus", "Hb", "NT", "GREEK", 13)
+        val ranked = OfflineBiblicalAssistantEngine.scoreAndRankThematicVerses(
+            candidates = listOf(falseSubstringVerse, realFaithVerse),
+            coreKeywords = listOf("fé"),
+            expandedTerms = emptyList(),
+            keyPassageKeys = emptySet(),
+            personalNoteKeys = emptySet(),
+            booksById = booksWithHebrews.associateBy { it.id },
+            translationShortName = "KJF",
+            limit = 5
+        )
+        assertEquals(1, ranked.size)
+        assertEquals("Hebreus 11:1", ranked[0].referenceLabel)
+
+        // Conceptual comparison must NOT hijack UI into Translation Comparison view
+        assertEquals(
+            AssistantFollowUpIntent.NONE,
+            OfflineBiblicalAssistantEngine.classifyFollowUpIntent("Compare fé e obras")
+        )
+        assertEquals(
+            AssistantFollowUpIntent.TRANSLATIONS,
+            OfflineBiblicalAssistantEngine.classifyFollowUpIntent("Compare nas traduções")
+        )
+        assertEquals(
+            AssistantFollowUpIntent.TRANSLATIONS,
+            OfflineBiblicalAssistantEngine.classifyFollowUpIntent("Compare Romanos 8:28 nas traduções")
+        )
+    }
+
+    @Test
+    fun auditedBookOverviewStrongSynthesisAndSemanticPanoramaWork() {
+        warmUpRealTfliteAssetsForTest()
+
+        val qJust = PtBrLiteRtNeuralEngine.encodeSemanticBlocking("justificação pela fé e evangelho de Deus")
+        val panHits = PtBrLiteRtNeuralEngine.searchSemanticPanorama(qJust, limit = 3, minSimilarity = 0.25f)
+        assertTrue("Expected semantic panorama recommendations from TFLite index", panHits.isNotEmpty())
+
+        val bookNarrative = OfflineNarrativeSynthesizer.synthesizeBookOverviewNarrative(
+            bookName = "Romanos",
+            panorama = AssistantPanoramaHit(
+                bookId = 45,
+                bookName = "Romanos",
+                divisionLabel = "Cartas Paulinas",
+                author = "Apóstolo Paulo",
+                dateRange = "c. 57 d.C.",
+                audienceAndContext = "Igreja em Roma",
+                centralTheme = "A justiça de Deus revelada no evangelho pela fé.",
+                keyWordOriginal = "dikaiosyne"
+            ),
+            keyVerseChapter = 1,
+            keyVerseNumber = 17,
+            topicKeywordsInBook = listOf("fé"),
+            focusIntent = AssistantFollowUpIntent.NONE,
+            neuralIntent = null,
+            isContextFollowUp = true,
+            verses = listOf(
+                AssistantVerseHit(45, 1, 17, "Romanos 1:17", "O justo viverá pela fé.", "KJF")
+            ),
+            comparisons = emptyList(),
+            commentaries = listOf(
+                AssistantCommentaryHit("Aquifer", "Romanos 1:17", "Justiça pela fé", "Paulo resume toda a carta nesse versículo-chave.", 45, 1, 17, "Aquifer")
+            ),
+            strongEntries = emptyList(),
+            personalNotes = emptyList(),
+            badges = listOf("Panorama de Romanos", "1 versículo(s)")
+        )
+        assertTrue("Expected multi-paragraph book overview narrative", bookNarrative.contains("\n\n"))
+        assertTrue("Expected context transition in Romanos", bookNarrative.contains("Romanos 1:17"))
+
+        val strongNarrative = OfflineNarrativeSynthesizer.synthesizeStrongNarrative(
+            strongCodes = listOf("G4102"),
+            strongHits = listOf(AssistantStrongHit("G4102", "πίστις", "pistis", "Grego", "fé, confiança firme")),
+            dictHits = listOf(AssistantDictHit("Fé", "Soteriologia", "πίστις", listOf("G4102"), "Confiança salvadora em Deus.")),
+            verseHits = listOf(AssistantVerseHit(58, 11, 1, "Hebreus 11:1", "Ora, a fé é o firme fundamento...", "KJF")),
+            personalNotes = emptyList(),
+            isContextFollowUp = false
+        )
+        assertTrue("Expected multi-paragraph Strong narrative", strongNarrative.contains("\n\n"))
+        assertTrue(strongNarrative.contains("G4102") && strongNarrative.contains("Hebreus 11:1"))
+
+        val shortTermExtract = OfflineNarrativeSynthesizer.extractBestPassage(
+            text = "Este capítulo descreve costumes antigos do templo em Jerusalém. A fé verdadeira descansa na promessa de Deus mesmo diante das provações.",
+            queryTerms = listOf("fé"),
+            maxChars = 110
+        )
+        assertTrue("Expected short term 'fé' to rank sentence 2, got: $shortTermExtract", shortTermExtract.contains("promessa de Deus"))
+    }
 }

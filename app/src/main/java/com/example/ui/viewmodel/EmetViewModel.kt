@@ -83,6 +83,8 @@ import com.example.domain.TtsSleepTimerOption
 import com.example.domain.VerseImageOutputFormat
 import com.example.domain.VoiceDownloadState
 import com.example.domain.VoiceModelManager
+import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -99,6 +101,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -155,6 +158,8 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     val assistantContext: StateFlow<AssistantConversationContext> = _assistantContext.asStateFlow()
     val assistantModelStatus: StateFlow<AssistantModelStatus> = PtBrLiteRtNeuralEngine.status
     private var nextAssistantMsgId = 1L
+    private var activeAssistantJob: Job? = null
+    private var assistantGeneration = 0L
 
     // Rotation-safe Smart Document/Image -> Outline Importer state
     private val _smartImporterPreview = MutableStateFlow<StructuredOutlinePreview?>(null)
@@ -1737,8 +1742,9 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
 
     // 100% Offline Biblical Study Assistant & Smart Document -> Outline Importer
     fun askOfflineAssistant(question: String) {
-        val trimmed = question.trim()
+        val trimmed = question.trim().take(500)
         if (trimmed.isBlank() || _assistantBusy.value) return
+        val gen = ++assistantGeneration
         val userMsg = AssistantMessage(
             id = nextAssistantMsgId++,
             isUser = true,
@@ -1746,8 +1752,12 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         )
         _assistantMessages.update { it + userMsg }
         _assistantBusy.value = true
-        viewModelScope.launch {
+        activeAssistantJob?.cancel()
+        activeAssistantJob = viewModelScope.launch {
             try {
+                val readyBooks = books.value.ifEmpty {
+                    withTimeoutOrNull(3000L) { books.first { it.isNotEmpty() } } ?: books.value
+                }
                 val prefs = readerPrefs.value
                 val primaryId = prefs.primaryTranslationId
                 val shortName = translations.value.firstOrNull { it.id == primaryId }?.shortName ?: "KJF"
@@ -1758,10 +1768,11 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
                     translationId = primaryId,
                     translationShortName = shortName,
                     secondaryTranslationId = prefs.secondaryTranslationId,
-                    books = books.value,
+                    books = readyBooks,
                     allStrongEntries = allStrongEntries.value,
                     conversationContext = _assistantContext.value
                 )
+                if (gen != assistantGeneration) return@launch
                 _assistantContext.value = answer.updatedContext
                 val botMsg = AssistantMessage(
                     id = nextAssistantMsgId++,
@@ -1770,15 +1781,22 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
                     answer = answer
                 )
                 _assistantMessages.update { it + botMsg }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
+                Log.w("EmetAssistant", "Offline assistant query failed", e)
+                if (gen != assistantGeneration) return@launch
                 val errMsg = AssistantMessage(
                     id = nextAssistantMsgId++,
                     isUser = false,
-                    text = "Não foi possível consultar a base local agora: ${e.message ?: "erro inesperado"}."
+                    text = "Não foi possível concluir a consulta na base local agora. Tente novamente em instantes."
                 )
                 _assistantMessages.update { it + errMsg }
             } finally {
-                _assistantBusy.value = false
+                if (gen == assistantGeneration) {
+                    _assistantBusy.value = false
+                    activeAssistantJob = null
+                }
             }
         }
     }
@@ -1788,6 +1806,10 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearOfflineAssistant() {
+        assistantGeneration++
+        activeAssistantJob?.cancel()
+        activeAssistantJob = null
+        _assistantBusy.value = false
         _assistantMessages.value = emptyList()
         _assistantContext.value = AssistantConversationContext()
     }

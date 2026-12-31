@@ -51,7 +51,7 @@ object OfflineNarrativeSynthesizer {
 
         val normTerms = queryTerms
             .map { BibleSearchNormalizer.normalizeForBibleSearch(it) }
-            .filter { it.length >= 3 }
+            .filter { it.length >= 3 || it == "fe" }
             .distinct()
 
         var bestScore = Float.NEGATIVE_INFINITY
@@ -177,8 +177,13 @@ object OfflineNarrativeSynthesizer {
 
             focusIntent == AssistantFollowUpIntent.COMMENTARIES && commentaries.isNotEmpty() -> {
                 val c = commentaries.first()
-                val second = commentaries.getOrNull(1)?.let {
-                    "\n\nEm diálogo com outra tradição (${it.source} · ${it.traditionLabel}, em ${it.referenceLabel}), destaca-se ainda: \"${trimExcerpt(it.excerpt, 185)}\""
+                val second = commentaries.getOrNull(1)?.let { c2 ->
+                    val bridge = if (c2.traditionLabel != c.traditionLabel) {
+                        "Em diálogo com outra tradição (${c2.source} · ${c2.traditionLabel}, em ${c2.referenceLabel})"
+                    } else {
+                        "Em complemento, ${c2.source} observa em ${c2.referenceLabel}"
+                    }
+                    "\n\n$bridge: \"${trimExcerpt(c2.excerpt, 185)}\""
                 }.orEmpty()
                 paragraphs.add(
                     "Sobre \"$searchedLabel\", ${c.source} (${c.traditionLabel}) observa em ${c.referenceLabel}: \"${trimExcerpt(c.excerpt, 210)}\"$second"
@@ -220,6 +225,20 @@ object OfflineNarrativeSynthesizer {
                     val orig = pair.joinToString(" e ") { "${it.lemma} (${it.transliteration} = \"${it.shortDef}\")" }
                     paragraphs.add("No original, essa nuance fica clara ao comparar $orig.")
                 }
+            }
+
+            isComparative && (dictionaryEntries.size == 1 || commentaries.isNotEmpty() || verses.size >= 2) -> {
+                val dictLead = dictionaryEntries.firstOrNull()?.let { d ->
+                    "${d.termPt} (${d.originalTerms.ifBlank { d.category }}) define-se assim: ${trimExcerpt(d.summary, 165)}"
+                }
+                val verseLead = if (verses.size >= 2) {
+                    "Nas passagens relacionadas a \"$searchedLabel\", compare ${verses[0].referenceLabel} (\"${trimExcerpt(verses[0].text, 95)}\") com ${verses[1].referenceLabel} (\"${trimExcerpt(verses[1].text, 95)}\")."
+                } else {
+                    verses.firstOrNull()?.let { v ->
+                        "A passagem em foco é ${v.referenceLabel}: \"${trimExcerpt(v.text, 145)}\""
+                    }.orEmpty()
+                }
+                paragraphs.add(listOfNotNull(dictLead, verseLead.takeIf { it.isNotBlank() }).joinToString(" "))
             }
 
             isPastoral && verses.isNotEmpty() -> {
@@ -286,6 +305,14 @@ object OfflineNarrativeSynthesizer {
         }
         if (personalNotes.isNotEmpty() && focusIntent != AssistantFollowUpIntent.PERSONAL_NOTES) {
             extraClauses.add("No seu Caderno há ${personalNotes.size} registro(s) relacionados, começando por ${personalNotes.first().referenceLabel}.")
+        }
+        if (extraClauses.isEmpty() && devotionals.isNotEmpty() && !isPastoral) {
+            val dev = devotionals.first()
+            extraClauses.add("Na meditação devocional \"${dev.titlePt}\" (${dev.scriptureRefPt}): ${trimExcerpt(dev.excerpt, 150)}")
+        }
+        if (extraClauses.isEmpty() && crossReferences.isNotEmpty() && focusIntent != AssistantFollowUpIntent.CROSS_REFS) {
+            val xr = crossReferences.first()
+            extraClauses.add("Em conexão paralela (TSK), veja também ${xr.referenceLabel}: \"${trimExcerpt(xr.text, 125)}\"")
         }
         if (extraClauses.isNotEmpty() && paragraphs.size < 3) {
             paragraphs.add(extraClauses.take(2).joinToString(" "))
@@ -412,6 +439,117 @@ object OfflineNarrativeSynthesizer {
                     paragraphs.add(p2Parts.joinToString(" "))
                 }
             }
+        }
+        return paragraphs.joinToString("\n\n")
+    }
+
+    fun synthesizeBookOverviewNarrative(
+        bookName: String,
+        panorama: AssistantPanoramaHit?,
+        keyVerseChapter: Int,
+        keyVerseNumber: Int,
+        topicKeywordsInBook: List<String>,
+        focusIntent: AssistantFollowUpIntent,
+        neuralIntent: NeuralIntentPrediction?,
+        isContextFollowUp: Boolean,
+        verses: List<AssistantVerseHit>,
+        comparisons: List<AssistantTranslationComparison>,
+        commentaries: List<AssistantCommentaryHit>,
+        strongEntries: List<AssistantStrongHit>,
+        personalNotes: List<AssistantPersonalNoteHit>,
+        badges: List<String>
+    ): String {
+        if (panorama == null) {
+            return "Panorama offline de $bookName: ${badges.joinToString(", ")}."
+        }
+        val paragraphs = mutableListOf<String>()
+        val topicLabel = topicKeywordsInBook.joinToString(", ")
+
+        when {
+            focusIntent == AssistantFollowUpIntent.ORIGINAL && strongEntries.isNotEmpty() -> {
+                val s = strongEntries.first()
+                paragraphs.add(
+                    "Em $bookName (${panorama.keyWordOriginal.ifBlank { panorama.divisionLabel }}), o destaque lexical recai em ${s.code} — ${s.lemma} (${s.transliteration}, ${s.language}): \"${s.shortDef}\"."
+                )
+            }
+            focusIntent == AssistantFollowUpIntent.TRANSLATIONS && comparisons.size > 1 -> {
+                val pair = comparisons.take(2).joinToString(" enquanto ") { "${it.shortName} traz \"${trimExcerpt(it.text, 90)}\"" }
+                paragraphs.add("Em $bookName $keyVerseChapter:$keyVerseNumber, comparando as traduções locais, $pair.")
+            }
+            focusIntent == AssistantFollowUpIntent.PERSONAL_NOTES -> {
+                if (personalNotes.isNotEmpty()) {
+                    val n = personalNotes.first()
+                    paragraphs.add("No seu Caderno há ${personalNotes.size} registro(s) em $bookName, começando por ${n.referenceLabel}: \"${trimExcerpt(n.excerpt, 165)}\"")
+                } else {
+                    paragraphs.add("Você ainda não possui anotações no Caderno em $bookName. Reuni abaixo o panorama histórico e as passagens-chave do livro.")
+                }
+            }
+            topicKeywordsInBook.isNotEmpty() && verses.isNotEmpty() -> {
+                val top = verses.first()
+                val prefix = if (isContextFollowUp) "Continuando sobre \"$topicLabel\" agora no livro de $bookName" else "Sobre \"$topicLabel\" em $bookName"
+                paragraphs.add(
+                    "$prefix, a passagem em maior destaque é ${top.referenceLabel} (${top.translationShortName}): \"${trimExcerpt(top.text, 175)}\""
+                )
+            }
+            neuralIntent?.isCausalWhy == true && commentaries.isNotEmpty() -> {
+                val c = commentaries.first()
+                paragraphs.add(
+                    "$bookName foi dirigido a ${panorama.audienceAndContext} (${panorama.author}, ${panorama.dateRange}). Sobre essa questão, ${c.source} observa em ${c.referenceLabel}: ${trimExcerpt(c.excerpt, 185)}"
+                )
+            }
+            else -> {
+                paragraphs.add(
+                    "${panorama.bookName} (${panorama.divisionLabel}) tem autoria atribuída a ${panorama.author} (${panorama.dateRange}), destinado originalmente a ${panorama.audienceAndContext}. Seu tema central é ${panorama.centralTheme}"
+                )
+            }
+        }
+
+        val p2 = mutableListOf<String>()
+        if (paragraphs.firstOrNull()?.contains(panorama.centralTheme) == false) {
+            p2.add("No panorama de ${panorama.bookName} (${panorama.author}, ${panorama.dateRange}), o eixo central é ${panorama.centralTheme}")
+        } else {
+            verses.firstOrNull()?.let { v ->
+                p2.add("Versículo-chave em foco: ${v.referenceLabel} (${v.translationShortName}) — \"${trimExcerpt(v.text, 145)}\"")
+            }
+        }
+        commentaries.firstOrNull()?.takeIf { !paragraphs.first().contains(it.source) }?.let { c ->
+            p2.add("${c.source} (${c.traditionLabel}) comenta em ${c.referenceLabel}: ${trimExcerpt(c.excerpt, 150)}")
+        }
+        if (p2.isNotEmpty()) {
+            paragraphs.add(p2.joinToString(" "))
+        }
+        return paragraphs.joinToString("\n\n")
+    }
+
+    fun synthesizeStrongNarrative(
+        strongCodes: List<String>,
+        strongHits: List<AssistantStrongHit>,
+        dictHits: List<AssistantDictHit>,
+        verseHits: List<AssistantVerseHit>,
+        personalNotes: List<AssistantPersonalNoteHit>,
+        isContextFollowUp: Boolean
+    ): String {
+        if (strongHits.isEmpty()) {
+            return "Não encontrei o código ${strongCodes.joinToString(", ")} no léxico Strong offline."
+        }
+        val top = strongHits.first()
+        val prefix = if (isContextFollowUp) "Continuando no original, " else "No léxico Strong, "
+        val paragraphs = mutableListOf<String>()
+        paragraphs.add(
+            "$prefix${top.code} — ${top.lemma} (${top.transliteration}, ${top.language}) significa \"${top.shortDef}\"."
+        )
+        val p2 = mutableListOf<String>()
+        dictHits.firstOrNull()?.let { d ->
+            p2.add("No Dicionário Teológico (${d.termPt}), esse conceito se articula assim: ${trimExcerpt(d.summary, 165)}")
+        }
+        verseHits.firstOrNull()?.let { v ->
+            p2.add("Ocorrência em destaque em ${v.referenceLabel} (${v.translationShortName}): \"${trimExcerpt(v.text, 130)}\"")
+        }
+        if (personalNotes.isNotEmpty()) {
+            p2.add("Você possui ${personalNotes.size} registro(s) relacionados no Caderno.")
+        }
+        if (p2.isNotEmpty()) {
+            paragraphs.add(p2.joinToString(" "))
         }
         return paragraphs.joinToString("\n\n")
     }

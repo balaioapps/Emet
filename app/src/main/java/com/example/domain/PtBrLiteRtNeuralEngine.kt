@@ -441,33 +441,37 @@ object PtBrLiteRtNeuralEngine {
     private val _status = MutableStateFlow(AssistantModelStatus.UNINITIALIZED)
     val status: StateFlow<AssistantModelStatus> = _status.asStateFlow()
 
-    private var vectorizer: PtBrSubwordVectorizer? = null
-    private var semanticInterpreter: Interpreter? = null
-    private var intentInterpreter: Interpreter? = null
-    private var semanticFallbackMlp: PureKotlinTfliteMlp? = null
-    private var intentFallbackMlp: PureKotlinTfliteMlp? = null
+    @Volatile private var vectorizer: PtBrSubwordVectorizer? = null
+    @Volatile private var semanticInterpreter: Interpreter? = null
+    @Volatile private var intentInterpreter: Interpreter? = null
+    @Volatile private var semanticFallbackMlp: PureKotlinTfliteMlp? = null
+    @Volatile private var intentFallbackMlp: PureKotlinTfliteMlp? = null
 
-    private var dictVectors: Map<String, FloatArray> = emptyMap()
-    private var panoramaVectors: Map<Int, FloatArray> = emptyMap()
-    private var harmonyVectors: Map<String, FloatArray> = emptyMap()
-    private var devotionalVectors: Map<Int, FloatArray> = emptyMap()
+    @Volatile private var dictVectors: Map<String, FloatArray> = emptyMap()
+    @Volatile private var panoramaVectors: Map<Int, FloatArray> = emptyMap()
+    @Volatile private var harmonyVectors: Map<String, FloatArray> = emptyMap()
+    @Volatile private var devotionalVectors: Map<Int, FloatArray> = emptyMap()
 
     @Volatile
     private var isIndexReady = false
 
     suspend fun ensureWarmup(context: Context) {
-        if (isIndexReady && vectorizer != null) return
+        if (isIndexReady && vectorizer != null && devotionalVectors.isNotEmpty()) return
         initMutex.withLock {
-            if (isIndexReady && vectorizer != null) return
-            _status.value = AssistantModelStatus.INDEXING
+            if (isIndexReady && vectorizer != null && devotionalVectors.isNotEmpty()) return
+            if (!isIndexReady) {
+                _status.value = AssistantModelStatus.INDEXING
+            }
             withContext(Dispatchers.Default) {
                 val loadedLiteRt = ensureModelsLoadedLocked(context)
-                buildCatalogVectorsLocked(context)
-                isIndexReady = true
-                _status.value = if (loadedLiteRt) {
-                    AssistantModelStatus.READY_LITERT
-                } else {
-                    AssistantModelStatus.LIGHTWEIGHT_FALLBACK
+                if (vectorizer != null) {
+                    buildCatalogVectorsLocked(context)
+                    isIndexReady = true
+                }
+                _status.value = when {
+                    loadedLiteRt -> AssistantModelStatus.READY_LITERT
+                    vectorizer != null -> AssistantModelStatus.LIGHTWEIGHT_FALLBACK
+                    else -> AssistantModelStatus.LIGHTWEIGHT_FALLBACK
                 }
             }
         }
@@ -688,12 +692,29 @@ object PtBrLiteRtNeuralEngine {
         minSimilarity: Float = 0.44f
     ): List<Pair<DailyDevotionalEntry, Float>> {
         if (queryVector.isEmpty() || devotionalVectors.isEmpty()) return emptyList()
+        val vecMap = devotionalVectors
         val all = runCatching { DevotionalCatalog.loadAll(context) }.getOrDefault(emptyList())
-        if (all.isEmpty()) return emptyList()
+        if (all.isEmpty() || vecMap.isEmpty()) return emptyList()
         return all.mapIndexedNotNull { idx, d ->
-            val vec = devotionalVectors[idx] ?: return@mapIndexedNotNull null
+            val vec = vecMap[idx] ?: return@mapIndexedNotNull null
             val sim = cosineSimilarity(queryVector, vec)
             if (sim >= minSimilarity) d to sim else null
+        }
+            .sortedByDescending { it.second }
+            .take(limit)
+    }
+
+    fun searchSemanticPanorama(
+        queryVector: FloatArray,
+        limit: Int = 2,
+        minSimilarity: Float = 0.48f
+    ): List<Pair<Int, Float>> {
+        val vecMap = panoramaVectors
+        if (queryVector.isEmpty() || vecMap.isEmpty()) return emptyList()
+        return (1..66).mapNotNull { bookId ->
+            val vec = vecMap[bookId] ?: return@mapNotNull null
+            val sim = cosineSimilarity(queryVector, vec)
+            if (sim >= minSimilarity) bookId to sim else null
         }
             .sortedByDescending { it.second }
             .take(limit)
@@ -708,11 +729,19 @@ object PtBrLiteRtNeuralEngine {
         intentBytes: ByteArray
     ) {
         synchronized(inferenceLock) {
+            runCatching { semanticInterpreter?.close() }
+            runCatching { intentInterpreter?.close() }
+            semanticInterpreter = null
+            intentInterpreter = null
             vectorizer = PtBrSubwordVectorizer.fromJson(configJson)
             semanticFallbackMlp = PureKotlinTfliteMlp.parseFromTfliteBytes(semanticBytes, applySoftmax = false)
             intentFallbackMlp = PureKotlinTfliteMlp.parseFromTfliteBytes(intentBytes, applySoftmax = true)
             dictVectors = TheologicalAndTskCatalog.dictionaryEntries.associate { entry ->
                 entry.id to encodeSemanticBlocking("${entry.termPt} ${entry.category} ${entry.summary} ${entry.biblicalTheology}")
+            }
+            panoramaVectors = (1..66).associateWith { bookId ->
+                val p = BookPanoramaAndHarmonyCatalog.getBookPanorama(bookId)
+                encodeSemanticBlocking("${p.centralTheme} ${p.audienceAndContext} ${p.keyWordOriginal}")
             }
             harmonyVectors = BookPanoramaAndHarmonyCatalog.gospelHarmonyEvents.associate { ev ->
                 ev.id to encodeSemanticBlocking("${ev.title} ${ev.summaryPt}")

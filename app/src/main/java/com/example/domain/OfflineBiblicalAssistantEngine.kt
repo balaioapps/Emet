@@ -123,7 +123,7 @@ object OfflineBiblicalAssistantEngine {
         allStrongEntries: List<StrongEntry>,
         conversationContext: AssistantConversationContext = AssistantConversationContext()
     ): AssistantAnswerPayload = withContext(Dispatchers.IO) {
-        val trimmed = question.trim()
+        val trimmed = question.trim().take(500)
         if (trimmed.length < 2) {
             return@withContext AssistantAnswerPayload(
                 summary = "Digite uma pergunta, tema bíblico, referência (ex.: João 3:16) ou código Strong (ex.: H2617).",
@@ -300,7 +300,11 @@ object OfflineBiblicalAssistantEngine {
                 secondaryTranslationId = secondaryTranslationId,
                 booksById = booksById,
                 allStrongEntries = allStrongEntries,
-                focusIntent = resolvedBookIntent
+                focusIntent = resolvedBookIntent,
+                rawQuestion = proofreadQuestion,
+                queryVector = queryVector,
+                neuralIntent = neuralIntent,
+                isContextFollowUp = isCrossBookCue
             )
         }
 
@@ -341,6 +345,12 @@ object OfflineBiblicalAssistantEngine {
                     )
                 }
                 conversationContext.activeTopicKeywords.isNotEmpty() -> {
+                    val topicHint = conversationContext.activeTitleHint.ifBlank {
+                        conversationContext.activeTopicKeywords.joinToString(" ")
+                    }
+                    val followUpVec = PtBrLiteRtNeuralEngine.encodeSemanticBlocking(
+                        "$topicHint $proofreadQuestion"
+                    ).takeIf { it.isNotEmpty() } ?: queryVector
                     return@withContext buildTopicAnswer(
                         context = context,
                         repository = repository,
@@ -353,7 +363,7 @@ object OfflineBiblicalAssistantEngine {
                         allStrongEntries = allStrongEntries,
                         focusIntent = focusIntent,
                         isContextFollowUp = true,
-                        queryVector = queryVector,
+                        queryVector = followUpVec,
                         neuralIntent = neuralIntent
                     )
                 }
@@ -396,12 +406,18 @@ object OfflineBiblicalAssistantEngine {
 
     internal fun classifyFollowUpIntent(question: String): AssistantFollowUpIntent {
         val norm = BibleSearchNormalizer.normalizeForBibleSearch(question)
+        val hasTranslationCue = norm.contains("traduc") || norm.contains("versoes") || norm.contains("versao") ||
+            norm.contains("outras biblias") || norm.contains("lado a lado") ||
+            Regex("""\b(?:kjf|arc|nvi|ara|acf|naa|nvt)\b""").containsMatchIn(norm)
+        val isConceptualComparison = norm.contains("compar") && !hasTranslationCue &&
+            Regex("""\b(?:e|com|vs|versus|contra|entre)\b""").containsMatchIn(norm)
+
         return when {
             norm.contains("grego") || norm.contains("hebraico") || norm.contains("aramaico") ||
                 norm.contains("original") || norm.contains("strong") || norm.contains("translit") ||
                 norm.contains("etimolog") || norm.contains("lema") -> AssistantFollowUpIntent.ORIGINAL
-            norm.contains("traduc") || norm.contains("versoes") || norm.contains("versao") ||
-                norm.contains("compar") || norm.contains("outras biblias") -> AssistantFollowUpIntent.TRANSLATIONS
+            hasTranslationCue || (norm.contains("compar") && !isConceptualComparison) ->
+                AssistantFollowUpIntent.TRANSLATIONS
             norm.contains("caderno") || norm.contains("anotei") || norm.contains("anotac") ||
                 norm.contains("minhas notas") || norm.contains("destaque") -> AssistantFollowUpIntent.PERSONAL_NOTES
             norm.contains("panorama") || norm.contains("contexto") || norm.contains("historic") ||
@@ -637,7 +653,9 @@ object OfflineBiblicalAssistantEngine {
         val commentaryQueries = keywords.take(3).flatMap { kw ->
             val fixed = OfflinePortugueseProofreader.proofread(kw).text.lowercase(Locale.ROOT)
             val norm = BibleSearchNormalizer.normalizeForBibleSearch(kw)
-            listOf(kw, fixed, norm).distinct().filter { it.length >= 3 }
+            listOf(kw, fixed, norm).distinct().filter {
+                isAllowedKeywordTerm(BibleSearchNormalizer.normalizeForBibleSearch(it))
+            }
         }.distinct()
         for (term in commentaryQueries.take(4)) {
             if (commentaryPool.size >= 24) break
@@ -738,9 +756,15 @@ object OfflineBiblicalAssistantEngine {
             limit = 4
         )
 
-        // Book Panorama if requested or if anchor verse exists and user asked for context
-        val panoramas = if (focusIntent == AssistantFollowUpIntent.PANORAMA_CONTEXT && verseHits.isNotEmpty()) {
-            verseHits.map { it.bookId }.distinct().take(2).mapNotNull { bId ->
+        // Book Panorama if requested (from anchor verses + LiteRT semantic book recommendation)
+        val panoramas = if (focusIntent == AssistantFollowUpIntent.PANORAMA_CONTEXT) {
+            val fromVerses = verseHits.map { it.bookId }.distinct().take(1)
+            val fromSemantic = PtBrLiteRtNeuralEngine.searchSemanticPanorama(
+                queryVector = queryVector,
+                limit = 2,
+                minSimilarity = 0.48f
+            ).map { it.first }
+            (fromVerses + fromSemantic).distinct().take(2).mapNotNull { bId ->
                 buildPanoramaHit(bId, booksById)
             }
         } else {
@@ -856,7 +880,11 @@ object OfflineBiblicalAssistantEngine {
         secondaryTranslationId: String,
         booksById: Map<Int, BibleBook>,
         allStrongEntries: List<StrongEntry>,
-        focusIntent: AssistantFollowUpIntent
+        focusIntent: AssistantFollowUpIntent,
+        rawQuestion: String = "",
+        queryVector: FloatArray = FloatArray(0),
+        neuralIntent: NeuralIntentPrediction? = null,
+        isContextFollowUp: Boolean = false
     ): AssistantAnswerPayload {
         val panorama = buildPanoramaHit(book.id, booksById)
         val rawPanorama = BookPanoramaAndHarmonyCatalog.getBookPanorama(book.id)
@@ -941,6 +969,7 @@ object OfflineBiblicalAssistantEngine {
             secondaryTranslationId = secondaryTranslationId
         )
 
+        val bookOverlapTerms = (topicKeywordsInBook + extractKeywords(rawQuestion) + listOf(book.name)).distinct()
         val rawCommentaries = runCatching {
             repository.getCommentariesForVerse(book.id, anchorCh, anchorV, limit = 20)
         }.getOrDefault(emptyList())
@@ -949,7 +978,14 @@ object OfflineBiblicalAssistantEngine {
                 source = c.source,
                 referenceLabel = "${book.name} ${c.chapter}:${c.verse}",
                 title = c.title.trim(),
-                excerpt = trimExcerpt(c.content, 280),
+                excerpt = OfflineNarrativeSynthesizer.extractBestPassage(
+                    text = c.content,
+                    queryTerms = bookOverlapTerms,
+                    queryVector = queryVector,
+                    isCausalWhy = neuralIntent?.isCausalWhy == true,
+                    isComparative = neuralIntent?.isComparative == true,
+                    maxChars = 280
+                ),
                 bookId = c.bookId,
                 chapter = c.chapter,
                 verse = c.verse,
@@ -1013,7 +1049,14 @@ object OfflineBiblicalAssistantEngine {
                     periodLabelPt = d.period.shortLabelPt,
                     titlePt = d.titlePt,
                     scriptureRefPt = d.scriptureRefPt,
-                    excerpt = trimExcerpt(d.paragraphsPt.firstOrNull().orEmpty(), 220),
+                    excerpt = OfflineNarrativeSynthesizer.extractBestPassage(
+                        text = d.paragraphsPt.joinToString(" "),
+                        queryTerms = bookOverlapTerms,
+                        queryVector = queryVector,
+                        isCausalWhy = neuralIntent?.isCausalWhy == true,
+                        isComparative = neuralIntent?.isComparative == true,
+                        maxChars = 220
+                    ),
                     bookId = d.bookId,
                     chapter = d.chapter,
                     verseStart = d.verseStart
@@ -1031,21 +1074,22 @@ object OfflineBiblicalAssistantEngine {
             if (dictHits.isNotEmpty()) add("${dictHits.size} verbete(s)")
         }
 
-        val summary = if (panorama != null) {
-            val topicSuffix = if (topicKeywordsInBook.isNotEmpty()) {
-                val label = topicKeywordsInBook.joinToString(", ")
-                if (verseHits.isNotEmpty()) {
-                    " Sobre \"$label\" neste livro, destaque para ${verseHits.first().referenceLabel}."
-                } else {
-                    ""
-                }
-            } else {
-                ""
-            }
-            "${panorama.bookName} (${panorama.divisionLabel}) tem autoria atribuída a ${panorama.author} (${panorama.dateRange}). Tema central: ${panorama.centralTheme} Versículo-chave: ${book.name} ${rawPanorama.keyVerseChapter}:${rawPanorama.keyVerseNumber}.$topicSuffix"
-        } else {
-            "Panorama offline de ${book.name}: ${badges.joinToString(", ")}."
-        }
+        val summary = OfflineNarrativeSynthesizer.synthesizeBookOverviewNarrative(
+            bookName = book.name,
+            panorama = panorama,
+            keyVerseChapter = rawPanorama.keyVerseChapter,
+            keyVerseNumber = rawPanorama.keyVerseNumber,
+            topicKeywordsInBook = topicKeywordsInBook,
+            focusIntent = focusIntent,
+            neuralIntent = neuralIntent,
+            isContextFollowUp = isContextFollowUp,
+            verses = verseHits,
+            comparisons = comparisons,
+            commentaries = commentaryHits,
+            strongEntries = strongHits,
+            personalNotes = bookNotes,
+            badges = badges
+        )
 
         val nextContext = AssistantConversationContext(
             activeRefs = listOf(AssistantActiveRef(book.id, anchorCh, anchorV, anchorV, anchorLabel)),
@@ -1109,7 +1153,11 @@ object OfflineBiblicalAssistantEngine {
                                 originalTerms = d.originalTerms,
                                 strongCodes = d.strongCodes,
                                 summary = d.summary.trim(),
-                                biblicalTheology = d.biblicalTheology.trim()
+                                biblicalTheology = OfflineNarrativeSynthesizer.extractBestPassage(
+                                    text = d.biblicalTheology,
+                                    queryTerms = listOf(entry.code, entry.transliteration, entry.shortDef),
+                                    maxChars = 240
+                                )
                             )
                         )
                     }
@@ -1164,7 +1212,9 @@ object OfflineBiblicalAssistantEngine {
         }
 
         val glossKeywords = strongHits.flatMap {
-            it.shortDef.split(',', ';', '/').map { g -> g.trim() }.filter { g -> g.length >= 4 }
+            it.shortDef.split(',', ';', '/').map { g -> g.trim() }.filter { g ->
+                g.length >= 4 || BibleSearchNormalizer.normalizeForBibleSearch(g) == "fe"
+            }
         }.take(3)
         val personalNotes = findPersonalNotesAndHighlights(
             repository = repository,
@@ -1188,14 +1238,15 @@ object OfflineBiblicalAssistantEngine {
             if (personalNotes.isNotEmpty()) add("${personalNotes.size} do Caderno")
         }
 
-        val summary = if (strongHits.isEmpty()) {
-            "Não encontrei o código ${strongCodes.joinToString(", ")} no léxico Strong offline."
-        } else {
-            val top = strongHits.first()
-            val prefix = if (isContextFollowUp) "Continuando no original: " else "No léxico Strong: "
-            val dictNote = dictHits.firstOrNull()?.let { " No Dicionário Teológico (${it.termPt}): ${trimExcerpt(it.summary, 140)}" }.orEmpty()
-            "$prefix${top.code} — ${top.lemma} (${top.transliteration}, ${top.language}) significa \"${top.shortDef}\".$dictNote"
-        }
+        val uniqueDictHits = dictHits.distinctBy { it.termPt }
+        val summary = OfflineNarrativeSynthesizer.synthesizeStrongNarrative(
+            strongCodes = strongCodes,
+            strongHits = strongHits,
+            dictHits = uniqueDictHits,
+            verseHits = verseHits,
+            personalNotes = personalNotes,
+            isContextFollowUp = isContextFollowUp
+        )
 
         val nextContext = AssistantConversationContext(
             activeRefs = verseHits.firstOrNull()?.let {
@@ -1728,15 +1779,19 @@ object OfflineBiblicalAssistantEngine {
         }
 
         // Topic / keyword search across personal notes and highlighted verses
-        val normTerms = keywords.map { BibleSearchNormalizer.normalizeForBibleSearch(it) }.filter { it.length >= 3 }
+        val normTerms = keywords.map { BibleSearchNormalizer.normalizeForBibleSearch(it) }
+            .filter { isAllowedKeywordTerm(it) }
         if (normTerms.isEmpty()) return emptyList()
 
         val scoredNotes = allNotes.mapNotNull { n ->
             val hay = BibleSearchNormalizer.normalizeForBibleSearch("${n.title} ${n.contentRich} ${n.tags} ${n.folder}")
             val titleNorm = BibleSearchNormalizer.normalizeForBibleSearch(n.title)
+            val hayWords = hay.split(' ').filter { it.isNotBlank() }.toSet()
+            val titleWords = titleNorm.split(' ').filter { it.isNotBlank() }.toSet()
             var score = 0
             for (t in normTerms) {
-                if (titleNorm.contains(t)) score += 3 else if (hay.contains(t)) score += 1
+                if (containsNormalizedTerm(titleNorm, titleWords, t)) score += 3
+                else if (containsNormalizedTerm(hay, hayWords, t)) score += 1
             }
             if (score > 0) score to n else null
         }.sortedByDescending { it.first }.take(limit)
@@ -1821,26 +1876,31 @@ object OfflineBiblicalAssistantEngine {
         terms: List<String>,
         limit: Int = 4
     ): List<TheologicalDictionaryEntry> {
-        val normTerms = terms.map { BibleSearchNormalizer.normalizeForBibleSearch(it) }.filter { it.length >= 3 }
+        val normTerms = terms.map { BibleSearchNormalizer.normalizeForBibleSearch(it) }
+            .filter { isAllowedKeywordTerm(it) }
         if (normTerms.isEmpty()) return emptyList()
 
         val exactMatches = TheologicalAndTskCatalog.dictionaryEntries
             .mapNotNull { d ->
                 val titleNorm = BibleSearchNormalizer.normalizeForBibleSearch(d.termPt)
+                val titleWords = titleNorm.split(' ').filter { it.isNotBlank() }.toSet()
                 val origNorm = BibleSearchNormalizer.normalizeForBibleSearch(
                     "${d.originalTerms} ${d.strongCodes.joinToString(" ")}"
                 )
+                val origWords = origNorm.split(' ').filter { it.isNotBlank() }.toSet()
                 val summaryNorm = BibleSearchNormalizer.normalizeForBibleSearch(d.summary)
+                val summaryWords = summaryNorm.split(' ').filter { it.isNotBlank() }.toSet()
                 val deepNorm = BibleSearchNormalizer.normalizeForBibleSearch(
                     "${d.biblicalTheology} ${d.homileticalApplication} ${d.keyPassages.joinToString(" ") { it.label }}"
                 )
+                val deepWords = deepNorm.split(' ').filter { it.isNotBlank() }.toSet()
                 var score = 0
                 for (t in normTerms) {
                     when {
-                        titleNorm.contains(t) -> score += 5
-                        origNorm.contains(t) -> score += 3
-                        summaryNorm.contains(t) -> score += 2
-                        deepNorm.contains(t) -> score += 1
+                        containsNormalizedTerm(titleNorm, titleWords, t) -> score += 5
+                        containsNormalizedTerm(origNorm, origWords, t) -> score += 3
+                        containsNormalizedTerm(summaryNorm, summaryWords, t) -> score += 2
+                        containsNormalizedTerm(deepNorm, deepWords, t) -> score += 1
                     }
                 }
                 if (score > 0) score to d else null
@@ -1975,18 +2035,21 @@ object OfflineBiblicalAssistantEngine {
         if (terms.isEmpty()) return emptyList()
         val all = runCatching { DevotionalCatalog.loadAll(context) }.getOrDefault(emptyList())
         if (all.isEmpty()) return emptyList()
-        val normTerms = terms.map { BibleSearchNormalizer.normalizeForBibleSearch(it) }.filter { it.length >= 3 }
+        val normTerms = terms.map { BibleSearchNormalizer.normalizeForBibleSearch(it) }
+            .filter { isAllowedKeywordTerm(it) }
         if (normTerms.isEmpty()) return emptyList()
 
         return all.mapNotNull { entry ->
             val hay = BibleSearchNormalizer.normalizeForBibleSearch(
                 "${entry.titlePt} ${entry.scriptureRefPt} ${entry.keyVerseQuotePt} ${entry.themeTags.joinToString(" ")} ${entry.paragraphsPt.firstOrNull().orEmpty()}"
             )
+            val hayWords = hay.split(' ').filter { it.isNotBlank() }.toSet()
             var score = 0
             val titleNorm = BibleSearchNormalizer.normalizeForBibleSearch(entry.titlePt)
+            val titleWords = titleNorm.split(' ').filter { it.isNotBlank() }.toSet()
             for (t in normTerms) {
-                if (titleNorm.contains(t)) score += 3
-                else if (hay.contains(t)) score += 1
+                if (containsNormalizedTerm(titleNorm, titleWords, t)) score += 3
+                else if (containsNormalizedTerm(hay, hayWords, t)) score += 1
             }
             if (score > 0) score to entry else null
         }
@@ -2006,6 +2069,14 @@ object OfflineBiblicalAssistantEngine {
             }
     }
 
+    private fun isAllowedKeywordTerm(norm: String): Boolean = norm.length >= 3 || norm == "fe"
+
+    private fun containsNormalizedTerm(
+        haystackNorm: String,
+        haystackWords: Set<String>,
+        termNorm: String
+    ): Boolean = if (termNorm.length < 3) termNorm in haystackWords else haystackNorm.contains(termNorm)
+
     internal fun extractKeywords(text: String): List<String> {
         return text
             .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
@@ -2013,7 +2084,7 @@ object OfflineBiblicalAssistantEngine {
             .map { it.trim().lowercase(Locale.ROOT) }
             .filter { kw ->
                 val norm = BibleSearchNormalizer.normalizeForBibleSearch(kw)
-                kw.length >= 3 && kw !in stopWords && norm !in stopWords
+                isAllowedKeywordTerm(norm) && kw !in stopWords && norm !in stopWords
             }
             .distinct()
     }
@@ -2148,13 +2219,17 @@ object OfflineBiblicalAssistantEngine {
         limit: Int = 2
     ): List<GospelHarmonyEvent> {
         val normQuestion = BibleSearchNormalizer.normalizeForBibleSearch(rawQuestion)
-        val normKeywords = keywords.map { BibleSearchNormalizer.normalizeForBibleSearch(it) }.filter { it.length >= 3 }
+        val normKeywords = keywords.map { BibleSearchNormalizer.normalizeForBibleSearch(it) }
+            .filter { isAllowedKeywordTerm(it) }
         if (normQuestion.isBlank() && normKeywords.isEmpty()) return emptyList()
 
         return BookPanoramaAndHarmonyCatalog.gospelHarmonyEvents.mapNotNull { ev ->
             val titleNorm = BibleSearchNormalizer.normalizeForBibleSearch(ev.title)
             val summaryNorm = BibleSearchNormalizer.normalizeForBibleSearch(ev.summaryPt)
             val periodNorm = BibleSearchNormalizer.normalizeForBibleSearch(ev.periodLabel)
+            val titleAllWords = titleNorm.split(' ').filter { it.isNotBlank() }.toSet()
+            val summaryWords = summaryNorm.split(' ').filter { it.isNotBlank() }.toSet()
+            val periodWords = periodNorm.split(' ').filter { it.isNotBlank() }.toSet()
             val titleWords = titleNorm.split(' ').filter { it.length >= 5 }
 
             var score = 0
@@ -2169,9 +2244,9 @@ object OfflineBiblicalAssistantEngine {
 
             for (kw in normKeywords) {
                 when {
-                    titleNorm.contains(kw) -> score += 6
-                    summaryNorm.contains(kw) -> score += 3
-                    periodNorm.contains(kw) -> score += 2
+                    containsNormalizedTerm(titleNorm, titleAllWords, kw) -> score += 6
+                    containsNormalizedTerm(summaryNorm, summaryWords, kw) -> score += 3
+                    containsNormalizedTerm(periodNorm, periodWords, kw) -> score += 2
                     kw.length >= 5 -> {
                         val maxDist = if (kw.length >= 8) 2 else 1
                         if (titleWords.any { OfflineReferenceDetector.boundedEditDistance(kw, it, maxDist) <= maxDist }) {
@@ -2193,7 +2268,8 @@ object OfflineBiblicalAssistantEngine {
         limit: Int = 4
     ): List<AssistantStrongHit> {
         if (entries.isEmpty()) return emptyList()
-        val normQueries = queryTerms.map { BibleSearchNormalizer.normalizeForBibleSearch(it) }.filter { it.length >= 3 }
+        val normQueries = queryTerms.map { BibleSearchNormalizer.normalizeForBibleSearch(it) }
+            .filter { isAllowedKeywordTerm(it) }
         val normPreferred = preferredDictCodes.map { it.uppercase(Locale.ROOT) }.toSet()
 
         return entries
@@ -2210,15 +2286,17 @@ object OfflineBiblicalAssistantEngine {
                 val shortNorm = BibleSearchNormalizer.normalizeForBibleSearch(entry.shortDef)
                 val translitNorm = BibleSearchNormalizer.normalizeForBibleSearch(entry.transliteration)
                 val usageNorm = BibleSearchNormalizer.normalizeForBibleSearch("${entry.usageSummary} ${entry.semanticDomain}")
+                val usageWords = usageNorm.split(' ').filter { it.isNotBlank() }.toSet()
                 val deepNorm = BibleSearchNormalizer.normalizeForBibleSearch("${entry.detailedDef} ${entry.bdbThayerDef}")
+                val deepWords = deepNorm.split(' ').filter { it.isNotBlank() }.toSet()
 
                 for (q in normQueries) {
                     when {
                         q in shortWords -> score += 35
                         translitNorm == q -> score += 28
-                        shortNorm.contains(q) -> score += 20
-                        usageNorm.contains(q) -> score += 10
-                        deepNorm.contains(q) -> score += 4
+                        containsNormalizedTerm(shortNorm, shortWords, q) -> score += 20
+                        containsNormalizedTerm(usageNorm, usageWords, q) -> score += 10
+                        containsNormalizedTerm(deepNorm, deepWords, q) -> score += 4
                     }
                 }
                 score to entry
@@ -2340,12 +2418,14 @@ object OfflineBiblicalAssistantEngine {
     ): List<AssistantVerseHit> {
         if (candidates.isEmpty()) return emptyList()
 
-        val normCore = coreKeywords.map { BibleSearchNormalizer.normalizeForBibleSearch(it) }.filter { it.length >= 3 }.distinct()
+        val normCore = coreKeywords.map { BibleSearchNormalizer.normalizeForBibleSearch(it) }
+            .filter { isAllowedKeywordTerm(it) }
+            .distinct()
         val inflectionsByCore = normCore.associateWith { kw ->
             listOf(kw) + generatePortugueseInflections(kw)
         }
         val normExpanded = expandedTerms.map { BibleSearchNormalizer.normalizeForBibleSearch(it) }
-            .filter { it.length >= 3 && it !in normCore }
+            .filter { isAllowedKeywordTerm(it) && it !in normCore }
             .distinct()
         val normExactPhrases = exactPhrases
             .map { BibleSearchNormalizer.normalizeForBibleSearch(it) }
