@@ -14,6 +14,7 @@ import com.example.domain.LuminaPairStatus
 import com.example.domain.LuminaProjectSlidePayload
 import com.example.domain.LuminaProjectVersePayload
 import com.example.domain.OutlinePdfExporter
+import com.example.domain.OutlinePdfStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -314,5 +315,58 @@ class LuminaBridgeAndPdfUnitTest {
         val booksById = EmetSeedCatalog.books.associateBy { it.id }
         assertEquals("João 3:16", OutlinePdfExporter.formatRefCode("43:3:16:KJF", booksById))
         assertEquals("Salmos 23:1-6", OutlinePdfExporter.cleanBaseReference("Sl 23:1-6", booksById))
+    }
+
+    @Test
+    fun dailyMessagePdf_formatsHeaderFiltersStageNotesAndSuggestsFileName() {
+        assertEquals(
+            "paz_em_meio_a_tempestade_diario.pdf",
+            OutlinePdfExporter.suggestPdfFileName("Paz em Meio à Tempestade", OutlinePdfStyle.DAILY_MESSAGE)
+        )
+        assertEquals(
+            "mensagem_diaria_diario.pdf",
+            OutlinePdfExporter.suggestPdfFileName("   ", OutlinePdfStyle.DAILY_MESSAGE)
+        )
+        assertEquals(
+            "paz_em_meio_a_tempestade.pdf",
+            OutlinePdfExporter.suggestPdfFileName("Paz em Meio à Tempestade", OutlinePdfStyle.SERMON)
+        )
+
+        val booksById = EmetSeedCatalog.books.associateBy { it.id }
+        val sample = OutlineWithTopics(
+            outline = SermonOutline(
+                id = 1L,
+                title = "Descanso em Deus",
+                subtitle = "Culto de Quarta",
+                category = "Expositivo",
+                baseReference = "Sl 23:1-3",
+                targetDurationMinutes = 40,
+                updatedAt = 1_767_268_800_000L // 2026-01-01 UTC
+            ),
+            topics = listOf(
+                OutlineTopic(
+                    id = 1L,
+                    outlineId = 1L,
+                    orderIndex = 0,
+                    title = "O cuidado do Pastor",
+                    bodyRich = "Ele nos conduz com mansidão.\n[Palco] Falar com voz suave\n\n\nNotas do Pregador: Pausa\n> \"O Senhor é o meu pastor.\""
+                )
+            )
+        )
+
+        val header = OutlinePdfExporter.buildDailyMessageHeader(sample, booksById)
+        assertEquals("Descanso em Deus", header.title)
+        assertEquals("Salmos 23:1-3", header.baseReference)
+        assertTrue(header.dateLabel.contains("de"))
+
+        val filtered = OutlinePdfExporter.filterDailyBodyLines(sample.topics.first().bodyRich)
+        assertEquals(
+            listOf(
+                "Ele nos conduz com mansidão.",
+                "",
+                "> \"O Senhor é o meu pastor.\""
+            ),
+            filtered
+        )
     }
 }

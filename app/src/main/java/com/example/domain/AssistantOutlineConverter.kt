@@ -1,11 +1,25 @@
 package com.example.domain
 
 import com.example.data.local.EmetSeedCatalog
+import com.example.data.model.OutlineTopic
 import com.example.data.model.OutlineVerseTrayItem
+import com.example.data.model.OutlineWithTopics
+import com.example.data.model.SermonOutline
 import com.example.ui.viewmodel.OutlineEditorDraftState
 import com.example.ui.viewmodel.OutlineInsertTarget
 import com.example.ui.viewmodel.OutlineTopicDraft
 import java.util.Locale
+
+data class AssistantNoteDraft(
+    val title: String,
+    val folder: String,
+    val tags: String,
+    val bookId: Int,
+    val chapter: Int,
+    val verse: Int,
+    val referenceLabel: String,
+    val contentRich: String
+)
 
 /**
  * Converte uma resposta real do Assistente Bíblico Offline em um [OutlineEditorDraftState]
@@ -352,6 +366,165 @@ object AssistantOutlineConverter {
             topics = topics,
             trayItems = trayItems,
             insertTarget = OutlineInsertTarget.TOPIC(0)
+        )
+    }
+
+    fun buildNoteDraftFromAnswer(
+        question: String,
+        answer: AssistantAnswerPayload,
+        fallbackBookId: Int = 1,
+        fallbackChapter: Int = 1,
+        fallbackVerse: Int = 1
+    ): AssistantNoteDraft {
+        val anchorVerse = answer.verses.firstOrNull()
+        val activeRef = answer.updatedContext.activeRefs.firstOrNull()
+        val bookId = when {
+            anchorVerse != null && anchorVerse.bookId > 0 -> anchorVerse.bookId
+            answer.comparisonBookId > 0 -> answer.comparisonBookId
+            activeRef != null && activeRef.bookId > 0 -> activeRef.bookId
+            else -> fallbackBookId.coerceAtLeast(1)
+        }
+        val chapter = when {
+            anchorVerse != null && anchorVerse.chapter > 0 -> anchorVerse.chapter
+            answer.comparisonChapter > 0 -> answer.comparisonChapter
+            activeRef != null && activeRef.chapter > 0 -> activeRef.chapter
+            else -> fallbackChapter.coerceAtLeast(1)
+        }
+        val verse = when {
+            anchorVerse != null && anchorVerse.verse > 0 -> anchorVerse.verse
+            answer.comparisonVerse > 0 -> answer.comparisonVerse
+            activeRef?.startVerse != null && activeRef.startVerse > 0 -> activeRef.startVerse
+            else -> fallbackVerse.coerceAtLeast(1)
+        }
+        val refLabel = when {
+            anchorVerse != null -> anchorVerse.referenceLabel
+            answer.comparisonReferenceLabel.isNotBlank() -> answer.comparisonReferenceLabel
+            activeRef != null -> activeRef.label
+            else -> "Livro $bookId $chapter:$verse"
+        }
+
+        val cleanQuestion = question.trim().removePrefix("?").removeSuffix("?").trim()
+        val title = when {
+            answer.dictionaryEntries.isNotEmpty() && anchorVerse == null ->
+                "Estudo: ${answer.dictionaryEntries.first().termPt.substringBefore("(").trim()}"
+            cleanQuestion.isNotBlank() && cleanQuestion.length <= 64 ->
+                cleanQuestion.replaceFirstChar {
+                    if (it.isLowerCase()) it.titlecase(Locale("pt", "BR")) else it.toString()
+                }
+            anchorVerse != null -> "Estudo em ${anchorVerse.referenceLabel}"
+            answer.strongEntries.isNotEmpty() -> "Léxico ${answer.strongEntries.first().code}"
+            else -> "Estudo Bíblico Offline"
+        }.take(80)
+
+        val modeTag = when (answer.studyMode) {
+            AssistantStudyMode.BALANCED -> ""
+            AssistantStudyMode.EXEGESIS -> "Exegese"
+            AssistantStudyMode.DEVOTIONAL -> "Devocional"
+            AssistantStudyMode.SERMON -> "Sermão"
+            AssistantStudyMode.DOCTRINE -> "Doutrina"
+            AssistantStudyMode.PANORAMA -> "Panorama"
+        }
+        val tags = listOfNotNull(
+            "Assistente",
+            modeTag.takeIf { it.isNotBlank() },
+            if (answer.isDeepAnalysis) "Aprofundado" else null
+        ).distinct().joinToString(", ")
+
+        val contentRich = buildString {
+            if (question.isNotBlank()) {
+                appendLine("**Pergunta:** ${question.trim()}")
+            }
+            appendLine("**Foco:** ${answer.studyMode.labelPt}${if (answer.isDeepAnalysis) " (Análise aprofundada)" else ""}")
+            appendLine()
+            appendLine(answer.summary)
+
+            if (answer.verses.isNotEmpty()) {
+                appendLine()
+                appendLine("### Versículos")
+                answer.verses.take(8).forEach { v ->
+                    appendLine("- **${v.referenceLabel} (${v.translationShortName}):** \"${v.text}\"")
+                }
+            }
+            if (answer.strongEntries.isNotEmpty()) {
+                appendLine()
+                appendLine("### Original (Strong)")
+                answer.strongEntries.take(6).forEach { s ->
+                    appendLine("- **${s.code} — ${s.lemma}** (*${s.transliteration}*, ${s.language}): ${s.shortDef}")
+                }
+            }
+            if (answer.commentaries.isNotEmpty()) {
+                appendLine()
+                appendLine("### Comentários")
+                answer.commentaries.take(5).forEach { c ->
+                    appendLine("- **${c.source} (${c.referenceLabel}):** ${c.excerpt}")
+                }
+            }
+            if (answer.crossReferences.isNotEmpty()) {
+                appendLine()
+                appendLine("### Referências Cruzadas (TSK)")
+                answer.crossReferences.take(5).forEach { xr ->
+                    appendLine("- **${xr.referenceLabel}:** \"${xr.text}\"")
+                }
+            }
+        }.trim()
+
+        return AssistantNoteDraft(
+            title = title,
+            folder = "Estudos do Assistente",
+            tags = tags,
+            bookId = bookId,
+            chapter = chapter,
+            verse = verse,
+            referenceLabel = refLabel,
+            contentRich = contentRich
+        )
+    }
+
+    fun buildPrintableOutline(
+        question: String,
+        answer: AssistantAnswerPayload,
+        primaryTranslationId: String,
+        primaryTranslationShortName: String,
+        now: Long = System.currentTimeMillis()
+    ): OutlineWithTopics {
+        val draft = buildOutlineDraft(
+            question = question,
+            answer = answer,
+            primaryTranslationId = primaryTranslationId,
+            primaryTranslationShortName = primaryTranslationShortName,
+            now = now
+        )
+        val depthSuffix = if (answer.isDeepAnalysis) " · Aprofundado" else ""
+        val subtitle = "${answer.studyMode.labelPt}$depthSuffix · Assistente Offline Emet"
+        val outline = SermonOutline(
+            id = 0L,
+            title = draft.title,
+            subtitle = subtitle,
+            category = draft.category,
+            baseReference = draft.baseReference,
+            targetDurationMinutes = draft.targetDurationText.toIntOrNull() ?: 35,
+            introductionRich = draft.introductionRich,
+            conclusionRich = draft.conclusionRich,
+            defaultTranslationId = draft.defaultTranslationId,
+            createdAt = now,
+            updatedAt = now
+        )
+        val topics = draft.topics.mapIndexed { idx, t ->
+            OutlineTopic(
+                id = 0L,
+                outlineId = 0L,
+                orderIndex = idx,
+                title = t.title,
+                bodyRich = t.bodyRich,
+                linkedReferences = t.linkedReferences,
+                strongRefs = t.strongRefs
+            )
+        }
+        return OutlineWithTopics(
+            outline = outline,
+            topics = topics,
+            trayItems = draft.trayItems,
+            deliveryLogs = emptyList()
         )
     }
 

@@ -27,7 +27,7 @@ object OfflinePortugueseProofreader {
     private val missingSpaceAfterPunctRegex = Regex("""([,;:!?])([A-Za-zÀ-ÿ])""")
     private val missingSpaceAfterPeriodRegex = Regex("""([a-zà-ÿ]{2,})\.([A-ZÀ-Ý][a-zà-ÿ])""")
     private val sentenceStartLowerRegex = Regex("""([.!?][ \t]+)([a-zà-ÿ])""")
-    private val wordRegex = Regex("""\b[\p{L}]+\b""")
+    private val wordRegex = Regex("""(?<![\p{L}\d])\p{L}+(?![\p{L}\d])""")
 
     private val safeAbbreviations = setOf(
         "p.ex", "ex", "cf", "v", "vv", "cap", "caps", "sr", "sra", "dr", "dra",

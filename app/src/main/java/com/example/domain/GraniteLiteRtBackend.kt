@@ -1,5 +1,6 @@
 package com.example.domain
 
+import android.content.Context
 import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
 import java.io.BufferedInputStream
@@ -11,6 +12,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.MappedByteBuffer
 import java.nio.channels.FileChannel
 
 /**
@@ -40,7 +42,29 @@ internal class GraniteLiteRtBackend private constructor(
         val outputBuffer: ByteBuffer
     )
 
+    internal class LruEmbeddingCache(private val maxEntries: Int = 128) {
+        private val lock = Any()
+        private val map = object : LinkedHashMap<String, FloatArray>(maxEntries, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, FloatArray>?): Boolean {
+                return size > maxEntries
+            }
+        }
+
+        fun get(key: String): FloatArray? = synchronized(lock) {
+            map[key]?.copyOf()
+        }
+
+        fun put(key: String, vector: FloatArray) = synchronized(lock) {
+            map[key] = vector.copyOf()
+        }
+
+        fun size(): Int = synchronized(lock) { map.size }
+
+        fun clear() = synchronized(lock) { map.clear() }
+    }
+
     private val lock = Any()
+    private val embeddingCache = LruEmbeddingCache(maxEntries = 160)
     private val maxSupportedSeqLen: Int = buckets.last().seqLen
 
     fun encodeQuery(text: String): FloatArray = encodeText(text)
@@ -48,6 +72,11 @@ internal class GraniteLiteRtBackend private constructor(
     fun encodePassage(text: String): FloatArray = encodeText(text)
 
     private fun encodeText(text: String): FloatArray {
+        val cacheKey = text.trim()
+        if (cacheKey.isNotEmpty()) {
+            embeddingCache.get(cacheKey)?.let { return it }
+        }
+
         val rawSeq = tokenizer.encode(text, maxLength = maxSupportedSeqLen)
         val bucket = selectBucket(buckets, rawSeq.activeTokenCount)
         val out = FloatArray(embeddingDim)
@@ -90,10 +119,14 @@ internal class GraniteLiteRtBackend private constructor(
         }
 
         PtBrSubwordVectorizer.l2NormalizeInPlace(out)
+        if (cacheKey.isNotEmpty()) {
+            embeddingCache.put(cacheKey, out)
+        }
         return out
     }
 
     fun close() {
+        embeddingCache.clear()
         synchronized(lock) {
             runCatching { interpreter.close() }
         }
@@ -125,16 +158,36 @@ internal class GraniteLiteRtBackend private constructor(
             return buckets.last()
         }
 
-        fun open(files: GraniteModelFiles): GraniteLiteRtBackend? {
+        fun open(context: Context, source: GraniteModelSource): GraniteLiteRtBackend? {
             return runCatching {
-                val tokenizer = HuggingFaceBpeTokenizer.loadFromBinaryCache(files.tokenizerCacheFile)
-                    ?: HuggingFaceBpeTokenizer.loadFromJsonFile(files.tokenizerFile).also { parsed ->
-                        parsed.saveBinaryCache(files.tokenizerCacheFile)
-                    }
+                val appContext = context.applicationContext
+                val tokenizer: HuggingFaceBpeTokenizer
+                val mappedModel: MappedByteBuffer
 
-                val mappedModel = FileInputStream(files.modelFile).use { fis ->
-                    fis.channel.map(FileChannel.MapMode.READ_ONLY, 0L, files.modelFile.length())
+                when (source) {
+                    is GraniteModelSource.LocalFiles -> {
+                        tokenizer = HuggingFaceBpeTokenizer.loadFromBinaryCache(source.tokenizerCacheFile)
+                            ?: HuggingFaceBpeTokenizer.loadFromJsonFile(source.tokenizerFile).also { parsed ->
+                                parsed.saveBinaryCache(source.tokenizerCacheFile)
+                            }
+                        mappedModel = mapLocalFile(source.modelFile)
+                    }
+                    is GraniteModelSource.BundledAssetPack -> {
+                        source.extractedDir.mkdirs()
+                        tokenizer = HuggingFaceBpeTokenizer.loadFromBinaryCache(source.tokenizerCacheFile)
+                            ?: appContext.assets.open(source.tokenizerAssetPath).use { stream ->
+                                HuggingFaceBpeTokenizer.loadFromJsonStream(stream)
+                            }.also { parsed ->
+                                parsed.saveBinaryCache(source.tokenizerCacheFile)
+                            }
+                        mappedModel = mapAssetWithExtractFallback(
+                            context = appContext,
+                            assetPath = source.modelAssetPath,
+                            extractedFile = File(source.extractedDir, GraniteModelManager.MODEL_FILE_NAME)
+                        )
+                    }
                 }
+
                 val opts = Interpreter.Options().apply {
                     val cores = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
                     setNumThreads(cores)
@@ -226,6 +279,47 @@ internal class GraniteLiteRtBackend private constructor(
                     embeddingDim = resolvedDim
                 )
             }.getOrNull()
+        }
+
+        private fun mapLocalFile(file: File): MappedByteBuffer =
+            FileInputStream(file).use { fis ->
+                fis.channel.map(FileChannel.MapMode.READ_ONLY, 0L, file.length())
+            }
+
+        private fun mapAssetWithExtractFallback(
+            context: Context,
+            assetPath: String,
+            extractedFile: File
+        ): MappedByteBuffer {
+            if (extractedFile.isFile && extractedFile.length() >= 200_000_000L) {
+                return mapLocalFile(extractedFile)
+            }
+            return runCatching {
+                context.assets.openFd(assetPath).use { afd ->
+                    FileInputStream(afd.fileDescriptor).channel.map(
+                        FileChannel.MapMode.READ_ONLY,
+                        afd.startOffset,
+                        afd.declaredLength
+                    )
+                }
+            }.getOrElse {
+                extractedFile.parentFile?.mkdirs()
+                val tmp = File(extractedFile.parentFile, "${extractedFile.name}.tmp")
+                context.assets.open(assetPath).use { input ->
+                    FileOutputStream(tmp).use { output ->
+                        val buffer = ByteArray(128 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                        }
+                    }
+                }
+                if (extractedFile.exists()) extractedFile.delete()
+                if (!tmp.renameTo(extractedFile)) tmp.copyTo(extractedFile, overwrite = true)
+                tmp.delete()
+                mapLocalFile(extractedFile)
+            }
         }
 
         private fun allocateTokenBuffer(seqLen: Int, type: DataType): ByteBuffer {

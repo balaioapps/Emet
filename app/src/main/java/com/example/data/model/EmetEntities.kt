@@ -418,3 +418,65 @@ data class VerseVersionComparison(
 
 fun makeVerseKey(bookId: Int, chapter: Int, verse: Int): String = "$bookId:$chapter:$verse"
 
+data class StudyResetSelection(
+    val resetBibleProgress: Boolean = true,
+    val resetReadingPlans: Boolean = true,
+    val resetDevotionalProgress: Boolean = true,
+    val resetHistoryAndRecents: Boolean = false,
+    val resetNotesAndHighlights: Boolean = false,
+    val resetOutlinesAndSchedule: Boolean = false,
+    val resetFavoritesAndPreferences: Boolean = false
+) {
+    val hasAnySelection: Boolean
+        get() = resetBibleProgress ||
+            resetReadingPlans ||
+            resetDevotionalProgress ||
+            resetHistoryAndRecents ||
+            resetNotesAndHighlights ||
+            resetOutlinesAndSchedule ||
+            resetFavoritesAndPreferences
+
+    val isAllSelected: Boolean
+        get() = resetBibleProgress &&
+            resetReadingPlans &&
+            resetDevotionalProgress &&
+            resetHistoryAndRecents &&
+            resetNotesAndHighlights &&
+            resetOutlinesAndSchedule &&
+            resetFavoritesAndPreferences
+
+    val hasDestructiveStudyContent: Boolean
+        get() = resetNotesAndHighlights || resetOutlinesAndSchedule || resetFavoritesAndPreferences
+
+    fun selectedAreaLabels(): List<String> = buildList {
+        if (resetBibleProgress) add("progresso bíblico")
+        if (resetReadingPlans) add("planos de leitura")
+        if (resetDevotionalProgress) add("devocional")
+        if (resetHistoryAndRecents) add("histórico")
+        if (resetNotesAndHighlights) add("notas, destaques e favoritos")
+        if (resetOutlinesAndSchedule) add("esboços, séries e agenda")
+        if (resetFavoritesAndPreferences) add("preferências e Strongs favoritos")
+    }
+
+    companion object {
+        fun progressOnly() = StudyResetSelection(
+            resetBibleProgress = true,
+            resetReadingPlans = true,
+            resetDevotionalProgress = true,
+            resetHistoryAndRecents = false,
+            resetNotesAndHighlights = false,
+            resetOutlinesAndSchedule = false,
+            resetFavoritesAndPreferences = false
+        )
+
+        fun all() = StudyResetSelection(
+            resetBibleProgress = true,
+            resetReadingPlans = true,
+            resetDevotionalProgress = true,
+            resetHistoryAndRecents = true,
+            resetNotesAndHighlights = true,
+            resetOutlinesAndSchedule = true,
+            resetFavoritesAndPreferences = true
+        )
+    }
+}

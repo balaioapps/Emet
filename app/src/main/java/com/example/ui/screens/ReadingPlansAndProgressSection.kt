@@ -81,6 +81,7 @@ import com.example.data.model.ChapterReadProgress
 import com.example.data.model.EmetAppTheme
 import com.example.data.model.HighlightTheme
 import com.example.data.model.ReadingPlanDay
+import com.example.data.model.StudyResetSelection
 import com.example.data.model.VerseBookmark
 import com.example.data.model.VerseHighlight
 import com.example.data.model.VerseNote
@@ -192,6 +193,7 @@ fun LazyListScope.readingPlansAndProgressItems(
     onOpenPlanDay: (ReadingPlanDay) -> Unit,
     onTogglePlanDay: (ReadingPlanDay, Boolean) -> Unit,
     onRequestResetPlan: () -> Unit,
+    onOpenResetCenter: (StudyResetSelection) -> Unit = {},
     onJumpToBook: (Int, Int) -> Unit,
     dayFilter: String,
     onChangeDayFilter: (String) -> Unit,
@@ -404,6 +406,28 @@ fun LazyListScope.readingPlansAndProgressItems(
                                 .clip(RoundedCornerShape(50))
                         )
                     }
+                }
+
+                OutlinedButton(
+                    onClick = { onOpenResetCenter(StudyResetSelection.progressOnly()) },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("progress_hero_reset_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RestartAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Reiniciar progresso (Bíblia, planos, devocional)...",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -1514,20 +1538,46 @@ fun LazyListScope.bookmarksTabItems(
 fun ResetReadingPlanConfirmDialog(
     planTitle: String,
     onConfirm: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenAdvancedReset: (() -> Unit)? = null
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("Reiniciar plano?") },
         text = {
-            Text("Os dias marcados como concluídos em \"$planTitle\" voltarão ao início. Seu progresso geral de capítulos lidos na Bíblia será mantido.")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Os dias marcados como concluídos em \"$planTitle\" voltarão ao início. Seu progresso geral de capítulos lidos na Bíblia será mantido.")
+                if (onOpenAdvancedReset != null) {
+                    TextButton(
+                        onClick = onOpenAdvancedReset,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("reset_plan_advanced_options_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RestartAlt,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Reiniciar Bíblia, todos os planos, devocional ou tudo...")
+                    }
+                }
+            }
         },
         confirmButton = {
-            Button(onClick = onConfirm) { Text("Reiniciar") }
+            Button(
+                onClick = onConfirm,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) { Text("Reiniciar plano") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancelar") }
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) { Text("Cancelar") }
         }
     )
 }

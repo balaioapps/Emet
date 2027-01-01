@@ -46,8 +46,10 @@ import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -105,6 +107,8 @@ import com.example.domain.CollaborativeStudyCodec
 import com.example.domain.CollaborativeStudyPackage
 import com.example.domain.DailyReadingReminderScheduler
 import com.example.domain.DeviceCalendarBridge
+import com.example.domain.OutlinePdfExporter
+import com.example.domain.OutlinePdfStyle
 import com.example.domain.StudyExportScope
 import com.example.domain.VerseImageContentMode
 import com.example.domain.VerseImageOutputFormat
@@ -112,6 +116,7 @@ import com.example.domain.VerseShareFormatter
 import com.example.ui.components.AudioSettingsBottomSheet
 import com.example.ui.components.CampaignBuildResult
 import com.example.ui.components.LuminaConnectDialog
+import com.example.ui.components.StudyResetSummaryCounts
 import com.example.ui.components.VerseImageStudioSheet
 import com.example.ui.screens.BibleReaderScreen
 import com.example.ui.screens.ChapterComparatorModal
@@ -208,6 +213,8 @@ fun EmetApp(
     var theologicalStudioSeed by remember { mutableStateOf<EmetViewModel.TheologicalStudioSeed?>(null) }
     var dailyVerseStudioSeed by remember { mutableStateOf<EmetViewModel.DailyVerseStudioSeed?>(null) }
     var pendingPdfExportOutline by remember { mutableStateOf<OutlineWithTopics?>(null) }
+    var pendingPdfExportStyle by remember { mutableStateOf(OutlinePdfStyle.SERMON) }
+    var pendingPdfStyleRequest by remember { mutableStateOf<Pair<OutlineWithTopics, Boolean>?>(null) }
     var pendingPdfExportSeries by remember { mutableStateOf<Pair<SermonSeries, List<OutlineWithTopics>>?>(null) }
     var pendingNotebookPdfScope by remember { mutableStateOf<NotebookExportScope?>(null) }
     var pendingStudyPackageExport by remember { mutableStateOf<CollaborativeStudyPackage?>(null) }
@@ -224,6 +231,7 @@ fun EmetApp(
     // this handler pops the navigation tab stack or requires a double-back press before closing the app.
     BackHandler(enabled = readerState.isReady) {
         when {
+            pendingPdfStyleRequest != null -> pendingPdfStyleRequest = null
             isLuminaDialogOpen -> viewModel.dismissLuminaConnectDialog()
             showEditUserNameDialog -> showEditUserNameDialog = false
             shouldAskInitialName -> dismissedNamePromptThisSession = true
@@ -283,14 +291,16 @@ fun EmetApp(
         }
     }
 
-    // SAF Launcher for Exporting Sermon Outline as PDF
+    // SAF Launcher for Exporting Sermon Outline / Daily Message as PDF
     val createOutlinePdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf")
     ) { uri ->
         val target = pendingPdfExportOutline
+        val targetStyle = pendingPdfExportStyle
         pendingPdfExportOutline = null
+        pendingPdfExportStyle = OutlinePdfStyle.SERMON
         if (uri != null && target != null) {
-            viewModel.exportOutlinePdfToUri(uri, target)
+            viewModel.exportOutlinePdfToUri(uri, target, targetStyle)
         }
     }
 
@@ -341,26 +351,35 @@ fun EmetApp(
         }
     }
 
-    fun triggerSaveOutlinePdf(outline: OutlineWithTopics) {
+    fun performSaveOutlinePdf(outline: OutlineWithTopics, style: OutlinePdfStyle) {
         pendingPdfExportOutline = outline
-        val safeName = outline.outline.title
-            .lowercase(Locale.ROOT)
-            .replace(Regex("[^a-z0-9]+"), "_")
-            .trim('_')
-            .ifBlank { "esboco_emet" }
-        createOutlinePdfLauncher.launch("${safeName}.pdf")
+        pendingPdfExportStyle = style
+        createOutlinePdfLauncher.launch(OutlinePdfExporter.suggestPdfFileName(outline.outline.title, style))
     }
 
-    fun triggerShareOutlinePdf(outline: OutlineWithTopics) {
-        viewModel.createShareablePdf(outline) { fileUri ->
+    fun performShareOutlinePdf(outline: OutlineWithTopics, style: OutlinePdfStyle) {
+        viewModel.createShareablePdf(outline, style) { fileUri ->
             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "application/pdf"
                 putExtra(Intent.EXTRA_STREAM, fileUri)
                 putExtra(Intent.EXTRA_SUBJECT, outline.outline.title)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(Intent.createChooser(shareIntent, "Compartilhar Esboço em PDF"))
+            val chooserTitle = if (style == OutlinePdfStyle.DAILY_MESSAGE) {
+                "Compartilhar Mensagem Diária (PDF)"
+            } else {
+                "Compartilhar Esboço em PDF"
+            }
+            context.startActivity(Intent.createChooser(shareIntent, chooserTitle))
         }
+    }
+
+    fun triggerSaveOutlinePdf(outline: OutlineWithTopics) {
+        pendingPdfStyleRequest = outline to false
+    }
+
+    fun triggerShareOutlinePdf(outline: OutlineWithTopics) {
+        pendingPdfStyleRequest = outline to true
     }
 
     fun triggerSaveSeriesPdf(series: SermonSeries, outlines: List<OutlineWithTopics>) {
@@ -637,7 +656,9 @@ fun EmetApp(
                                     LexiconRouteSlot(
                                         viewModel = viewModel,
                                         readerState = readerState,
-                                        onSetTheologicalSeed = { theologicalStudioSeed = it }
+                                        onSetTheologicalSeed = { theologicalStudioSeed = it },
+                                        onTriggerSaveOutlinePdf = ::triggerSaveOutlinePdf,
+                                        onTriggerShareOutlinePdf = ::triggerShareOutlinePdf
                                     )
                                 }
                                 activeTab == EmetNavTab.OUTLINES -> {
@@ -801,6 +822,21 @@ fun EmetApp(
                                     onRetryPairing = viewModel::retryLuminaPairing,
                                     onCancelPairing = viewModel::cancelLuminaPairing,
                                     onUpdateDeviceName = viewModel::updateLuminaDeviceName
+                                )
+                            }
+
+                            pendingPdfStyleRequest?.let { (targetOutline, isShare) ->
+                                PdfStyleChooserDialog(
+                                    isShareAction = isShare,
+                                    onDismiss = { pendingPdfStyleRequest = null },
+                                    onSelectStyle = { chosenStyle ->
+                                        pendingPdfStyleRequest = null
+                                        if (isShare) {
+                                            performShareOutlinePdf(targetOutline, chosenStyle)
+                                        } else {
+                                            performSaveOutlinePdf(targetOutline, chosenStyle)
+                                        }
+                                    }
                                 )
                             }
 
@@ -1158,7 +1194,8 @@ private fun DevotionalReaderOverlaySlot(
         },
         onSendToOutlinesTab = { entry, outline ->
             viewModel.sendDevotionalToOutlinesTab(entry, outline)
-        }
+        },
+        onResetDevotionalProgress = viewModel::resetDevotionalProgress
     )
 }
 
@@ -1367,7 +1404,9 @@ private fun ReaderRouteSlot(
 private fun LexiconRouteSlot(
     viewModel: EmetViewModel,
     readerState: ReaderUiState,
-    onSetTheologicalSeed: (EmetViewModel.TheologicalStudioSeed) -> Unit
+    onSetTheologicalSeed: (EmetViewModel.TheologicalStudioSeed) -> Unit,
+    onTriggerSaveOutlinePdf: (OutlineWithTopics) -> Unit = {},
+    onTriggerShareOutlinePdf: (OutlineWithTopics) -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val lexiconState by viewModel.lexiconState.collectAsStateWithLifecycle()
@@ -1379,8 +1418,6 @@ private fun LexiconRouteSlot(
     val assistantModelStatus by viewModel.assistantModelStatus.collectAsStateWithLifecycle()
     val graniteModelState by viewModel.graniteModelState.collectAsStateWithLifecycle()
     val graniteIndexProgress by viewModel.graniteIndexProgress.collectAsStateWithLifecycle()
-    val e5ModelState by viewModel.e5ModelState.collectAsStateWithLifecycle()
-    val e5IndexProgress by viewModel.e5IndexProgress.collectAsStateWithLifecycle()
 
     val activeTransName = readerState.translations
         .firstOrNull { it.id == readerState.preferences.primaryTranslationId }
@@ -1448,16 +1485,26 @@ private fun LexiconRouteSlot(
         assistantModelStatus = assistantModelStatus,
         graniteModelState = graniteModelState,
         graniteIndexProgress = graniteIndexProgress,
-        e5ModelState = e5ModelState,
-        e5IndexProgress = e5IndexProgress,
-        onDownloadGraniteModel = viewModel::downloadGraniteNeuralModel,
+        onDownloadGraniteModel = { allowMetered -> viewModel.downloadGraniteNeuralModel(allowMetered) },
+        onPauseGraniteDownload = viewModel::pauseGraniteDownload,
+        onDismissGraniteMeteredWarning = viewModel::dismissGraniteMeteredWarning,
+        onDiscardGranitePartialDownload = viewModel::discardGranitePartialDownload,
         onUninstallGraniteModel = viewModel::uninstallGraniteNeuralModel,
-        onDownloadE5Model = viewModel::downloadE5NeuralModel,
-        onUninstallE5Model = viewModel::uninstallE5NeuralModel,
         onAskAssistant = viewModel::askOfflineAssistant,
         onClearAssistant = viewModel::clearOfflineAssistant,
         onClearAssistantContext = viewModel::clearAssistantContext,
         onConvertAssistantToOutline = viewModel::convertAssistantAnswerToOutline,
+        onBuildAssistantNoteDraft = viewModel::buildAssistantNoteDraft,
+        onSaveAssistantAsNote = viewModel::saveAssistantAnswerAsNote,
+        onSaveAssistantPdf = { q, ans ->
+            onTriggerSaveOutlinePdf(viewModel.buildPrintableOutlineFromAssistant(q, ans))
+        },
+        onShareAssistantPdf = { q, ans ->
+            onTriggerShareOutlinePdf(viewModel.buildPrintableOutlineFromAssistant(q, ans))
+        },
+        onCompareVerseFromAssistant = { bookId, chapter ->
+            viewModel.openChapterComparator(bookId, chapter)
+        },
         onAssistantCopied = { msg -> viewModel.showMessage(msg) }
     )
 }
@@ -1638,6 +1685,36 @@ private fun NotebookRouteSlot(
     val ttsState by viewModel.ttsState.collectAsStateWithLifecycle()
     val voiceDownloadState by viewModel.voiceDownloadState.collectAsStateWithLifecycle()
     val luminaState by viewModel.luminaState.collectAsStateWithLifecycle()
+    val allSeries by viewModel.allSeries.collectAsStateWithLifecycle()
+    val preachingSchedule by viewModel.preachingSchedule.collectAsStateWithLifecycle()
+    val passageHistory by viewModel.passageHistory.collectAsStateWithLifecycle()
+    val devotionalState by viewModel.devotionalState.collectAsStateWithLifecycle()
+
+    val resetCounts = remember(
+        completedChapters.size,
+        readingPlanDays,
+        devotionalState.totalReadCount,
+        passageHistory.size,
+        allNotes.size,
+        allHighlights.size,
+        allBookmarks.size,
+        allOutlines.size,
+        allSeries.size,
+        preachingSchedule.size
+    ) {
+        StudyResetSummaryCounts(
+            completedChaptersCount = completedChapters.size,
+            completedPlanDaysCount = readingPlanDays.count { it.isCompleted },
+            devotionalReadCount = devotionalState.totalReadCount,
+            historyCount = passageHistory.size,
+            notesCount = allNotes.size,
+            highlightsCount = allHighlights.size,
+            bookmarksCount = allBookmarks.size,
+            outlinesCount = allOutlines.size,
+            seriesCount = allSeries.size,
+            scheduleCount = preachingSchedule.size
+        )
+    }
 
     NotebookAndBasesScreen(
         stats = databaseStats,
@@ -1705,6 +1782,8 @@ private fun NotebookRouteSlot(
         onOpenAudioSettings = onOpenAudioSettings,
         luminaState = luminaState,
         onOpenLuminaConnect = viewModel::openLuminaConnectDialog,
+        resetCounts = resetCounts,
+        onExecuteStudyReset = viewModel::executeStudyReset,
         onShowMessage = viewModel::showMessage
     )
 }
@@ -2238,4 +2317,139 @@ private fun VerseOfDayFirstLaunchDialog(
             }
         }
     )
+}
+
+@Composable
+private fun PdfStyleChooserDialog(
+    isShareAction: Boolean,
+    onDismiss: () -> Unit,
+    onSelectStyle: (OutlinePdfStyle) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.testTag("pdf_style_chooser_dialog"),
+        title = {
+            Text(
+                text = if (isShareAction) "Compartilhar PDF" else "Salvar PDF",
+                style = MaterialTheme.typography.titleLarge,
+                fontFamily = EditorialSerifFamily,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Escolha o formato do documento antes de continuar:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                PdfStyleOptionCard(
+                    icon = Icons.Rounded.WbSunny,
+                    title = "Mensagem Diária",
+                    description = "Editorial suave em serifa · Só título, data e texto-base, sem pregador, tempo ou numeração.",
+                    highlight = true,
+                    testTag = "pdf_style_daily_message",
+                    onClick = { onSelectStyle(OutlinePdfStyle.DAILY_MESSAGE) }
+                )
+                PdfStyleOptionCard(
+                    icon = Icons.Rounded.RecordVoiceOver,
+                    title = "Modo Pregação",
+                    description = "Roteiro completo · Pregador, tempo estimado, tópicos numerados e referências técnicas.",
+                    highlight = false,
+                    testTag = "pdf_style_sermon",
+                    onClick = { onSelectStyle(OutlinePdfStyle.SERMON) }
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("pdf_style_cancel_button")
+            ) {
+                Text("Cancelar")
+            }
+        }
+    )
+}
+
+@Composable
+private fun PdfStyleOptionCard(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    highlight: Boolean,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (highlight) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (highlight) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (highlight) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (highlight) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
 }

@@ -32,6 +32,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+enum class OutlinePdfStyle(val labelPt: String) {
+    SERMON("Modo Pregação"),
+    DAILY_MESSAGE("Mensagem Diária")
+}
+
 object OutlinePdfExporter {
 
     private const val PAGE_WIDTH = 595
@@ -41,6 +46,32 @@ object OutlinePdfExporter {
     private const val MARGIN_BOTTOM = 52f
     private const val CONTENT_WIDTH = (PAGE_WIDTH - MARGIN_H * 2).toInt()
 
+    private const val DAILY_MARGIN_H = 54f
+    private const val DAILY_MARGIN_TOP = 54f
+    private const val DAILY_MARGIN_BOTTOM = 56f
+    private const val DAILY_CONTENT_WIDTH = (PAGE_WIDTH - DAILY_MARGIN_H * 2).toInt()
+
+    internal fun suggestPdfFileName(
+        title: String,
+        style: OutlinePdfStyle = OutlinePdfStyle.SERMON
+    ): String {
+        val fallback = if (style == OutlinePdfStyle.DAILY_MESSAGE) "mensagem_diaria" else "esboco_emet"
+        val normalized = java.text.Normalizer.normalize(title, java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        val safeName = normalized
+            .lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9]+"), "_")
+            .trim('_')
+            .ifBlank { fallback }
+            .take(36)
+            .trimEnd('_')
+        return if (style == OutlinePdfStyle.DAILY_MESSAGE) {
+            "${safeName}_diario.pdf"
+        } else {
+            "${safeName}.pdf"
+        }
+    }
+
     suspend fun exportToUri(
         context: Context,
         uri: Uri,
@@ -48,11 +79,12 @@ object OutlinePdfExporter {
         booksById: Map<Int, BibleBook>,
         translationsById: Map<String, BibleTranslation> = emptyMap(),
         fallbackTranslationLabel: String = "",
-        authorName: String = ""
+        authorName: String = "",
+        style: OutlinePdfStyle = OutlinePdfStyle.SERMON
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             context.contentResolver.openOutputStream(uri)?.use { out ->
-                writePdf(outlineWithTopics, booksById, translationsById, fallbackTranslationLabel, authorName, out)
+                writePdf(outlineWithTopics, booksById, translationsById, fallbackTranslationLabel, authorName, out, style)
             } ?: error("Não foi possível abrir o destino selecionado.")
         }
     }
@@ -63,19 +95,14 @@ object OutlinePdfExporter {
         booksById: Map<Int, BibleBook>,
         translationsById: Map<String, BibleTranslation> = emptyMap(),
         fallbackTranslationLabel: String = "",
-        authorName: String = ""
+        authorName: String = "",
+        style: OutlinePdfStyle = OutlinePdfStyle.SERMON
     ): Result<Uri> = withContext(Dispatchers.IO) {
         runCatching {
             val exportsDir = File(context.cacheDir, "exports").apply { mkdirs() }
-            val safeName = outlineWithTopics.outline.title
-                .lowercase(Locale.ROOT)
-                .replace(Regex("[^a-z0-9]+"), "_")
-                .trim('_')
-                .ifBlank { "esboco_emet" }
-                .take(36)
-            val file = File(exportsDir, "${safeName}.pdf")
+            val file = File(exportsDir, suggestPdfFileName(outlineWithTopics.outline.title, style))
             FileOutputStream(file).use { out ->
-                writePdf(outlineWithTopics, booksById, translationsById, fallbackTranslationLabel, authorName, out)
+                writePdf(outlineWithTopics, booksById, translationsById, fallbackTranslationLabel, authorName, out, style)
             }
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         }
@@ -208,24 +235,124 @@ object OutlinePdfExporter {
         translationsById: Map<String, BibleTranslation>,
         fallbackTranslationLabel: String,
         authorName: String,
-        outputStream: OutputStream
+        outputStream: OutputStream,
+        style: OutlinePdfStyle = OutlinePdfStyle.SERMON
     ) {
         val document = PdfDocument()
         try {
-            val writer = PdfPageWriter(document)
-            writeOutlineBody(
-                writer = writer,
-                data = data,
-                booksById = booksById,
-                translationsById = translationsById,
-                fallbackTranslationLabel = fallbackTranslationLabel,
-                authorName = authorName,
-                categoryPrefix = null
-            )
-            writer.finishCurrentPage()
+            if (style == OutlinePdfStyle.DAILY_MESSAGE) {
+                val writer = DailyMessagePdfWriter(document)
+                writeDailyMessageBody(
+                    writer = writer,
+                    data = data,
+                    booksById = booksById
+                )
+                writer.finishCurrentPage()
+            } else {
+                val writer = PdfPageWriter(document)
+                writeOutlineBody(
+                    writer = writer,
+                    data = data,
+                    booksById = booksById,
+                    translationsById = translationsById,
+                    fallbackTranslationLabel = fallbackTranslationLabel,
+                    authorName = authorName,
+                    categoryPrefix = null
+                )
+                writer.finishCurrentPage()
+            }
             document.writeTo(outputStream)
         } finally {
             document.close()
+        }
+    }
+
+    internal data class DailyMessageHeader(
+        val title: String,
+        val dateLabel: String,
+        val baseReference: String
+    )
+
+    internal fun buildDailyMessageHeader(
+        data: OutlineWithTopics,
+        booksById: Map<Int, BibleBook>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): DailyMessageHeader {
+        val outline = data.outline
+        val timestamp = outline.updatedAt.takeIf { it > 0L } ?: nowMillis
+        val dateLabel = SimpleDateFormat("d 'de' MMMM 'de' yyyy", Locale("pt", "BR"))
+            .format(Date(timestamp))
+            .lowercase(Locale("pt", "BR"))
+        return DailyMessageHeader(
+            title = outline.title.trim().ifBlank { "Mensagem Diária" },
+            dateLabel = dateLabel,
+            baseReference = cleanBaseReference(outline.baseReference, booksById)
+        )
+    }
+
+    internal fun filterDailyBodyLines(raw: String): List<String> {
+        val result = mutableListOf<String>()
+        for (line in raw.lines()) {
+            val trimmed = line.trim()
+            if (trimmed.isNotEmpty() && isStageNoteLine(trimmed)) continue
+            if (trimmed.isEmpty()) {
+                if (result.isNotEmpty() && result.last().isNotEmpty()) {
+                    result.add("")
+                }
+            } else {
+                result.add(trimmed)
+            }
+        }
+        while (result.isNotEmpty() && result.last().isEmpty()) {
+            result.removeAt(result.lastIndex)
+        }
+        return result
+    }
+
+    private fun writeDailyMessageBody(
+        writer: DailyMessagePdfWriter,
+        data: OutlineWithTopics,
+        booksById: Map<Int, BibleBook>
+    ) {
+        val header = buildDailyMessageHeader(data, booksById)
+        writer.drawDailyHeader(
+            title = header.title,
+            dateLabel = header.dateLabel,
+            baseReference = header.baseReference
+        )
+
+        var wroteSection = false
+
+        val introLines = filterDailyBodyLines(data.outline.introductionRich)
+        if (introLines.isNotEmpty()) {
+            writer.drawRichParagraphs(introLines)
+            wroteSection = true
+        }
+
+        val dailyTopics = data.sortedTopics.mapNotNull { topic ->
+            val bodyLines = filterDailyBodyLines(topic.bodyRich)
+            val cleanTitle = topic.title.trim()
+            if (cleanTitle.isBlank() && bodyLines.isEmpty()) null else cleanTitle to bodyLines
+        }
+
+        if (dailyTopics.isNotEmpty()) {
+            if (wroteSection) writer.drawOrnamentDivider()
+            dailyTopics.forEachIndexed { idx, (title, bodyLines) ->
+                if (idx > 0) writer.addSpacing(8f)
+                if (title.isNotBlank()) {
+                    writer.drawSectionTitle(title)
+                }
+                if (bodyLines.isNotEmpty()) {
+                    writer.drawRichParagraphs(bodyLines)
+                }
+            }
+            wroteSection = true
+        }
+
+        val conclusionLines = filterDailyBodyLines(data.outline.conclusionRich)
+        if (conclusionLines.isNotEmpty()) {
+            if (wroteSection) writer.drawOrnamentDivider()
+            writer.drawRichParagraphs(conclusionLines, emphasizeClosing = true)
         }
     }
 
@@ -639,6 +766,276 @@ object OutlinePdfExporter {
             return StaticLayout.Builder.obtain(text, 0, text.length, paint, width.coerceAtLeast(100))
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                 .setLineSpacing(2.5f, 1.15f)
+                .setIncludePad(false)
+                .build()
+        }
+
+        private fun drawLayout(layout: StaticLayout, x: Float, y: Float) {
+            val c = requireCanvas()
+            c.save()
+            c.translate(x, y)
+            layout.draw(c)
+            c.restore()
+        }
+    }
+
+    /**
+     * Warm, serene editorial PDF writer for daily devotional / group messages.
+     * Renders only title, date, and base Scripture reference in the header, followed by
+     * fluid serif prose with no preaching metadata, stage notes, or numbered sections.
+     */
+    private class DailyMessagePdfWriter(private val document: PdfDocument) {
+        private var pageNumber = 0
+        private var page: PdfDocument.Page? = null
+        private var canvas: Canvas? = null
+        private var cursorY = DAILY_MARGIN_TOP
+
+        private val pageBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FFFDF9")
+        }
+        private val headerBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FAF6EE")
+        }
+        private val accentLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#C8A262")
+            strokeWidth = 1.0f
+        }
+        private val quoteBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#C8A262")
+            strokeWidth = 2.4f
+        }
+        private val datePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#6B6053")
+            textSize = 9.5f
+            letterSpacing = 0.08f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        }
+        private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#2A2520")
+            textSize = 21.5f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+        }
+        private val baseRefPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#3A5A50")
+            textSize = 11.2f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+        }
+        private val sectionTitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#2A2520")
+            textSize = 13.6f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+        }
+        private val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#2A2520")
+            textSize = 11.6f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+        }
+        private val quotePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#4A423A")
+            textSize = 11.4f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+        }
+        private val ornamentPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#B89152")
+            textSize = 10.5f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+        }
+        private val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#8A7E70")
+            textSize = 8.5f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+        }
+
+        init {
+            startNewPage()
+        }
+
+        private fun startNewPage() {
+            finishCurrentPage()
+            pageNumber += 1
+            val info = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create()
+            val startedPage = document.startPage(info)
+            page = startedPage
+            canvas = startedPage.canvas
+            canvas?.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), PAGE_HEIGHT.toFloat(), pageBgPaint)
+            cursorY = DAILY_MARGIN_TOP
+        }
+
+        private fun requireCanvas(): Canvas {
+            val existing = canvas
+            if (existing != null) return existing
+            startNewPage()
+            return checkNotNull(canvas) { "Falha ao inicializar página PDF." }
+        }
+
+        fun finishCurrentPage() {
+            val currentPage = page ?: return
+            val c = canvas ?: return
+            accentLinePaint.alpha = 70
+            c.drawLine(DAILY_MARGIN_H, PAGE_HEIGHT - 38f, PAGE_WIDTH - DAILY_MARGIN_H, PAGE_HEIGHT - 38f, accentLinePaint)
+            accentLinePaint.alpha = 255
+            val pageLabel = "$pageNumber"
+            c.drawText(pageLabel, PAGE_WIDTH - DAILY_MARGIN_H - footerPaint.measureText(pageLabel), PAGE_HEIGHT - 23f, footerPaint)
+            document.finishPage(currentPage)
+            page = null
+            canvas = null
+        }
+
+        private fun ensureSpace(heightNeeded: Float) {
+            if (cursorY + heightNeeded > PAGE_HEIGHT - DAILY_MARGIN_BOTTOM) {
+                startNewPage()
+            }
+        }
+
+        fun addSpacing(dp: Float) {
+            cursorY += dp
+        }
+
+        fun drawDailyHeader(
+            title: String,
+            dateLabel: String,
+            baseReference: String
+        ) {
+            val innerWidth = DAILY_CONTENT_WIDTH - 40
+            val dateUpper = dateLabel.uppercase(Locale("pt", "BR"))
+            val dateLayout = staticLayout(dateUpper, datePaint, innerWidth, Layout.Alignment.ALIGN_CENTER)
+            val titleLayout = staticLayout(title, titlePaint, innerWidth, Layout.Alignment.ALIGN_CENTER)
+            val refLayout = if (baseReference.isNotBlank()) {
+                staticLayout(baseReference, baseRefPaint, innerWidth, Layout.Alignment.ALIGN_CENTER)
+            } else null
+
+            val boxHeight = 26f +
+                dateLayout.height + 10f +
+                titleLayout.height +
+                (if (refLayout != null) 22f + refLayout.height else 0f) +
+                24f
+
+            ensureSpace(boxHeight + 20f)
+            val c = requireCanvas()
+            val rect = RectF(DAILY_MARGIN_H, cursorY, PAGE_WIDTH - DAILY_MARGIN_H, cursorY + boxHeight)
+            c.drawRoundRect(rect, 12f, 12f, headerBgPaint)
+
+            // Soft top and bottom golden hairlines for editorial feel
+            accentLinePaint.alpha = 150
+            c.drawLine(DAILY_MARGIN_H + 28f, cursorY + 12f, PAGE_WIDTH - DAILY_MARGIN_H - 28f, cursorY + 12f, accentLinePaint)
+            c.drawLine(DAILY_MARGIN_H + 28f, cursorY + boxHeight - 12f, PAGE_WIDTH - DAILY_MARGIN_H - 28f, cursorY + boxHeight - 12f, accentLinePaint)
+            accentLinePaint.alpha = 255
+
+            var innerY = cursorY + 24f
+            drawLayout(dateLayout, DAILY_MARGIN_H + 20f, innerY)
+            innerY += dateLayout.height + 10f
+            drawLayout(titleLayout, DAILY_MARGIN_H + 20f, innerY)
+            innerY += titleLayout.height
+            if (refLayout != null) {
+                innerY += 12f
+                val midX = PAGE_WIDTH / 2f
+                accentLinePaint.alpha = 110
+                c.drawLine(midX - 34f, innerY, midX + 34f, innerY, accentLinePaint)
+                accentLinePaint.alpha = 255
+                innerY += 10f
+                drawLayout(refLayout, DAILY_MARGIN_H + 20f, innerY)
+            }
+
+            cursorY += boxHeight + 24f
+        }
+
+        fun drawOrnamentDivider() {
+            ensureSpace(26f)
+            cursorY += 8f
+            val c = requireCanvas()
+            val midX = PAGE_WIDTH / 2f
+            accentLinePaint.alpha = 85
+            c.drawLine(midX - 68f, cursorY + 6f, midX - 18f, cursorY + 6f, accentLinePaint)
+            c.drawLine(midX + 18f, cursorY + 6f, midX + 68f, cursorY + 6f, accentLinePaint)
+            accentLinePaint.alpha = 255
+            c.drawText("✦", midX, cursorY + 9.5f, ornamentPaint)
+            cursorY += 24f
+        }
+
+        fun drawSectionTitle(title: String) {
+            val layout = staticLayout(title, sectionTitlePaint, DAILY_CONTENT_WIDTH)
+            ensureSpace(layout.height + 24f)
+            drawLayout(layout, DAILY_MARGIN_H, cursorY)
+            cursorY += layout.height + 8f
+        }
+
+        fun drawRichParagraphs(lines: List<String>, emphasizeClosing: Boolean = false) {
+            for (line in lines) {
+                if (line.isBlank()) {
+                    cursorY += 8f
+                    continue
+                }
+                when {
+                    line.startsWith("### ") -> {
+                        val content = line.removePrefix("### ")
+                        val layout = staticLayout(
+                            parseDailySpannable(content),
+                            sectionTitlePaint,
+                            DAILY_CONTENT_WIDTH
+                        )
+                        ensureSpace(layout.height + 16f)
+                        cursorY += 4f
+                        drawLayout(layout, DAILY_MARGIN_H, cursorY)
+                        cursorY += layout.height + 7f
+                    }
+                    line.startsWith("> ") -> {
+                        val rawQuote = line.removePrefix("> ").trim().trim('"', '“', '”')
+                        val quotedContent = "“$rawQuote”"
+                        val layout = staticLayout(
+                            parseDailySpannable(quotedContent),
+                            quotePaint,
+                            DAILY_CONTENT_WIDTH - 24
+                        )
+                        ensureSpace(layout.height + 16f)
+                        requireCanvas().drawLine(
+                            DAILY_MARGIN_H + 6f,
+                            cursorY + 2f,
+                            DAILY_MARGIN_H + 6f,
+                            cursorY + layout.height - 2f,
+                            quoteBarPaint
+                        )
+                        drawLayout(layout, DAILY_MARGIN_H + 20f, cursorY)
+                        cursorY += layout.height + 10f
+                    }
+                    line.startsWith("- ") || line.startsWith("• ") || (line.startsWith("* ") && !line.startsWith("**")) -> {
+                        val content = line.drop(2)
+                        val spanned = SpannableStringBuilder("·  ").append(parseDailySpannable(content))
+                        val layout = staticLayout(spanned, bodyPaint, DAILY_CONTENT_WIDTH - 14)
+                        ensureSpace(layout.height + 8f)
+                        drawLayout(layout, DAILY_MARGIN_H + 12f, cursorY)
+                        cursorY += layout.height + 6.5f
+                    }
+                    else -> {
+                        val paint = if (emphasizeClosing) quotePaint else bodyPaint
+                        val layout = staticLayout(parseDailySpannable(line), paint, DAILY_CONTENT_WIDTH)
+                        ensureSpace(layout.height + 10f)
+                        drawLayout(layout, DAILY_MARGIN_H, cursorY)
+                        cursorY += layout.height + 8.5f
+                    }
+                }
+            }
+        }
+
+        private fun parseDailySpannable(line: String): CharSequence {
+            return RichTextEngine.parseSpannable(
+                line = line,
+                highlightBgColor = Color.parseColor("#F5EBD6"),
+                highlightTextColor = Color.parseColor("#7A5820"),
+                strongTextColor = Color.parseColor("#3A5A50"),
+                strongBgColor = Color.parseColor("#EDF2EF")
+            )
+        }
+
+        private fun staticLayout(
+            text: CharSequence,
+            paint: TextPaint,
+            width: Int,
+            alignment: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL
+        ): StaticLayout {
+            return StaticLayout.Builder.obtain(text, 0, text.length, paint, width.coerceAtLeast(100))
+                .setAlignment(alignment)
+                .setLineSpacing(3.5f, 1.28f)
                 .setIncludePad(false)
                 .build()
         }

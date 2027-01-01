@@ -32,6 +32,7 @@ import com.example.data.model.ReadingPlanDay
 import com.example.data.model.SermonOutline
 import com.example.data.model.SermonSeries
 import com.example.data.model.StrongEntry
+import com.example.data.model.StudyResetSelection
 import com.example.data.model.VerseBookmark
 import com.example.data.model.VerseCommentary
 import com.example.data.model.VerseHighlight
@@ -58,11 +59,11 @@ import com.example.domain.AssistantAnswerPayload
 import com.example.domain.AssistantConversationContext
 import com.example.domain.AssistantMessage
 import com.example.domain.AssistantModelStatus
+import com.example.domain.AssistantNoteDraft
 import com.example.domain.AssistantOutlineConverter
-import com.example.domain.E5ModelDownloadState
-import com.example.domain.E5SemanticModelManager
 import com.example.domain.GraniteModelDownloadState
 import com.example.domain.GraniteModelManager
+import com.example.domain.MeteredNetworkRequiresConfirmationException
 import com.example.domain.PtBrLiteRtNeuralEngine
 import com.example.domain.ExtractedSourceKind
 import com.example.domain.LuminaCommandAction
@@ -163,10 +164,7 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     val assistantModelStatus: StateFlow<AssistantModelStatus> = PtBrLiteRtNeuralEngine.status
     val graniteModelState: StateFlow<GraniteModelDownloadState> = GraniteModelManager.state
     val graniteIndexProgress: StateFlow<Float> = PtBrLiteRtNeuralEngine.graniteIndexProgress
-    val e5ModelState: StateFlow<E5ModelDownloadState> = E5SemanticModelManager.state
-    val e5IndexProgress: StateFlow<Float> = PtBrLiteRtNeuralEngine.e5IndexProgress
     private var graniteModelJob: Job? = null
-    private var e5ModelJob: Job? = null
     private var nextAssistantMsgId = 1L
     private var activeAssistantJob: Job? = null
     private var assistantGeneration = 0L
@@ -1037,6 +1035,72 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun resetAllReadingPlans() {
+        viewModelScope.launch {
+            repository.resetAllReadingPlans()
+            _snackbarMessage.value = "Todos os planos de leitura foram reiniciados"
+        }
+    }
+
+    fun resetBibleReadingProgress() {
+        viewModelScope.launch {
+            repository.clearBibleReadingProgress()
+            _snackbarMessage.value = "Progresso de leitura da Bíblia zerado"
+        }
+    }
+
+    fun resetDevotionalProgress() {
+        viewModelScope.launch {
+            repository.clearDevotionalProgress()
+            _devotionalInternal.update {
+                it.copy(showNightVigilSuggestion = false, previewOutline = null)
+            }
+            _snackbarMessage.value = "Progresso do devocional zerado"
+        }
+    }
+
+    fun executeStudyReset(selection: StudyResetSelection) {
+        if (!selection.hasAnySelection) return
+        viewModelScope.launch {
+            repository.executeStudyReset(selection)
+            if (selection.resetHistoryAndRecents) {
+                val targetBook = if (selection.resetFavoritesAndPreferences) 43 else readerPrefs.value.bookId
+                val targetChapter = if (selection.resetFavoritesAndPreferences) 1 else readerPrefs.value.chapter
+                historyStack.clear()
+                historyStack.add(Triple(targetBook, targetChapter, null))
+                historyIndex = 0
+                syncHistoryNavState()
+                activeAssistantJob?.cancel()
+                assistantGeneration++
+                _assistantBusy.value = false
+                _assistantMessages.value = emptyList()
+                _assistantContext.value = AssistantConversationContext()
+            }
+            if (selection.resetDevotionalProgress) {
+                _devotionalInternal.update {
+                    it.copy(
+                        showNightVigilSuggestion = false,
+                        previewOutline = null,
+                        searchQuery = "",
+                        monthFilter = null,
+                        explorerPeriodFilter = null
+                    )
+                }
+            }
+            if (selection.resetFavoritesAndPreferences) {
+                val appCtx = getApplication<Application>()
+                DailyReadingReminderScheduler.cancelDailyReminder(appCtx)
+                DailyReadingReminderScheduler.cancelVerseOfDayNotification(appCtx)
+            }
+            val areas = selection.selectedAreaLabels()
+            _snackbarMessage.value = when {
+                selection.isAllSelected -> "Tudo reiniciado! Bíblias, léxicos e comentários foram preservados."
+                areas.size == 1 -> "Reiniciado: ${areas.first()}."
+                else -> "Reiniciado (${areas.size} áreas): ${areas.joinToString(", ")}."
+            }
+        }
+    }
+
     fun openReadingPlanDay(day: ReadingPlanDay) {
         navigateToPassage(day.bookId, day.chapter)
         selectTab(EmetNavTab.READER)
@@ -1751,20 +1815,46 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // 100% Offline Biblical Study Assistant & Smart Document -> Outline Importer
-    fun downloadGraniteNeuralModel() {
+    fun downloadGraniteNeuralModel(allowMetered: Boolean = false) {
         if (graniteModelJob?.isActive == true ||
-            GraniteModelManager.state.value.isDownloading ||
-            E5SemanticModelManager.state.value.isDownloading
+            GraniteModelManager.state.value.isDownloading
         ) {
             return
         }
         graniteModelJob = viewModelScope.launch {
-            val result = PtBrLiteRtNeuralEngine.downloadAndActivateGranite(getApplication())
+            val result = PtBrLiteRtNeuralEngine.downloadAndActivateGranite(
+                context = getApplication(),
+                allowMetered = allowMetered
+            )
             result.onSuccess {
                 showMessage("Granite 311M Neural ativado 100% offline.")
-            }.onFailure {
-                showMessage("Não foi possível baixar o Granite 311M agora.")
+            }.onFailure { err ->
+                if (err !is MeteredNetworkRequiresConfirmationException) {
+                    val dlState = GraniteModelManager.state.value
+                    if (dlState.hasPartialDownload) {
+                        showMessage("Download pausado (${dlState.downloadedMb} MB salvos). Toque em Retomar quando quiser.")
+                    } else {
+                        showMessage("Não foi possível baixar o Granite 311M agora.")
+                    }
+                }
             }
+        }
+    }
+
+    fun pauseGraniteDownload() {
+        graniteModelJob?.cancel()
+        graniteModelJob = null
+    }
+
+    fun dismissGraniteMeteredWarning() {
+        GraniteModelManager.dismissMeteredWarning(getApplication())
+    }
+
+    fun discardGranitePartialDownload() {
+        pauseGraniteDownload()
+        viewModelScope.launch {
+            GraniteModelManager.discardPartialDownload(getApplication())
+            showMessage("Arquivos parciais do Granite removidos.")
         }
     }
 
@@ -1776,34 +1866,6 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             PtBrLiteRtNeuralEngine.uninstallGranite(getApplication())
             showMessage("Granite 311M removido.")
-        }
-    }
-
-    fun downloadE5NeuralModel() {
-        if (e5ModelJob?.isActive == true ||
-            E5SemanticModelManager.state.value.isDownloading ||
-            GraniteModelManager.state.value.isDownloading
-        ) {
-            return
-        }
-        e5ModelJob = viewModelScope.launch {
-            val result = PtBrLiteRtNeuralEngine.downloadAndActivateE5(getApplication())
-            result.onSuccess {
-                showMessage("Modelo E5-Small Neural ativado 100% offline.")
-            }.onFailure {
-                showMessage("Não foi possível baixar o E5-Small agora. O modo leve continua ativo.")
-            }
-        }
-    }
-
-    fun uninstallE5NeuralModel() {
-        if (e5ModelJob?.isActive == true) {
-            e5ModelJob?.cancel()
-            e5ModelJob = null
-        }
-        viewModelScope.launch {
-            PtBrLiteRtNeuralEngine.uninstallE5(getApplication())
-            showMessage("Modelo E5-Small removido.")
         }
     }
 
@@ -1903,6 +1965,56 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
             enableAutoSave = true
         )
         _snackbarMessage.value = "Esboço estruturado a partir do Assistente e salvo automaticamente!"
+    }
+
+    fun buildAssistantNoteDraft(question: String, answer: AssistantAnswerPayload): AssistantNoteDraft {
+        val prefs = readerPrefs.value
+        return AssistantOutlineConverter.buildNoteDraftFromAnswer(
+            question = question,
+            answer = answer,
+            fallbackBookId = prefs.bookId,
+            fallbackChapter = prefs.chapter,
+            fallbackVerse = 1
+        )
+    }
+
+    fun saveAssistantAnswerAsNote(
+        title: String,
+        folder: String,
+        tags: String,
+        bookId: Int,
+        chapter: Int,
+        verse: Int,
+        contentRich: String
+    ) {
+        val now = System.currentTimeMillis()
+        val note = VerseNote(
+            bookId = bookId.coerceAtLeast(1),
+            chapter = chapter.coerceAtLeast(1),
+            verse = verse.coerceAtLeast(1),
+            title = title.trim().ifBlank { "Estudo Bíblico Offline" },
+            contentRich = contentRich.trim(),
+            tags = tags.trim(),
+            folder = folder.trim(),
+            createdAt = now,
+            updatedAt = now
+        )
+        viewModelScope.launch {
+            repository.saveNote(note)
+            _snackbarMessage.value = "Nota salva no Caderno!"
+        }
+    }
+
+    fun buildPrintableOutlineFromAssistant(question: String, answer: AssistantAnswerPayload): OutlineWithTopics {
+        val prefs = readerPrefs.value
+        val primaryId = prefs.primaryTranslationId
+        val shortName = translations.value.firstOrNull { it.id == primaryId }?.shortName ?: "KJF"
+        return AssistantOutlineConverter.buildPrintableOutline(
+            question = question,
+            answer = answer,
+            primaryTranslationId = primaryId,
+            primaryTranslationShortName = shortName
+        )
     }
 
     suspend fun extractAndStructureDocument(
@@ -2294,11 +2406,17 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Exports, Imports & Library Downloads (delegated)
-    fun exportOutlinePdfToUri(uri: Uri, outlineWithTopics: OutlineWithTopics) =
-        libraryCoordinator.exportOutlinePdfToUri(uri, outlineWithTopics)
+    fun exportOutlinePdfToUri(
+        uri: Uri,
+        outlineWithTopics: OutlineWithTopics,
+        style: com.example.domain.OutlinePdfStyle = com.example.domain.OutlinePdfStyle.SERMON
+    ) = libraryCoordinator.exportOutlinePdfToUri(uri, outlineWithTopics, style)
 
-    fun createShareablePdf(outlineWithTopics: OutlineWithTopics, onReady: (Uri) -> Unit) =
-        libraryCoordinator.createShareablePdf(outlineWithTopics, onReady)
+    fun createShareablePdf(
+        outlineWithTopics: OutlineWithTopics,
+        style: com.example.domain.OutlinePdfStyle = com.example.domain.OutlinePdfStyle.SERMON,
+        onReady: (Uri) -> Unit
+    ) = libraryCoordinator.createShareablePdf(outlineWithTopics, style, onReady)
 
     fun exportAiExamplePdfToUri(uri: Uri) =
         libraryCoordinator.exportAiExamplePdfToUri(uri)

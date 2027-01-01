@@ -8,6 +8,7 @@ import java.io.DataOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.Reader
 import java.io.StringReader
@@ -469,6 +470,12 @@ class HuggingFaceBpeTokenizer private constructor(
 
         fun loadFromJsonFile(file: File): HuggingFaceBpeTokenizer {
             BufferedReader(InputStreamReader(FileInputStream(file), Charsets.UTF_8), 64 * 1024).use { reader ->
+                return parseJsonStream(reader)
+            }
+        }
+
+        fun loadFromJsonStream(input: InputStream): HuggingFaceBpeTokenizer {
+            BufferedReader(InputStreamReader(input, Charsets.UTF_8), 64 * 1024).use { reader ->
                 return parseJsonStream(reader)
             }
         }

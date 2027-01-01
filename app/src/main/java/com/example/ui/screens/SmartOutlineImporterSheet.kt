@@ -36,11 +36,13 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Spellcheck
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -63,10 +65,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.domain.RichTextEngine
 import com.example.domain.StructuredOutlinePreview
 import com.example.domain.StructuredTopicPreview
 import com.example.ui.components.FullScreenModalSurface
@@ -95,9 +100,11 @@ fun SmartOutlineImporterSheet(
     var pasteTitleHint by rememberSaveable { mutableStateOf("") }
     var pasteBody by rememberSaveable { mutableStateOf("") }
 
-    // Diff / refs toggles
+    // Diff / refs / edit toggles
     var showOriginalVsCorrected by rememberSaveable { mutableStateOf(false) }
     var showDetectedRefsExpanded by rememberSaveable { mutableStateOf(true) }
+    var isEditingPreviewFields by rememberSaveable { mutableStateOf(false) }
+    val clipboardManager = LocalClipboardManager.current
 
     val handleDismissOrBack: () -> Unit = {
         when {
@@ -189,7 +196,22 @@ fun SmartOutlineImporterSheet(
                     }
                     if (preview != null) {
                         TextButton(
+                            onClick = { isEditingPreviewFields = !isEditingPreviewFields },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("importer_toggle_edit_preview")
+                        ) {
+                            Icon(
+                                imageVector = if (isEditingPreviewFields) Icons.Rounded.Visibility else Icons.Rounded.Edit,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (isEditingPreviewFields) "Prévia" else "Editar")
+                        }
+                        TextButton(
                             onClick = {
+                                isEditingPreviewFields = false
                                 onPreviewChange(null)
                                 onClearError()
                             },
@@ -356,159 +378,240 @@ fun SmartOutlineImporterSheet(
                             }
                         }
 
-                        // Metadata fields
-                        item(key = "preview_meta") {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OutlinedTextField(
-                                    value = activePreview.title,
-                                    onValueChange = { onPreviewChange(activePreview.copy(title = it)) },
-                                    label = { Text("Título do esboço") },
-                                    singleLine = true,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("importer_title_field")
-                                )
-                                OutlinedTextField(
-                                    value = activePreview.baseReference,
-                                    onValueChange = { onPreviewChange(activePreview.copy(baseReference = it)) },
-                                    label = { Text("Texto-base") },
-                                    placeholder = { Text("Ex.: João 3:16") },
-                                    singleLine = true,
+                        if (!isEditingPreviewFields) {
+                            // Formatted editorial preview card (Title, Base Ref, Category)
+                            item(key = "preview_formatted_header") {
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
                                     modifier = Modifier.fillMaxWidth()
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    SupportedCategories.forEach { cat ->
-                                        FilterChip(
-                                            selected = activePreview.category == cat,
-                                            onClick = { onPreviewChange(activePreview.copy(category = cat)) },
-                                            label = { Text(cat, style = MaterialTheme.typography.labelSmall) }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Introduction
-                        item(key = "preview_intro") {
-                            OutlinedTextField(
-                                value = activePreview.introduction,
-                                onValueChange = { onPreviewChange(activePreview.copy(introduction = it)) },
-                                label = { Text("Introdução (opcional)") },
-                                minLines = 2,
-                                maxLines = 6,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-
-                        // Topics
-                        item(key = "preview_topics_header") {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Tópicos estruturados (${activePreview.topics.size})",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                TextButton(
-                                    onClick = {
-                                        val nextTopics = activePreview.topics + StructuredTopicPreview(
-                                            title = "Novo tópico ${activePreview.topics.size + 1}",
-                                            body = "",
-                                            linkedReferences = ""
-                                        )
-                                        onPreviewChange(activePreview.copy(topics = nextTopics))
-                                    },
-                                    modifier = Modifier.heightIn(min = 48.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Adicionar")
-                                }
-                            }
-                        }
-
-                        itemsIndexed(activePreview.topics) { idx, topic ->
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    Column(
+                                        modifier = Modifier.padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        OutlinedTextField(
-                                            value = topic.title,
-                                            onValueChange = { updatedTitle ->
-                                                val list = activePreview.topics.toMutableList()
-                                                list[idx] = topic.copy(title = updatedTitle)
-                                                onPreviewChange(activePreview.copy(topics = list))
-                                            },
-                                            label = { Text("Tópico ${idx + 1}") },
-                                            singleLine = true,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        if (activePreview.topics.size > 1) {
-                                            IconButton(
-                                                onClick = {
-                                                    val list = activePreview.topics.toMutableList()
-                                                    list.removeAt(idx)
-                                                    onPreviewChange(activePreview.copy(topics = list))
-                                                }
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.DeleteOutline,
-                                                    contentDescription = "Remover tópico",
-                                                    tint = MaterialTheme.colorScheme.error
+                                                Text(
+                                                    text = activePreview.category.ifBlank { "Temático" },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                                 )
                                             }
+                                            if (activePreview.baseReference.isNotBlank()) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = MaterialTheme.colorScheme.tertiaryContainer
+                                                ) {
+                                                    Text(
+                                                        text = activePreview.baseReference,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                            }
                                         }
-                                    }
-                                    OutlinedTextField(
-                                        value = topic.body,
-                                        onValueChange = { updatedBody ->
-                                            val list = activePreview.topics.toMutableList()
-                                            list[idx] = topic.copy(body = updatedBody)
-                                            onPreviewChange(activePreview.copy(topics = list))
-                                        },
-                                        label = { Text("Conteúdo") },
-                                        minLines = 2,
-                                        maxLines = 8,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    if (topic.linkedReferences.isNotBlank()) {
                                         Text(
-                                            text = "Referências no tópico: ${topic.linkedReferences}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
+                                            text = activePreview.title.ifBlank { "Esboço Estruturado" },
+                                            fontFamily = EditorialSerifFamily,
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
                             }
-                        }
 
-                        // Conclusion
-                        item(key = "preview_conclusion") {
-                            OutlinedTextField(
-                                value = activePreview.conclusion,
-                                onValueChange = { onPreviewChange(activePreview.copy(conclusion = it)) },
-                                label = { Text("Conclusão / Aplicação (opcional)") },
-                                minLines = 2,
-                                maxLines = 6,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            if (activePreview.introduction.isNotBlank()) {
+                                item(key = "preview_formatted_intro") {
+                                    FormattedPreviewSectionCard(
+                                        eyebrow = "INTRODUÇÃO",
+                                        bodyRich = activePreview.introduction
+                                    )
+                                }
+                            }
+
+                            itemsIndexed(activePreview.topics) { idx, topic ->
+                                FormattedPreviewTopicCard(
+                                    indexZeroBased = idx,
+                                    topic = topic
+                                )
+                            }
+
+                            if (activePreview.conclusion.isNotBlank()) {
+                                item(key = "preview_formatted_conclusion") {
+                                    FormattedPreviewSectionCard(
+                                        eyebrow = "CONCLUSÃO & APLICAÇÃO",
+                                        bodyRich = activePreview.conclusion
+                                    )
+                                }
+                            }
+                        } else {
+                            // Editable Metadata fields
+                            item(key = "preview_meta") {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    OutlinedTextField(
+                                        value = activePreview.title,
+                                        onValueChange = { onPreviewChange(activePreview.copy(title = it)) },
+                                        label = { Text("Título do esboço") },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("importer_title_field")
+                                    )
+                                    OutlinedTextField(
+                                        value = activePreview.baseReference,
+                                        onValueChange = { onPreviewChange(activePreview.copy(baseReference = it)) },
+                                        label = { Text("Texto-base") },
+                                        placeholder = { Text("Ex.: João 3:16") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        SupportedCategories.forEach { cat ->
+                                            FilterChip(
+                                                selected = activePreview.category == cat,
+                                                onClick = { onPreviewChange(activePreview.copy(category = cat)) },
+                                                label = { Text(cat, style = MaterialTheme.typography.labelSmall) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Introduction
+                            item(key = "preview_intro") {
+                                OutlinedTextField(
+                                    value = activePreview.introduction,
+                                    onValueChange = { onPreviewChange(activePreview.copy(introduction = it)) },
+                                    label = { Text("Introdução (opcional)") },
+                                    minLines = 2,
+                                    maxLines = 6,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            // Topics
+                            item(key = "preview_topics_header") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Tópicos estruturados (${activePreview.topics.size})",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            val nextTopics = activePreview.topics + StructuredTopicPreview(
+                                                title = "Novo tópico ${activePreview.topics.size + 1}",
+                                                body = "",
+                                                linkedReferences = ""
+                                            )
+                                            onPreviewChange(activePreview.copy(topics = nextTopics))
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Adicionar")
+                                    }
+                                }
+                            }
+
+                            itemsIndexed(activePreview.topics) { idx, topic ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedTextField(
+                                                value = topic.title,
+                                                onValueChange = { updatedTitle ->
+                                                    val list = activePreview.topics.toMutableList()
+                                                    list[idx] = topic.copy(title = updatedTitle)
+                                                    onPreviewChange(activePreview.copy(topics = list))
+                                                },
+                                                label = { Text("Tópico ${idx + 1}") },
+                                                singleLine = true,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (activePreview.topics.size > 1) {
+                                                IconButton(
+                                                    onClick = {
+                                                        val list = activePreview.topics.toMutableList()
+                                                        list.removeAt(idx)
+                                                        onPreviewChange(activePreview.copy(topics = list))
+                                                    }
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.DeleteOutline,
+                                                        contentDescription = "Remover tópico",
+                                                        tint = MaterialTheme.colorScheme.error
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        OutlinedTextField(
+                                            value = topic.body,
+                                            onValueChange = { updatedBody ->
+                                                val list = activePreview.topics.toMutableList()
+                                                list[idx] = topic.copy(body = updatedBody)
+                                                onPreviewChange(activePreview.copy(topics = list))
+                                            },
+                                            label = { Text("Conteúdo") },
+                                            minLines = 2,
+                                            maxLines = 8,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        if (topic.linkedReferences.isNotBlank()) {
+                                            Text(
+                                                text = "Referências no tópico: ${topic.linkedReferences}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Conclusion
+                            item(key = "preview_conclusion") {
+                                OutlinedTextField(
+                                    value = activePreview.conclusion,
+                                    onValueChange = { onPreviewChange(activePreview.copy(conclusion = it)) },
+                                    label = { Text("Conclusão / Aplicação (opcional)") },
+                                    minLines = 2,
+                                    maxLines = 6,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
 
                         // Detected Bible references
@@ -632,20 +735,51 @@ fun SmartOutlineImporterSheet(
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Formatação do WhatsApp (*negrito*, _itálico_, emojis) é convertida automaticamente.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    val clip = clipboardManager.getText()?.text.orEmpty()
+                                    if (clip.isNotBlank()) {
+                                        pasteBody = clip
+                                    }
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("importer_paste_clipboard_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentPaste,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Colar")
+                            }
+                        }
                         OutlinedTextField(
                             value = pasteTitleHint,
                             onValueChange = { pasteTitleHint = it },
                             label = { Text("Título (opcional)") },
-                            placeholder = { Text("Deixe em branco para detectar da primeira linha") },
+                            placeholder = { Text("Deixe em branco para detectar automaticamente") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
                             value = pasteBody,
                             onValueChange = { pasteBody = it },
-                            label = { Text("Cole aqui suas anotações, sermão ou estudo") },
+                            label = { Text("Cole aqui a mensagem do WhatsApp, sermão ou estudo") },
                             placeholder = {
-                                Text("Ex.:\nA Paz que Excede Todo Entendimento\nTexto-base: Filipenses 4:6-7\nIntrodução:\n...\n1. Orar em lugar de se preocupar\n...")
+                                Text("Ex.:\n📖 *A Paz que Excede Todo Entendimento*\nTexto-base: Filipenses 4:6-7\n\n*Introdução:*\n...\n1️⃣ *Orar em lugar de se preocupar*\n...")
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -667,6 +801,7 @@ fun SmartOutlineImporterSheet(
                             onClick = {
                                 showOriginalVsCorrected = false
                                 showDetectedRefsExpanded = true
+                                isEditingPreviewFields = false
                                 onProcessPastedText(pasteBody, pasteTitleHint, applyProofreading)
                             },
                             enabled = pasteBody.trim().length >= 5,
@@ -947,5 +1082,104 @@ private fun SummaryBadge(text: String) {
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         )
+    }
+}
+
+@Composable
+private fun FormattedPreviewSectionCard(
+    eyebrow: String,
+    bodyRich: String
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = eyebrow,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = RichTextEngine.renderAnnotated(
+                    raw = bodyRich,
+                    baseTextColor = MaterialTheme.colorScheme.onSurface,
+                    primaryAccent = MaterialTheme.colorScheme.primary,
+                    secondaryAccent = MaterialTheme.colorScheme.secondary
+                ),
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+@Composable
+private fun FormattedPreviewTopicCard(
+    indexZeroBased: Int,
+    topic: StructuredTopicPreview
+) {
+    val roman = when (indexZeroBased) {
+        0 -> "I"
+        1 -> "II"
+        2 -> "III"
+        3 -> "IV"
+        4 -> "V"
+        5 -> "VI"
+        6 -> "VII"
+        7 -> "VIII"
+        else -> (indexZeroBased + 1).toString()
+    }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "$roman. ${topic.title}",
+                fontFamily = EditorialSerifFamily,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (topic.linkedReferences.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                ) {
+                    Text(
+                        text = topic.linkedReferences,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            if (topic.body.isNotBlank()) {
+                Text(
+                    text = RichTextEngine.renderAnnotated(
+                        raw = topic.body,
+                        baseTextColor = MaterialTheme.colorScheme.onSurface,
+                        primaryAccent = MaterialTheme.colorScheme.primary,
+                        secondaryAccent = MaterialTheme.colorScheme.secondary
+                    ),
+                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
     }
 }

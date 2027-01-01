@@ -83,7 +83,11 @@ internal class LibraryAndExportCoordinator(
     private val _isProcessingStudyPackage = MutableStateFlow(false)
     val isProcessingStudyPackage: StateFlow<Boolean> = _isProcessingStudyPackage.asStateFlow()
 
-    fun exportOutlinePdfToUri(uri: Uri, outlineWithTopics: OutlineWithTopics) {
+    fun exportOutlinePdfToUri(
+        uri: Uri,
+        outlineWithTopics: OutlineWithTopics,
+        style: com.example.domain.OutlinePdfStyle = com.example.domain.OutlinePdfStyle.SERMON
+    ) {
         scope.launch {
             val booksMap = booksProvider().associateBy { it.id }
             val transMap = translationsProvider().associateBy { it.id }
@@ -97,11 +101,16 @@ internal class LibraryAndExportCoordinator(
                 booksById = booksMap,
                 translationsById = transMap,
                 fallbackTranslationLabel = fallbackTr,
-                authorName = collaboratorNameProvider()
+                authorName = collaboratorNameProvider(),
+                style = style
             )
             onShowMessage(
                 if (result.isSuccess) {
-                    "PDF do esboço exportado com sucesso!"
+                    if (style == com.example.domain.OutlinePdfStyle.DAILY_MESSAGE) {
+                        "PDF da Mensagem Diária salvo com sucesso!"
+                    } else {
+                        "PDF do esboço exportado com sucesso!"
+                    }
                 } else {
                     "Erro ao exportar PDF: ${result.exceptionOrNull()?.message}"
                 }
@@ -109,7 +118,11 @@ internal class LibraryAndExportCoordinator(
         }
     }
 
-    fun createShareablePdf(outlineWithTopics: OutlineWithTopics, onReady: (Uri) -> Unit) {
+    fun createShareablePdf(
+        outlineWithTopics: OutlineWithTopics,
+        style: com.example.domain.OutlinePdfStyle = com.example.domain.OutlinePdfStyle.SERMON,
+        onReady: (Uri) -> Unit
+    ) {
         scope.launch {
             val booksMap = booksProvider().associateBy { it.id }
             val transMap = translationsProvider().associateBy { it.id }
@@ -122,7 +135,8 @@ internal class LibraryAndExportCoordinator(
                 booksById = booksMap,
                 translationsById = transMap,
                 fallbackTranslationLabel = fallbackTr,
-                authorName = collaboratorNameProvider()
+                authorName = collaboratorNameProvider(),
+                style = style
             )
             result.onSuccess(onReady).onFailure { err ->
                 onShowMessage("Erro ao gerar PDF: ${err.message}")

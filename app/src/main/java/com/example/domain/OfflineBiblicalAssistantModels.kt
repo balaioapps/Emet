@@ -12,6 +12,18 @@ enum class AssistantFollowUpIntent {
     PERSONAL_NOTES
 }
 
+enum class AssistantStudyMode(
+    val labelPt: String,
+    val badgeLabel: String
+) {
+    BALANCED("Estudo Equilibrado", "Modo: Equilibrado"),
+    EXEGESIS("Exegese & Original", "Modo: Exegese"),
+    DEVOTIONAL("Devocional & Pastoral", "Modo: Devocional"),
+    SERMON("Sermão & Homilética", "Modo: Sermão"),
+    DOCTRINE("Doutrina & Teologia", "Modo: Doutrina"),
+    PANORAMA("Panorama & História", "Modo: Panorama")
+}
+
 data class AssistantActiveRef(
     val bookId: Int,
     val chapter: Int,
@@ -39,7 +51,9 @@ data class AssistantConversationContext(
     val lastIntent: AssistantFollowUpIntent = AssistantFollowUpIntent.NONE,
     val activePersonId: String = "",
     val activePersonName: String = "",
-    val lastPersonAspect: String = ""
+    val lastPersonAspect: String = "",
+    val studyMode: AssistantStudyMode = AssistantStudyMode.BALANCED,
+    val isDeepAnalysis: Boolean = false
 ) {
     val isEmpty: Boolean
         get() = activeRefs.isEmpty() && activeStrongCodes.isEmpty() &&
@@ -189,7 +203,9 @@ data class AssistantAnswerPayload(
     val crossReferences: List<AssistantVerseHit> = emptyList(),
     val devotionals: List<AssistantDevotionalHit> = emptyList(),
     val followUpSuggestions: List<String> = emptyList(),
-    val updatedContext: AssistantConversationContext = AssistantConversationContext()
+    val updatedContext: AssistantConversationContext = AssistantConversationContext(),
+    val studyMode: AssistantStudyMode = AssistantStudyMode.BALANCED,
+    val isDeepAnalysis: Boolean = false
 ) {
     val totalEvidenceCount: Int
         get() = verses.size + translationComparisons.size + personalNotes.size +
@@ -199,6 +215,8 @@ data class AssistantAnswerPayload(
 
     fun toPlainText(question: String): String = buildString {
         appendLine("Pergunta: $question")
+        val depthSuffix = if (isDeepAnalysis) " · Análise aprofundada" else ""
+        appendLine("Foco detectado: ${studyMode.labelPt}$depthSuffix")
         appendLine()
         appendLine(summary)
         val versesToExport = if (expandedChapterVerses.size > verses.size) expandedChapterVerses else verses

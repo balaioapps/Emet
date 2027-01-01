@@ -35,3 +35,4 @@ dependencyResolutionManagement {
 rootProject.name = "Emet"
 
 include(":app")
+

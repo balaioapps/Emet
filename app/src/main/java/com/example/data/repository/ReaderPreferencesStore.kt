@@ -514,4 +514,48 @@ internal class ReaderPreferencesStore(private val context: Context) {
             prefs[PrefKeys.LUMINA_DEVICE_NAME] = deviceName.trim().take(60)
         }
     }
+
+    suspend fun clearDevotionalProgress() {
+        context.emetDataStore.edit { prefs ->
+            prefs.remove(PrefKeys.DEVOTIONAL_READ_KEYS)
+            prefs.remove(PrefKeys.DEVOTIONAL_EVENING_READ_KEYS)
+            prefs[PrefKeys.DEVOTIONAL_NIGHT_VIGIL_PROMPT_DISMISSED] = false
+        }
+    }
+
+    suspend fun clearRecentStrongCodes() {
+        context.emetDataStore.edit { prefs ->
+            prefs.remove(PrefKeys.RECENT_STRONG_CODES)
+        }
+    }
+
+    suspend fun resetStudyPreferencesToDefaults() {
+        context.emetDataStore.edit { prefs ->
+            prefs.remove(PrefKeys.FAVORITE_STRONG_CODES)
+            prefs.remove(PrefKeys.COLLABORATOR_NAME)
+            prefs[PrefKeys.ACTIVE_READING_PLAN_ID] = ReadingPlanCatalog.PLAN_BIBLE_365
+            prefs[PrefKeys.BOOK_ID] = 43
+            prefs[PrefKeys.CHAPTER] = 1
+            prefs[PrefKeys.READING_MODE] = ReadingMode.INTERLINEAR.name
+            prefs[PrefKeys.FONT_SIZE] = 18f
+            prefs[PrefKeys.APP_THEME] = EmetAppTheme.SEPIA.id
+            prefs[PrefKeys.INTERLINEAR_COMPACT_MODE] = false
+            prefs[PrefKeys.INTERLINEAR_GRAMMAR_COLORS] = true
+            prefs[PrefKeys.INTERLINEAR_SHOW_TRANSLIT] = true
+            prefs[PrefKeys.INTERLINEAR_SHOW_MORPH_TAGS] = true
+            prefs[PrefKeys.READER_FONT_STYLE] = ReaderFontStyle.NEWSREADER.id
+            prefs[PrefKeys.READER_LINE_SPACING] = ReaderLineSpacing.COMFORTABLE.id
+            prefs[PrefKeys.READER_TEXT_ALIGNMENT] = ReaderTextAlignment.START.id
+            prefs[PrefKeys.READER_HORIZONTAL_MARGIN] = ReaderHorizontalMargin.MEDIUM.id
+            prefs[PrefKeys.READER_LAYOUT_STYLE] = ReaderLayoutStyle.CLEAN_VERSES.id
+            prefs[PrefKeys.SHOW_VERSE_STUDY_CHIPS] = false
+            prefs[PrefKeys.KEEP_READER_SCREEN_ON] = false
+            prefs[PrefKeys.DAILY_REMINDER_ENABLED] = false
+            prefs[PrefKeys.VERSE_OF_DAY_NOTIF_ENABLED] = false
+            prefs[PrefKeys.DEVOTIONAL_NIGHT_VIGIL_ENABLED] = false
+            prefs[PrefKeys.DEVOTIONAL_NIGHT_VIGIL_PROMPT_DISMISSED] = false
+            prefs[PrefKeys.DEVOTIONAL_FONT_SIZE_SP] = 18f
+        }
+    }
 }
+

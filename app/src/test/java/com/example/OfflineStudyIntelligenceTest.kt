@@ -3,6 +3,7 @@ package com.example
 import com.example.data.model.BibleBook
 import com.example.data.model.BibleVerse
 import com.example.data.model.VerseCommentary
+import com.example.data.model.VerseNote
 import com.example.domain.AssistantActiveRef
 import com.example.domain.AssistantAnswerPayload
 import com.example.domain.AssistantCommentaryHit
@@ -13,13 +14,14 @@ import com.example.domain.AssistantOutlineConverter
 import com.example.domain.AssistantPanoramaHit
 import com.example.domain.AssistantPersonalNoteHit
 import com.example.domain.AssistantStrongHit
+import com.example.domain.AssistantStudyMode
 import com.example.domain.AssistantTranslationComparison
 import com.example.domain.AssistantVerseHit
 import com.example.domain.AssistantModelStatus
 import com.example.domain.BiblicalCharacterCatalog
-import com.example.domain.E5LiteRtBackend
 import com.example.domain.ExtractedSourceKind
 import com.example.domain.GraniteLiteRtBackend
+import com.example.domain.GraniteModelDownloadState
 import com.example.domain.GraniteModelManager
 import com.example.domain.HuggingFaceBpeTokenizer
 import com.example.domain.OfflineBiblicalAssistantEngine
@@ -29,7 +31,6 @@ import com.example.domain.OfflinePortugueseProofreader
 import com.example.domain.OfflineReferenceDetector
 import com.example.domain.PersonQuestionAspect
 import com.example.domain.PtBrLiteRtNeuralEngine
-import com.example.domain.XlmrUnigramTokenizer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -935,82 +936,6 @@ class OfflineStudyIntelligenceTest {
     }
 
     @Test
-    fun xlmrTokenizerAndE5IndexCacheRoundTripWork() {
-        val tsv = listOf(
-            "<s>\t0.0",
-            "<pad>\t0.0",
-            "</s>\t0.0",
-            "<unk>\t0.0",
-            "\u2581query\t-2.1",
-            ":\t-1.5",
-            "\u2581\t-1.0",
-            "\u2581amor\t-2.0",
-            "\u2581de\t-1.2",
-            "\u2581Deus\t-1.8",
-            "a\t-4.5",
-            "m\t-4.8",
-            "o\t-4.2",
-            "r\t-4.4",
-            "\u2581fe\t-2.2",
-            "\u2581fé\t-2.1"
-        ).joinToString("\n")
-
-        val tokenizer = XlmrUnigramTokenizer.loadFromTsvText(tsv)
-        assertEquals(0, tokenizer.bosId)
-        assertEquals(1, tokenizer.padId)
-        assertEquals(2, tokenizer.eosId)
-        assertEquals(3, tokenizer.unkId)
-
-        val encoded = tokenizer.encode("query: amor de Deus", maxLength = 16)
-        assertEquals(16, encoded.inputIds.size)
-        assertEquals(16, encoded.attentionMask.size)
-        assertEquals(0L, encoded.inputIds[0]) // <s>
-        assertEquals(4L, encoded.inputIds[1]) // ▁query
-        assertEquals(7L, encoded.inputIds[3]) // ▁amor preferred over char split
-        assertEquals(8L, encoded.inputIds[4]) // ▁de
-        assertEquals(9L, encoded.inputIds[5]) // ▁Deus
-        assertEquals(2L, encoded.inputIds[encoded.activeTokenCount - 1]) // </s>
-        assertEquals(1L, encoded.attentionMask[encoded.activeTokenCount - 1])
-        assertEquals(0L, encoded.attentionMask[encoded.activeTokenCount])
-        assertEquals(1L, encoded.inputIds[encoded.activeTokenCount]) // <pad>
-
-        // Verify binary vector cache save/load round-trip
-        val tmpFile = File.createTempFile("e5_cache_test", ".bin")
-        try {
-            val dim = 4
-            val original = E5LiteRtBackend.CachedE5Index(
-                dictVectors = mapOf("graca" to floatArrayOf(0.5f, 0.5f, 0.5f, 0.5f)),
-                panoramaVectors = mapOf(45 to floatArrayOf(0.1f, 0.2f, 0.3f, 0.4f)),
-                harmonyVectors = mapOf("ev1" to floatArrayOf(0.25f, 0.25f, 0.25f, 0.75f)),
-                characterVectors = mapOf("jezabel" to floatArrayOf(0.8f, 0.1f, 0.2f, 0.3f)),
-                devotionalVectors = mapOf(0 to floatArrayOf(0.9f, 0.0f, 0.1f, 0.2f))
-            )
-            E5LiteRtBackend.saveIndexCache(tmpFile, original, dim)
-            val loaded = E5LiteRtBackend.loadIndexCache(
-                file = tmpFile,
-                expectedDim = dim,
-                expectedDictCount = 1,
-                expectedPanoramaCount = 1,
-                expectedHarmonyCount = 1,
-                expectedCharacterCount = 1,
-                expectedDevotionalCount = 1
-            )
-            assertNotNull(loaded)
-            assertEquals(0.8f, loaded!!.characterVectors["jezabel"]!![0], 1e-6f)
-            assertEquals(0.4f, loaded.panoramaVectors[45]!![3], 1e-6f)
-            assertNull(
-                "Cache mismatch in counts must invalidate cleanly",
-                E5LiteRtBackend.loadIndexCache(tmpFile, dim, 2, 1, 1, 1, 1)
-            )
-        } finally {
-            tmpFile.delete()
-        }
-
-        assertTrue(AssistantModelStatus.READY_E5_NEURAL.barLabel.contains("E5"))
-        assertTrue(AssistantModelStatus.DOWNLOADING_E5.barLabel.contains("E5"))
-    }
-
-    @Test
     fun graniteBpeTokenizerBucketAndCacheRoundTripWork() {
         val sampleTokenizerJson = """
             {
@@ -1069,6 +994,10 @@ class OfflineStudyIntelligenceTest {
         """.trimIndent()
 
         val tokenizer = HuggingFaceBpeTokenizer.loadFromJsonText(sampleTokenizerJson)
+        val fromStream = HuggingFaceBpeTokenizer.loadFromJsonStream(sampleTokenizerJson.byteInputStream(Charsets.UTF_8))
+        assertEquals(tokenizer.vocabSize, fromStream.vocabSize)
+        assertTrue(fromStream.encodePadded("amor de fé", targetLength = 12).inputIds.contentEquals(tokenizer.encodePadded("amor de fé", targetLength = 12).inputIds))
+        assertFalse(com.example.domain.GraniteModelDownloadState().isBundledAssetPack)
         assertEquals(2, tokenizer.bosId)
         assertEquals(0, tokenizer.padId)
         assertEquals(1, tokenizer.eosId)
@@ -1112,7 +1041,7 @@ class OfflineStudyIntelligenceTest {
             assertEquals(512, GraniteLiteRtBackend.selectBucketSeqLen(buckets, 400))
             assertEquals(512, GraniteLiteRtBackend.selectBucketSeqLen(buckets, 700))
 
-            // Granite binary index cache round-trip & magic isolation from E5 cache
+            // Granite binary index cache round-trip & invalid magic rejection
             val idx = GraniteLiteRtBackend.CachedGraniteIndex(
                 dictVectors = mapOf("fe" to floatArrayOf(0.5f, 0.5f, 0.5f, 0.5f)),
                 panoramaVectors = mapOf(19 to floatArrayOf(0.2f, 0.4f, 0.6f, 0.4f)),
@@ -1124,7 +1053,14 @@ class OfflineStudyIntelligenceTest {
             val loadedIdx = GraniteLiteRtBackend.loadIndexCache(idxBin, 4, 1, 1, 1, 1, 1)
             assertNotNull(loadedIdx)
             assertEquals(0.7f, loadedIdx!!.characterVectors["davi"]!![0], 1e-6f)
-            assertNull("Granite cache magic must not load as E5 cache", E5LiteRtBackend.loadIndexCache(idxBin, 4, 1, 1, 1, 1, 1))
+            assertNull("Cache mismatch in counts must invalidate cleanly", GraniteLiteRtBackend.loadIndexCache(idxBin, 4, 2, 1, 1, 1, 1))
+            val wrongMagicBin = File.createTempFile("wrong_magic_idx", ".bin")
+            try {
+                wrongMagicBin.writeBytes(byteArrayOf(0x45, 0x35, 0x49, 0x44, 0x00, 0x00, 0x00, 0x01))
+                assertNull("Corrupted or foreign magic must be rejected", GraniteLiteRtBackend.loadIndexCache(wrongMagicBin, 4, 1, 1, 1, 1, 1))
+            } finally {
+                wrongMagicBin.delete()
+            }
         } finally {
             tokBin.delete()
             idxBin.delete()
@@ -1134,5 +1070,374 @@ class OfflineStudyIntelligenceTest {
         assertTrue(AssistantModelStatus.DOWNLOADING_GRANITE.barLabel.contains("Granite"))
         assertTrue(GraniteModelManager.MODEL_URL.contains("litert-community/granite-embedding-311m-multilingual-r2"))
         assertTrue(GraniteModelManager.TOKENIZER_URL.contains("tokenizer.json"))
+    }
+
+    @Test
+    fun graniteHybridVerseAndNoteRerankingCacheAndResumeWork() {
+        // 1) Granite score scaling preserves exact lexical signals while boosting semantic matches
+        assertEquals(0, PtBrLiteRtNeuralEngine.scoreVerseGraniteBonus(0.35f))
+        assertTrue(PtBrLiteRtNeuralEngine.scoreVerseGraniteBonus(0.76f) >= 18)
+        assertEquals(0f, PtBrLiteRtNeuralEngine.scorePersonalNoteGraniteBonus(0.40f), 1e-4f)
+        assertTrue(PtBrLiteRtNeuralEngine.scorePersonalNoteGraniteBonus(0.75f) >= 5.0f)
+
+        // 2) Hybrid verse reranking promotes semantically relevant verse over lexical tie without displacing multi-term exact match
+        val candidates = listOf(
+            BibleVerse(translationId = "pt-kjf", bookId = 45, chapter = 8, verse = 1, text = "Nenhuma condenação há para os que estão em Cristo paz."),
+            BibleVerse(translationId = "pt-kjf", bookId = 50, chapter = 4, verse = 7, text = "E a paz de Deus guardará o vosso coração da inquietação e do medo."),
+            BibleVerse(translationId = "pt-kjf", bookId = 43, chapter = 14, verse = 27, text = "Deixo-vos a paz, a minha paz vos dou; não se turbe o vosso coração nem tema.")
+        )
+        val booksMap = (sampleBooks + listOf(
+            BibleBook(45, "Romanos", "Rm", "NT", "GREEK", 16),
+            BibleBook(50, "Filipenses", "Fp", "NT", "GREEK", 4)
+        )).associateBy { it.id }
+
+        val rankedVerses = OfflineBiblicalAssistantEngine.scoreAndRankThematicVerses(
+            candidates = candidates,
+            coreKeywords = listOf("paz"),
+            expandedTerms = listOf("quietude"),
+            keyPassageKeys = emptySet(),
+            personalNoteKeys = emptySet(),
+            booksById = booksMap,
+            translationShortName = "KJF",
+            limit = 3,
+            semanticScorer = { v ->
+                when (v.bookId) {
+                    50 -> 20 // Filipenses 4:7 strongly matches anxiety/fear semantically
+                    43 -> 14 // João 14:27 gets affinity badge
+                    else -> 2
+                }
+            }
+        )
+        assertEquals(3, rankedVerses.size)
+        assertEquals("Filipenses 4:7", rankedVerses[0].referenceLabel)
+        assertEquals("Afinidade semântica", rankedVerses[0].badge)
+        assertEquals("João 14:27", rankedVerses[1].referenceLabel)
+
+        // 3) Hybrid Caderno note ranking rescues notes written in different words while combining lexical + semantic signals
+        val notes = listOf(
+            VerseNote(
+                id = 1L,
+                bookId = 19,
+                chapter = 23,
+                verse = 4,
+                title = "Lista de compras e datas",
+                contentRich = "Anotar horários da semana.",
+                updatedAt = 100L
+            ),
+            VerseNote(
+                id = 2L,
+                bookId = 50,
+                chapter = 4,
+                verse = 6,
+                title = "Entrega e confiança nas provações",
+                contentRich = "Quando o coração aperta de medo, apresentar tudo em oração com ações de graças.",
+                tags = "oração, confiança",
+                updatedAt = 200L
+            ),
+            VerseNote(
+                id = 3L,
+                bookId = 40,
+                chapter = 6,
+                verse = 34,
+                title = "Ansiedade e o amanhã",
+                contentRich = "Vencer a ansiedade buscando primeiro o Reino.",
+                updatedAt = 150L
+            )
+        )
+        val rankedNotes = OfflineBiblicalAssistantEngine.rankPersonalNotesHybrid(
+            notes = notes,
+            normTerms = listOf("ansiedade"),
+            limit = 3,
+            semanticNoteScorer = { n ->
+                when (n.id) {
+                    2L -> 5.8f // Sem palavra literal "ansiedade", mas altamente semântica
+                    3L -> 3.0f // Lexical + semântica combinadas
+                    else -> 0.5f
+                }
+            }
+        )
+        assertEquals(2, rankedNotes.size)
+        assertTrue("Semantic-only note (id=2) must be rescued", rankedNotes.any { it.id == 2L })
+        assertTrue("Lexical+semantic note (id=3) must stay prioritized", rankedNotes.any { it.id == 3L })
+        assertEquals(3L, rankedNotes[0].id) // Lexical (3.0) + Semantic (3.0) = 6.0 > 5.8
+
+        // 4) Thread-safe bounded LRU embedding cache evicts oldest unused entry and isolates mutations
+        val cache = GraniteLiteRtBackend.LruEmbeddingCache(maxEntries = 2)
+        val vecA = floatArrayOf(1f, 0f)
+        cache.put("a", vecA)
+        vecA[0] = 99f // mutate original array
+        assertEquals(1f, cache.get("a")!![0], 1e-6f) // isolated copy
+        cache.put("b", floatArrayOf(0f, 1f))
+        assertNotNull(cache.get("a")) // touch "a" so "b" becomes LRU
+        cache.put("c", floatArrayOf(0.5f, 0.5f))
+        assertEquals(2, cache.size())
+        assertNull(cache.get("b"))
+        assertNotNull(cache.get("a"))
+        assertNotNull(cache.get("c"))
+        cache.clear()
+        assertEquals(0, cache.size())
+
+        // 5) Resumable HTTP Range parsing, 200/206/416 decision, and partial staging byte accounting
+        val parsed206 = GraniteModelManager.parseContentRangeHeader("bytes 1048576-336176031/336176032")
+        assertNotNull(parsed206)
+        assertEquals(1048576L, parsed206!!.startOffset)
+        assertEquals(336176032L, parsed206.totalBytes)
+
+        val (act206, tot206) = GraniteModelManager.decideResumeAction(
+            responseCode = 206,
+            requestedOffset = 1048576L,
+            contentRangeHeader = "bytes 1048576-336176031/336176032",
+            contentLength = 335127456L,
+            minExpectedBytes = 200_000_000L
+        )
+        assertEquals(GraniteModelManager.ResumeResponseAction.APPEND_FROM_OFFSET, act206)
+        assertEquals(336176032L, tot206)
+
+        val (act200, _) = GraniteModelManager.decideResumeAction(
+            responseCode = 200,
+            requestedOffset = 1048576L,
+            contentRangeHeader = null,
+            contentLength = 336176032L,
+            minExpectedBytes = 200_000_000L
+        )
+        assertEquals(GraniteModelManager.ResumeResponseAction.RESTART_OVERWRITE, act200)
+
+        val (act416Done, _) = GraniteModelManager.decideResumeAction(
+            responseCode = 416,
+            requestedOffset = 336176032L,
+            contentRangeHeader = "bytes */336176032",
+            contentLength = 0L,
+            minExpectedBytes = 200_000_000L
+        )
+        assertEquals(GraniteModelManager.ResumeResponseAction.ALREADY_COMPLETE, act416Done)
+
+        val (act416Reset, _) = GraniteModelManager.decideResumeAction(
+            responseCode = 416,
+            requestedOffset = 400_000_000L,
+            contentRangeHeader = "bytes */336176032",
+            contentLength = 0L,
+            minExpectedBytes = 200_000_000L
+        )
+        assertEquals(GraniteModelManager.ResumeResponseAction.RESET_AND_RETRY, act416Reset)
+
+        val tempStageDir = File(System.getProperty("java.io.tmpdir"), "granite_stage_test_${System.nanoTime()}")
+        try {
+            tempStageDir.mkdirs()
+            File(tempStageDir, "${GraniteModelManager.TOKENIZER_FILE_NAME}${GraniteModelManager.PART_SUFFIX}")
+                .writeBytes(ByteArray(10_000))
+            File(tempStageDir, "${GraniteModelManager.MODEL_FILE_NAME}${GraniteModelManager.PART_SUFFIX}")
+                .writeBytes(ByteArray(50_000))
+            assertEquals(60_000L, GraniteModelManager.computeStagedBytes(tempStageDir))
+        } finally {
+            tempStageDir.deleteRecursively()
+        }
+
+        val partialState = GraniteModelDownloadState(
+            isInstalled = false,
+            partialDownloadedBytes = 180_000_000L,
+            totalEstimatedBytes = 368_000_000L,
+            requiresMeteredConfirmation = true
+        )
+        assertTrue(partialState.hasPartialDownload)
+        assertEquals(180, partialState.downloadedMb)
+        assertEquals(188, partialState.remainingEstimatedMb)
+    }
+
+    @Test
+    fun assistantStudyModeDetectionDepthNoteDraftAndPrintableOutlineWork() {
+        // 1) Automatic study mode & depth detection (zero visible selector)
+        val sermon = OfflineBiblicalAssistantEngine.detectStudyModeAndDepth(
+            question = "Quero um esboço de sermão sobre Romanos 8"
+        )
+        assertEquals(AssistantStudyMode.SERMON, sermon.studyMode)
+        assertFalse(sermon.isDeepAnalysis)
+
+        val exegesisDeep = OfflineBiblicalAssistantEngine.detectStudyModeAndDepth(
+            question = "Faça uma análise detalhada no grego original de João 1:1"
+        )
+        assertEquals(AssistantStudyMode.EXEGESIS, exegesisDeep.studyMode)
+        assertTrue(exegesisDeep.isDeepAnalysis)
+
+        val devotional = OfflineBiblicalAssistantEngine.detectStudyModeAndDepth(
+            question = "Como vencer a ansiedade e ter consolo no dia a dia?"
+        )
+        assertEquals(AssistantStudyMode.DEVOTIONAL, devotional.studyMode)
+        assertFalse(devotional.isDeepAnalysis)
+
+        val doctrine = OfflineBiblicalAssistantEngine.detectStudyModeAndDepth(
+            question = "Explique a doutrina da justificação pela fé"
+        )
+        assertEquals(AssistantStudyMode.DOCTRINE, doctrine.studyMode)
+
+        val panorama = OfflineBiblicalAssistantEngine.detectStudyModeAndDepth(
+            question = "Quem escreveu a carta aos Filipenses e em qual época?"
+        )
+        assertEquals(AssistantStudyMode.PANORAMA, panorama.studyMode)
+
+        val balanced = OfflineBiblicalAssistantEngine.detectStudyModeAndDepth(
+            question = "O que a Bíblia diz sobre gratidão?"
+        )
+        assertEquals(AssistantStudyMode.BALANCED, balanced.studyMode)
+        assertFalse(balanced.isDeepAnalysis)
+
+        // Sticky inheritance on follow-up + "Aprofundar estudo" depth trigger
+        val prevCtx = AssistantConversationContext(
+            activeTopicKeywords = listOf("graca"),
+            studyMode = AssistantStudyMode.EXEGESIS,
+            isDeepAnalysis = false
+        )
+        val deepenedFollowUp = OfflineBiblicalAssistantEngine.detectStudyModeAndDepth(
+            question = "Aprofundar estudo",
+            previousContext = prevCtx,
+            isContextFollowUp = true
+        )
+        assertEquals(AssistantStudyMode.EXEGESIS, deepenedFollowUp.studyMode)
+        assertTrue(deepenedFollowUp.isDeepAnalysis)
+
+        // 2) Note draft and printable PDF outline conversion preserve mode, depth, anchor, and sources
+        val sampleAnswer = AssistantAnswerPayload(
+            summary = "Síntese exegética sobre a graça salvadora em Efésios 2:8.",
+            sourceBadges = listOf("Bíblia KJF", "Strong (G5485)"),
+            verses = listOf(
+                AssistantVerseHit(
+                    bookId = 49,
+                    chapter = 2,
+                    verse = 8,
+                    referenceLabel = "Efésios 2:8",
+                    text = "Porque pela graça sois salvos, por meio da fé.",
+                    translationShortName = "KJF",
+                    badge = "Texto base"
+                )
+            ),
+            strongEntries = listOf(
+                AssistantStrongHit(
+                    code = "G5485",
+                    lemma = "χάρις",
+                    transliteration = "charis",
+                    language = "Grego",
+                    shortDef = "Favor imerecido, graça divina.",
+                    usageHint = "pela graça"
+                )
+            ),
+            commentaries = listOf(
+                AssistantCommentaryHit(
+                    source = "Aquifer",
+                    referenceLabel = "Efésios 2:8",
+                    title = "Salvação pela graça",
+                    excerpt = "Paulo enfatiza que tanto a iniciativa quanto o meio da salvação procedem de Deus.",
+                    bookId = 49,
+                    chapter = 2,
+                    verse = 8,
+                    traditionLabel = "Histórico-gramatical"
+                )
+            ),
+            studyMode = AssistantStudyMode.EXEGESIS,
+            isDeepAnalysis = true,
+            updatedContext = AssistantConversationContext(
+                activeRefs = listOf(AssistantActiveRef(49, 2, 8, 8, "Efésios 2:8")),
+                studyMode = AssistantStudyMode.EXEGESIS,
+                isDeepAnalysis = true
+            )
+        )
+
+        val noteDraft = AssistantOutlineConverter.buildNoteDraftFromAnswer(
+            question = "Análise no grego de Efésios 2:8",
+            answer = sampleAnswer
+        )
+        assertEquals("Estudos do Assistente", noteDraft.folder)
+        assertEquals(49, noteDraft.bookId)
+        assertEquals(2, noteDraft.chapter)
+        assertEquals(8, noteDraft.verse)
+        assertEquals("Efésios 2:8", noteDraft.referenceLabel)
+        assertTrue(noteDraft.tags.contains("Assistente"))
+        assertTrue(noteDraft.tags.contains("Exegese"))
+        assertTrue(noteDraft.tags.contains("Aprofundado"))
+        assertTrue(noteDraft.contentRich.contains("### Versículos"))
+        assertTrue(noteDraft.contentRich.contains("G5485"))
+        assertTrue(noteDraft.contentRich.contains("### Comentários"))
+
+        val printable = AssistantOutlineConverter.buildPrintableOutline(
+            question = "Análise no grego de Efésios 2:8",
+            answer = sampleAnswer,
+            primaryTranslationId = "pt-kjf",
+            primaryTranslationShortName = "KJF",
+            now = 1_700_000_000_000L
+        )
+        assertTrue(printable.outline.subtitle.contains("Exegese"))
+        assertTrue(printable.outline.subtitle.contains("Aprofundado"))
+        assertTrue(printable.topics.isNotEmpty())
+        assertTrue(printable.trayItems.any { it.referenceLabel == "Efésios 2:8" })
+
+        // 3) Mode-aware narrative synthesis differentiates mode lead & expands depth
+        val deepSermonSummary = OfflineNarrativeSynthesizer.synthesizeTopicNarrative(
+            searchedLabel = "graça",
+            focusIntent = AssistantFollowUpIntent.NONE,
+            neuralIntent = null,
+            isContextFollowUp = false,
+            prefersOriginal = false,
+            verses = sampleAnswer.verses,
+            comparisons = emptyList(),
+            personalNotes = emptyList(),
+            strongEntries = sampleAnswer.strongEntries,
+            dictionaryEntries = emptyList(),
+            commentaries = sampleAnswer.commentaries,
+            panoramas = emptyList(),
+            devotionals = emptyList(),
+            badges = sampleAnswer.sourceBadges,
+            studyMode = AssistantStudyMode.SERMON,
+            isDeepAnalysis = true
+        )
+        assertTrue(deepSermonSummary.contains("pregação") || deepSermonSummary.contains("exposição"))
+        assertTrue(deepSermonSummary.contains("G5485"))
+    }
+
+    @Test
+    fun whatsappMessageStructurerCleansMarkupAndFormatsRichText() {
+        val whatsappMsg = """
+            Mensagem encaminhada
+            [08:15, 12/05/2026] Pastor Marcos: 🔥 *TEMA: A FIDELIDADE DE DEUS NAS PROVAÇÕES*
+            📖 _Texto-base: Filipenses 4:6-7_
+            ━━━━━━━━━━━━━━━━━━━━
+            🙏 *Introdução:*
+            Vivemos dias dificeis, mas _a oracao_ abre o caminho para o *descanso* em Cristo.
+            "Não andeis ansiosos de coisa alguma." (Fp 4:6)
+
+            1️⃣ *Entregar o coração a Deus*
+            ✅ Reconheca a soberania do *Senhor*
+            👉 Apresente cada pedido com _ações de graças_
+
+            📌 *Descansar na promessa*
+            Romanos 8:28 revela o cuidado do Pai.
+
+            ✨ *Conclusão:*
+            Permaneça firme na fe! 🙌
+        """.trimIndent()
+
+        val preview = OfflineOutlineStructurer.structure(
+            rawText = whatsappMsg,
+            sourceName = "Texto colado",
+            sourceKind = com.example.domain.ExtractedSourceKind.PASTED,
+            books = sampleBooks,
+            applyProofreading = true
+        )
+
+        assertEquals("A Fidelidade de Deus nas Provações", preview.title)
+        assertEquals("Filipenses 4:6-7", preview.baseReference)
+        assertFalse("Chat timestamp must not leak", preview.processedText.contains("08:15"))
+        assertFalse("Forward notice must not leak", preview.processedText.contains("Mensagem encaminhada"))
+        assertFalse("Divider line must be removed", preview.introduction.contains("━━"))
+
+        assertTrue("Intro should convert _italic_ to *italic*", preview.introduction.contains("*a oração*"))
+        assertTrue("Intro should convert *bold* to **bold**", preview.introduction.contains("**descanso**"))
+        assertTrue("Quoted verse should become blockquote", preview.introduction.contains("> \"Não andeis ansiosos"))
+
+        assertEquals(2, preview.topics.size)
+        assertEquals("Entregar o coração a Deus", preview.topics[0].title)
+        assertEquals("Descansar na promessa", preview.topics[1].title)
+
+        assertTrue("Emoji bullets should become clean '- ' bullets", preview.topics[0].body.contains("- Reconheca") || preview.topics[0].body.contains("- "))
+        assertTrue("Bold inside bullet should convert to **Senhor**", preview.topics[0].body.contains("**Senhor**"))
+        assertTrue("Italic inside bullet should convert to *ações de graças*", preview.topics[0].body.contains("*ações de graças*"))
+        assertTrue("Proofreading + trailing emoji cleanup in conclusion", preview.conclusion.contains("fé!") && !preview.conclusion.contains("🙌"))
     }
 }

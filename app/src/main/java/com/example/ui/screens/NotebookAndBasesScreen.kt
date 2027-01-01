@@ -87,6 +87,7 @@ import com.example.data.model.EmetAppTheme
 import com.example.data.model.HighlightTheme
 import com.example.data.model.NotebookExportScope
 import com.example.data.model.ReadingPlanDay
+import com.example.data.model.StudyResetSelection
 import com.example.data.model.VerseBookmark
 import com.example.data.model.VerseHighlight
 import com.example.data.model.VerseNote
@@ -96,6 +97,9 @@ import com.example.domain.ImportOutcome
 import com.example.domain.ReadingPlanCatalog
 import com.example.domain.RichTextEngine
 import com.example.domain.StudyCrossLinkEngine
+import com.example.ui.components.ResetProgressAndDataDialog
+import com.example.ui.components.ResetProgressAndDataSettingsCard
+import com.example.ui.components.StudyResetSummaryCounts
 import com.example.ui.theme.EditorialSerifFamily
 import com.example.ui.viewmodel.LibraryDownloadUiState
 import com.example.ui.viewmodel.LuminaConnectionStatus
@@ -161,6 +165,8 @@ fun NotebookAndBasesScreen(
     onOpenAudioSettings: () -> Unit = {},
     luminaState: LuminaUiState = LuminaUiState(),
     onOpenLuminaConnect: () -> Unit = {},
+    resetCounts: StudyResetSummaryCounts = StudyResetSummaryCounts(),
+    onExecuteStudyReset: (StudyResetSelection) -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -176,6 +182,7 @@ fun NotebookAndBasesScreen(
     var selectedNoteFolder by remember { mutableStateOf<String?>(null) }
     var selectedNoteTag by remember { mutableStateOf<String?>(null) }
     var showResetPlanDialog by remember { mutableStateOf(false) }
+    var pendingResetDialogInitialSelection by remember { mutableStateOf<StudyResetSelection?>(null) }
     var planDayFilter by remember(activeReadingPlanId) { mutableStateOf("PENDING") }
     var visiblePlanDaysLimit by remember(activeReadingPlanId, planDayFilter) { mutableIntStateOf(20) }
     var bookProgressTestamentFilter by remember { mutableStateOf("ALL") }
@@ -302,6 +309,9 @@ fun NotebookAndBasesScreen(
                         onOpenPlanDay = onOpenReadingPlanDay,
                         onTogglePlanDay = onToggleReadingPlanDay,
                         onRequestResetPlan = { showResetPlanDialog = true },
+                        onOpenResetCenter = { initialSel ->
+                            pendingResetDialogInitialSelection = initialSel
+                        },
                         onJumpToBook = { bId, ch -> onJumpToPassage(bId, ch, null) },
                         dayFilter = planDayFilter,
                         onChangeDayFilter = { planDayFilter = it },
@@ -991,6 +1001,16 @@ fun NotebookAndBasesScreen(
                                     }
                                 }
                             }
+
+                            // Reset Center Card (Bible progress, reading plans, devotional, history, and all study data)
+                            item(key = "reset_progress_and_data_settings_card") {
+                                ResetProgressAndDataSettingsCard(
+                                    counts = resetCounts,
+                                    onOpenResetDialog = { initialSel ->
+                                        pendingResetDialogInitialSelection = initialSel
+                                    }
+                                )
+                            }
                         }
 
                         2 -> {
@@ -1167,7 +1187,23 @@ fun NotebookAndBasesScreen(
                 onResetReadingPlan(activeReadingPlanId)
                 showResetPlanDialog = false
             },
-            onDismiss = { showResetPlanDialog = false }
+            onDismiss = { showResetPlanDialog = false },
+            onOpenAdvancedReset = {
+                showResetPlanDialog = false
+                pendingResetDialogInitialSelection = StudyResetSelection.progressOnly()
+            }
+        )
+    }
+
+    pendingResetDialogInitialSelection?.let { initialSelection ->
+        ResetProgressAndDataDialog(
+            initialSelection = initialSelection,
+            counts = resetCounts,
+            onConfirmReset = { confirmedSelection ->
+                onExecuteStudyReset(confirmedSelection)
+                pendingResetDialogInitialSelection = null
+            },
+            onDismiss = { pendingResetDialogInitialSelection = null }
         )
     }
 

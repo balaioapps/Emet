@@ -32,6 +32,7 @@ import com.example.data.model.StrongCooccurrenceVerse
 import com.example.data.model.StrongEntry
 import com.example.data.model.StrongGlossStat
 import com.example.data.model.StrongOccurrence
+import com.example.data.model.StudyResetSelection
 import com.example.data.model.VerseBookmark
 import com.example.data.model.VerseCommentary
 import com.example.data.model.VerseHighlight
@@ -868,6 +869,44 @@ class EmetRepository(
 
     suspend fun resetReadingPlan(planId: String) = withContext(Dispatchers.IO) {
         dao.resetReadingPlan(planId)
+    }
+
+    suspend fun resetAllReadingPlans() = withContext(Dispatchers.IO) {
+        dao.resetAllReadingPlans()
+    }
+
+    suspend fun clearBibleReadingProgress() = withContext(Dispatchers.IO) {
+        dao.clearAllCompletedChapters()
+    }
+
+    suspend fun clearDevotionalProgress() {
+        preferencesStore.clearDevotionalProgress()
+    }
+
+    suspend fun executeStudyReset(selection: StudyResetSelection) = withContext(Dispatchers.IO) {
+        if (!selection.hasAnySelection) return@withContext
+        if (selection.resetBibleProgress) {
+            dao.clearAllCompletedChapters()
+        }
+        if (selection.resetReadingPlans) {
+            dao.resetAllReadingPlans()
+        }
+        if (selection.resetDevotionalProgress) {
+            preferencesStore.clearDevotionalProgress()
+        }
+        if (selection.resetHistoryAndRecents) {
+            dao.clearPassageHistory()
+            preferencesStore.clearRecentStrongCodes()
+        }
+        if (selection.resetNotesAndHighlights) {
+            dao.clearNotesHighlightsAndBookmarks()
+        }
+        if (selection.resetOutlinesAndSchedule) {
+            dao.clearOutlinesSeriesAndSchedule()
+        }
+        if (selection.resetFavoritesAndPreferences) {
+            preferencesStore.resetStudyPreferencesToDefaults()
+        }
     }
 
     // Passage History & Bookmarks

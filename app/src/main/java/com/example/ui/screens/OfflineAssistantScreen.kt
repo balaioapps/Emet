@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -45,10 +46,17 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.OfflinePin
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -67,6 +75,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -83,8 +92,9 @@ import com.example.domain.AssistantConversationContext
 import com.example.domain.AssistantFollowUpIntent
 import com.example.domain.AssistantMessage
 import com.example.domain.AssistantModelStatus
-import com.example.domain.E5ModelDownloadState
-import com.example.domain.E5SemanticModelManager
+import com.example.domain.AssistantNoteDraft
+import com.example.domain.AssistantOutlineConverter
+import com.example.domain.AssistantStudyMode
 import com.example.domain.GraniteModelDownloadState
 import com.example.domain.GraniteModelManager
 import com.example.domain.VerseShareFormatter
@@ -108,24 +118,32 @@ fun OfflineAssistantScreen(
     modelStatus: AssistantModelStatus = AssistantModelStatus.READY_LITERT,
     graniteModelState: GraniteModelDownloadState = GraniteModelDownloadState(),
     graniteIndexProgress: Float = 0f,
-    e5ModelState: E5ModelDownloadState = E5ModelDownloadState(),
-    e5IndexProgress: Float = 0f,
-    onDownloadGraniteModel: () -> Unit = {},
+    onDownloadGraniteModel: (Boolean) -> Unit = { _ -> },
+    onPauseGraniteDownload: () -> Unit = {},
+    onDismissGraniteMeteredWarning: () -> Unit = {},
+    onDiscardGranitePartialDownload: () -> Unit = {},
     onUninstallGraniteModel: () -> Unit = {},
-    onDownloadE5Model: () -> Unit = {},
-    onUninstallE5Model: () -> Unit = {},
     onAskQuestion: (String) -> Unit,
     onClearConversation: () -> Unit,
     onClearContext: () -> Unit = {},
     onJumpToVerse: (Int, Int, Int?) -> Unit,
     onSelectStrong: (String) -> Unit,
     onConvertToOutline: (String, AssistantAnswerPayload) -> Unit = { _, _ -> },
+    onBuildNoteDraft: (String, AssistantAnswerPayload) -> AssistantNoteDraft = { q, a ->
+        AssistantOutlineConverter.buildNoteDraftFromAnswer(q, a)
+    },
+    onSaveAsNote: (title: String, folder: String, tags: String, bookId: Int, chapter: Int, verse: Int, contentRich: String) -> Unit = { _, _, _, _, _, _, _ -> },
+    onSavePdf: (String, AssistantAnswerPayload) -> Unit = { _, _ -> },
+    onSharePdf: (String, AssistantAnswerPayload) -> Unit = { _, _ -> },
+    onCompareVerse: (Int, Int) -> Unit = { _, _ -> },
     onCopiedMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var inputText by rememberSaveable { mutableStateOf("") }
     var showModelDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingNoteDraft by remember { mutableStateOf<AssistantNoteDraft?>(null) }
+    var pendingPdfExport by remember { mutableStateOf<Pair<String, AssistantAnswerPayload>?>(null) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(messages.size, isBusy) {
@@ -179,9 +197,7 @@ fun OfflineAssistantScreen(
                 ) {
                     val isAnyBusy = modelStatus == AssistantModelStatus.INDEXING ||
                         modelStatus == AssistantModelStatus.DOWNLOADING_GRANITE ||
-                        modelStatus == AssistantModelStatus.DOWNLOADING_E5 ||
-                        graniteModelState.isDownloading ||
-                        e5ModelState.isDownloading
+                        graniteModelState.isDownloading
                     if (isAnyBusy) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(15.dp),
@@ -199,8 +215,8 @@ fun OfflineAssistantScreen(
                     val statusText = when {
                         graniteModelState.isDownloading && !graniteModelState.statusMessage.isNullOrBlank() ->
                             graniteModelState.statusMessage
-                        e5ModelState.isDownloading && !e5ModelState.statusMessage.isNullOrBlank() ->
-                            e5ModelState.statusMessage
+                        graniteModelState.hasPartialDownload ->
+                            "100% offline · ${modelStatus.barLabel} · Granite ${graniteModelState.downloadedMb} MB salvos"
                         else ->
                             "100% offline · ${modelStatus.barLabel} · $activeTranslationName"
                     }
@@ -212,17 +228,16 @@ fun OfflineAssistantScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                val hasOptionalModel = graniteModelState.isInstalled || e5ModelState.isInstalled
                 IconButton(
                     onClick = { showModelDialog = true },
-                    modifier = Modifier.testTag("assistant_e5_model_button")
+                    modifier = Modifier.testTag("assistant_granite_model_button")
                 ) {
                     Icon(
-                        imageVector = if (hasOptionalModel) Icons.Rounded.Tune else Icons.Rounded.Download,
-                        contentDescription = if (hasOptionalModel) {
-                            "Gerenciar modelos neurais offline"
+                        imageVector = if (graniteModelState.isInstalled) Icons.Rounded.Tune else Icons.Rounded.Download,
+                        contentDescription = if (graniteModelState.isInstalled) {
+                            "Gerenciar Granite 311M offline"
                         } else {
-                            "Baixar modelo neural PT-BR"
+                            "Baixar Granite 311M offline"
                         },
                         tint = MaterialTheme.colorScheme.onSecondaryContainer
                     )
@@ -243,7 +258,6 @@ fun OfflineAssistantScreen(
         }
 
         if (showModelDialog) {
-            val anyDownloadActive = graniteModelState.isDownloading || e5ModelState.isDownloading
             AlertDialog(
                 onDismissRequest = { showModelDialog = false },
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -260,20 +274,17 @@ fun OfflineAssistantScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = when (modelStatus) {
-                                AssistantModelStatus.READY_GRANITE_NEURAL ->
-                                    "Ativo: Granite 311M Neural R2 (nível Gemma-3 em PT-BR, sem chave)."
-                                AssistantModelStatus.READY_E5_NEURAL ->
-                                    "Ativo: E5-Small Neural multilíngue INT8 (~${E5SemanticModelManager.ESTIMATED_SIZE_MB} MB)."
-                                else ->
-                                    "Ativo: ${modelStatus.barLabel} (embutido e leve)."
+                            text = if (modelStatus == AssistantModelStatus.READY_GRANITE_NEURAL) {
+                                "Ativo: Granite 311M Neural R2 (nível Gemma-3 em PT-BR, sem chave)."
+                            } else {
+                                "Ativo: ${modelStatus.barLabel} (embutido e leve)."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Modelos 100% públicos (sem API key, token ou login). Baixe com 1 toque e use offline para entender sinônimos, perguntas amplas e passagens complexas sem inventar dados bíblicos.",
+                            text = "Modelo 100% público da IBM (sem API key, token ou login). Baixe com 1 toque e use offline para entender sinônimos, perguntas amplas e passagens complexas sem inventar dados bíblicos.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -308,7 +319,11 @@ fun OfflineAssistantScreen(
                                         color = MaterialTheme.colorScheme.primary
                                     ) {
                                         Text(
-                                            text = if (modelStatus == AssistantModelStatus.READY_GRANITE_NEURAL) "Ativo" else "Recomendado",
+                                            text = when {
+                                                modelStatus == AssistantModelStatus.READY_GRANITE_NEURAL -> "Ativo"
+                                                graniteModelState.isBundledAssetPack -> "Incluído"
+                                                else -> "Recomendado"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onPrimary,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -316,7 +331,11 @@ fun OfflineAssistantScreen(
                                     }
                                 }
                                 Text(
-                                    text = "~${GraniteModelManager.ESTIMATED_SIZE_MB} MB · Apache 2.0 · Sem chave/login · vocabulário Gemma-3 em 51 idiomas.",
+                                    text = if (graniteModelState.isBundledAssetPack) {
+                                        "~${GraniteModelManager.ESTIMATED_SIZE_MB} MB · Apache 2.0 · Incluído no pacote do app (Play Asset Delivery)."
+                                    } else {
+                                        "~${GraniteModelManager.ESTIMATED_SIZE_MB} MB · Apache 2.0 · Sem chave/login · vocabulário Gemma-3 em 51 idiomas."
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -340,6 +359,16 @@ fun OfflineAssistantScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
+                                } else if (graniteModelState.hasPartialDownload) {
+                                    LinearProgressIndicator(
+                                        progress = { graniteModelState.progressFraction.coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Text(
+                                        text = "${graniteModelState.downloadedMb} / ${GraniteModelManager.ESTIMATED_SIZE_MB} MB salvos · ~${graniteModelState.remainingEstimatedMb} MB restantes",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
                                 }
                                 graniteModelState.errorMessage?.let { err ->
                                     Text(
@@ -348,131 +377,146 @@ fun OfflineAssistantScreen(
                                         color = MaterialTheme.colorScheme.error
                                     )
                                 }
-                                if (!graniteModelState.isInstalled) {
-                                    FilledTonalButton(
-                                        onClick = onDownloadGraniteModel,
-                                        enabled = !anyDownloadActive,
+                                if (graniteModelState.requiresMeteredConfirmation && !graniteModelState.isInstalled) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)
+                                        ),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("assistant_granite_download_button")
+                                            .testTag("assistant_granite_metered_warning")
                                     ) {
-                                        Text(
-                                            if (graniteModelState.isDownloading) "Baixando Granite…"
-                                            else "Baixar Granite 311M (~${GraniteModelManager.ESTIMATED_SIZE_MB} MB)"
-                                        )
-                                    }
-                                } else {
-                                    OutlinedButton(
-                                        onClick = { onUninstallGraniteModel() },
-                                        enabled = !anyDownloadActive,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("assistant_granite_remove_button")
-                                    ) {
-                                        Text("Remover Granite (~${GraniteModelManager.ESTIMATED_SIZE_MB} MB)")
-                                    }
-                                }
-                            }
-                        }
-
-                        // Option 2 (Compact fallback): E5-Small INT8 (~117 MB)
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(
-                                0.75.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "E5-Small Neural INT8",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    if (modelStatus == AssistantModelStatus.READY_E5_NEURAL) {
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = MaterialTheme.colorScheme.secondary
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.WarningAmber,
+                                                    contentDescription = "Aviso de rede móvel",
+                                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = "Você está usando dados móveis",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                                )
+                                            }
                                             Text(
-                                                text = "Ativo",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSecondary,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                text = if (graniteModelState.hasPartialDownload) {
+                                                    "Restam cerca de ${graniteModelState.remainingEstimatedMb} MB (${graniteModelState.downloadedMb} MB já salvos). Deseja consumir dados móveis ou aguardar o Wi-Fi?"
+                                                } else {
+                                                    "O download do Granite 311M tem ~${GraniteModelManager.ESTIMATED_SIZE_MB} MB. Deseja baixar usando dados móveis ou aguardar o Wi-Fi?"
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onTertiaryContainer
                                             )
+                                            FilledTonalButton(
+                                                onClick = { onDownloadGraniteModel(true) },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("assistant_granite_confirm_metered_button")
+                                            ) {
+                                                Text("Baixar assim mesmo")
+                                            }
+                                            OutlinedButton(
+                                                onClick = onDismissGraniteMeteredWarning,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("assistant_granite_wait_wifi_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Wifi,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Aguardar Wi-Fi")
+                                            }
                                         }
                                     }
                                 }
-                                Text(
-                                    text = "~${E5SemanticModelManager.ESTIMATED_SIZE_MB} MB · Mais leve para aparelhos modestos · Sem chave/login.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (e5ModelState.isDownloading) {
-                                    LinearProgressIndicator(
-                                        progress = { e5ModelState.progressFraction.coerceIn(0f, 1f) },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Text(
-                                        text = e5ModelState.statusMessage ?: "Baixando E5-Small…",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                } else if (modelStatus == AssistantModelStatus.INDEXING && e5ModelState.isInstalled && !graniteModelState.isInstalled) {
-                                    LinearProgressIndicator(
-                                        progress = { e5IndexProgress.coerceIn(0f, 1f) },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Text(
-                                        text = e5ModelState.statusMessage ?: "Indexando acervo neural…",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                e5ModelState.errorMessage?.let { err ->
-                                    Text(
-                                        text = err,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                }
-                                if (!e5ModelState.isInstalled) {
-                                    OutlinedButton(
-                                        onClick = onDownloadE5Model,
-                                        enabled = !anyDownloadActive,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("assistant_e5_download_button")
-                                    ) {
+                                when {
+                                    graniteModelState.isBundledAssetPack -> {
                                         Text(
-                                            if (e5ModelState.isDownloading) "Baixando E5-Small…"
-                                            else "Baixar E5-Small (~${E5SemanticModelManager.ESTIMATED_SIZE_MB} MB)"
+                                            text = "Modelo já instalado junto com o aplicativo e pronto para uso 100% offline.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                } else {
-                                    OutlinedButton(
-                                        onClick = { onUninstallE5Model() },
-                                        enabled = !anyDownloadActive,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("assistant_e5_remove_button")
-                                    ) {
-                                        Text("Remover E5-Small (~${E5SemanticModelManager.ESTIMATED_SIZE_MB} MB)")
+                                    graniteModelState.isDownloading -> {
+                                        OutlinedButton(
+                                            onClick = onPauseGraniteDownload,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("assistant_granite_pause_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Pause,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Pausar download")
+                                        }
+                                    }
+                                    !graniteModelState.isInstalled && !graniteModelState.requiresMeteredConfirmation -> {
+                                        FilledTonalButton(
+                                            onClick = { onDownloadGraniteModel(false) },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("assistant_granite_download_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (graniteModelState.hasPartialDownload) Icons.Rounded.PlayArrow else Icons.Rounded.Download,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                if (graniteModelState.hasPartialDownload) {
+                                                    "Retomar download (~${graniteModelState.remainingEstimatedMb} MB restantes)"
+                                                } else {
+                                                    "Baixar Granite 311M (~${GraniteModelManager.ESTIMATED_SIZE_MB} MB)"
+                                                }
+                                            )
+                                        }
+                                        if (graniteModelState.hasPartialDownload) {
+                                            TextButton(
+                                                onClick = onDiscardGranitePartialDownload,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("assistant_granite_discard_partial_button")
+                                            ) {
+                                                Text("Descartar arquivos parciais")
+                                            }
+                                        }
+                                    }
+                                    !graniteModelState.isInstalled -> Unit
+                                    else -> {
+                                        OutlinedButton(
+                                            onClick = { onUninstallGraniteModel() },
+                                            enabled = !graniteModelState.isDownloading,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("assistant_granite_remove_button")
+                                        ) {
+                                            Text("Remover Granite (~${GraniteModelManager.ESTIMATED_SIZE_MB} MB)")
+                                        }
                                     }
                                 }
                             }
@@ -521,17 +565,30 @@ fun OfflineAssistantScreen(
                             text = msg.text,
                             answer = msg.answer,
                             onJumpToVerse = onJumpToVerse,
+                            onCompareVerse = onCompareVerse,
                             onSelectStrong = onSelectStrong,
+                            onDeepenStudy = { submit("Aprofundar estudo") },
                             onConvertToOutline = {
                                 msg.answer?.let { payload ->
                                     onConvertToOutline(lastUserQuestion, payload)
+                                }
+                            },
+                            onSaveAsNote = {
+                                msg.answer?.let { payload ->
+                                    pendingNoteDraft = onBuildNoteDraft(lastUserQuestion, payload)
+                                }
+                            },
+                            onExportPdf = {
+                                msg.answer?.let { payload ->
+                                    pendingPdfExport = lastUserQuestion to payload
                                 }
                             },
                             onCopySummary = {
                                 val plain = msg.answer?.toPlainText(lastUserQuestion) ?: msg.text
                                 VerseShareFormatter.copyToClipboard(context, "Resposta Emet", plain)
                                 onCopiedMessage("Resposta copiada para a área de transferência!")
-                            }
+                            },
+                            onCopiedItem = onCopiedMessage
                         )
                     }
                 }
@@ -696,6 +753,40 @@ fun OfflineAssistantScreen(
             }
         }
     }
+
+    pendingNoteDraft?.let { draft ->
+        SaveAssistantNoteDialog(
+            initialDraft = draft,
+            onDismiss = { pendingNoteDraft = null },
+            onConfirmSave = { title, folder, tags, content ->
+                onSaveAsNote(
+                    title,
+                    folder,
+                    tags,
+                    draft.bookId,
+                    draft.chapter,
+                    draft.verse,
+                    content
+                )
+                pendingNoteDraft = null
+            }
+        )
+    }
+
+    pendingPdfExport?.let { (question, payload) ->
+        ExportAssistantPdfDialog(
+            studyMode = payload.studyMode,
+            onDismiss = { pendingPdfExport = null },
+            onSavePdf = {
+                pendingPdfExport = null
+                onSavePdf(question, payload)
+            },
+            onSharePdf = {
+                pendingPdfExport = null
+                onSharePdf(question, payload)
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -834,8 +925,11 @@ private fun RenderAssistantSection(
     answer: AssistantAnswerPayload,
     intent: AssistantFollowUpIntent,
     onJumpToVerse: (Int, Int, Int?) -> Unit,
-    onSelectStrong: (String) -> Unit
+    onCompareVerse: (Int, Int) -> Unit,
+    onSelectStrong: (String) -> Unit,
+    onCopiedItem: (String) -> Unit
 ) {
+    val context = LocalContext.current
     when (kind) {
         AssistantSectionKind.VERSES -> {
             val canExpandChapter = answer.expandedChapterVerses.size > answer.verses.size
@@ -854,7 +948,19 @@ private fun RenderAssistantSection(
                 }
             )
             displayedVerses.forEach { hit ->
-                AssistantVerseHitRow(hit = hit, onClick = { onJumpToVerse(hit.bookId, hit.chapter, hit.verse) })
+                AssistantVerseHitRow(
+                    hit = hit,
+                    onClick = { onJumpToVerse(hit.bookId, hit.chapter, hit.verse) },
+                    onCompareVerse = { onCompareVerse(hit.bookId, hit.chapter) },
+                    onCopyVerse = {
+                        VerseShareFormatter.copyToClipboard(
+                            context,
+                            hit.referenceLabel,
+                            "${hit.referenceLabel} (${hit.translationShortName}): ${hit.text}"
+                        )
+                        onCopiedItem("Versículo copiado!")
+                    }
+                )
             }
             if (canExpandChapter) {
                 TextButton(
@@ -915,7 +1021,18 @@ private fun RenderAssistantSection(
                 label = "Original (Léxico Strong)"
             )
             answer.strongEntries.forEach { hit ->
-                AssistantStrongHitRow(hit = hit, onClick = { onSelectStrong(hit.code) })
+                AssistantStrongHitRow(
+                    hit = hit,
+                    onClick = { onSelectStrong(hit.code) },
+                    onCopyStrong = {
+                        VerseShareFormatter.copyToClipboard(
+                            context,
+                            hit.code,
+                            "${hit.code} — ${hit.lemma} (${hit.transliteration}, ${hit.language}): ${hit.shortDef}"
+                        )
+                        onCopiedItem("Termo ${hit.code} copiado!")
+                    }
+                )
             }
         }
         AssistantSectionKind.DICTIONARY -> {
@@ -933,7 +1050,18 @@ private fun RenderAssistantSection(
                 label = "Comentários (Aquifer & Patrística)"
             )
             answer.commentaries.forEach { c ->
-                AssistantCommentaryHitRow(hit = c, onClick = { onJumpToVerse(c.bookId, c.chapter, c.verse) })
+                AssistantCommentaryHitRow(
+                    hit = c,
+                    onClick = { onJumpToVerse(c.bookId, c.chapter, c.verse) },
+                    onCopyCommentary = {
+                        VerseShareFormatter.copyToClipboard(
+                            context,
+                            "${c.source} ${c.referenceLabel}",
+                            "${c.source} · ${c.referenceLabel}: ${c.excerpt}"
+                        )
+                        onCopiedItem("Comentário copiado!")
+                    }
+                )
             }
         }
         AssistantSectionKind.PANORAMA -> {
@@ -957,7 +1085,19 @@ private fun RenderAssistantSection(
                 label = "Referências Cruzadas (TSK)"
             )
             answer.crossReferences.forEach { xr ->
-                AssistantVerseHitRow(hit = xr, onClick = { onJumpToVerse(xr.bookId, xr.chapter, xr.verse) })
+                AssistantVerseHitRow(
+                    hit = xr,
+                    onClick = { onJumpToVerse(xr.bookId, xr.chapter, xr.verse) },
+                    onCompareVerse = { onCompareVerse(xr.bookId, xr.chapter) },
+                    onCopyVerse = {
+                        VerseShareFormatter.copyToClipboard(
+                            context,
+                            xr.referenceLabel,
+                            "${xr.referenceLabel} (${xr.translationShortName}): ${xr.text}"
+                        )
+                        onCopiedItem("Referência copiada!")
+                    }
+                )
             }
         }
         AssistantSectionKind.DEVOTIONALS -> {
@@ -979,9 +1119,14 @@ private fun AssistantAnswerCard(
     text: String,
     answer: AssistantAnswerPayload?,
     onJumpToVerse: (Int, Int, Int?) -> Unit,
+    onCompareVerse: (Int, Int) -> Unit,
     onSelectStrong: (String) -> Unit,
+    onDeepenStudy: () -> Unit,
     onConvertToOutline: () -> Unit,
-    onCopySummary: () -> Unit
+    onSaveAsNote: () -> Unit,
+    onExportPdf: () -> Unit,
+    onCopySummary: () -> Unit,
+    onCopiedItem: (String) -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(topStart = 6.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 18.dp),
@@ -993,6 +1138,26 @@ private fun AssistantAnswerCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (answer != null && (answer.studyMode != AssistantStudyMode.BALANCED || answer.isDeepAnalysis)) {
+                val modeText = buildString {
+                    append(answer.studyMode.badgeLabel)
+                    if (answer.isDeepAnalysis) append(" · Análise aprofundada")
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                    modifier = Modifier.testTag("assistant_study_mode_badge")
+                ) {
+                    Text(
+                        text = modeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
             val summaryParagraphs = (answer?.summary ?: text)
                 .split("\n\n")
                 .map { it.trim() }
@@ -1030,18 +1195,75 @@ private fun AssistantAnswerCard(
 
             if (answer != null) {
                 val intent = answer.updatedContext.lastIntent
-                val defaultOrder = listOf(
-                    AssistantSectionKind.VERSES,
-                    AssistantSectionKind.TRANSLATIONS,
-                    AssistantSectionKind.PERSONAL_NOTES,
-                    AssistantSectionKind.DICTIONARY,
-                    AssistantSectionKind.STRONG,
-                    AssistantSectionKind.COMMENTARIES,
-                    AssistantSectionKind.PANORAMA,
-                    AssistantSectionKind.CROSS_REFS,
-                    AssistantSectionKind.DEVOTIONALS
-                )
-                val present = defaultOrder.filter { kind ->
+                val modeOrdered = when (answer.studyMode) {
+                    AssistantStudyMode.EXEGESIS -> listOf(
+                        AssistantSectionKind.VERSES,
+                        AssistantSectionKind.STRONG,
+                        AssistantSectionKind.COMMENTARIES,
+                        AssistantSectionKind.TRANSLATIONS,
+                        AssistantSectionKind.DICTIONARY,
+                        AssistantSectionKind.PERSONAL_NOTES,
+                        AssistantSectionKind.PANORAMA,
+                        AssistantSectionKind.CROSS_REFS,
+                        AssistantSectionKind.DEVOTIONALS
+                    )
+                    AssistantStudyMode.DEVOTIONAL -> listOf(
+                        AssistantSectionKind.VERSES,
+                        AssistantSectionKind.DEVOTIONALS,
+                        AssistantSectionKind.PERSONAL_NOTES,
+                        AssistantSectionKind.COMMENTARIES,
+                        AssistantSectionKind.DICTIONARY,
+                        AssistantSectionKind.STRONG,
+                        AssistantSectionKind.TRANSLATIONS,
+                        AssistantSectionKind.PANORAMA,
+                        AssistantSectionKind.CROSS_REFS
+                    )
+                    AssistantStudyMode.SERMON -> listOf(
+                        AssistantSectionKind.VERSES,
+                        AssistantSectionKind.PANORAMA,
+                        AssistantSectionKind.DICTIONARY,
+                        AssistantSectionKind.COMMENTARIES,
+                        AssistantSectionKind.CROSS_REFS,
+                        AssistantSectionKind.STRONG,
+                        AssistantSectionKind.TRANSLATIONS,
+                        AssistantSectionKind.PERSONAL_NOTES,
+                        AssistantSectionKind.DEVOTIONALS
+                    )
+                    AssistantStudyMode.DOCTRINE -> listOf(
+                        AssistantSectionKind.DICTIONARY,
+                        AssistantSectionKind.VERSES,
+                        AssistantSectionKind.STRONG,
+                        AssistantSectionKind.CROSS_REFS,
+                        AssistantSectionKind.COMMENTARIES,
+                        AssistantSectionKind.PERSONAL_NOTES,
+                        AssistantSectionKind.TRANSLATIONS,
+                        AssistantSectionKind.PANORAMA,
+                        AssistantSectionKind.DEVOTIONALS
+                    )
+                    AssistantStudyMode.PANORAMA -> listOf(
+                        AssistantSectionKind.PANORAMA,
+                        AssistantSectionKind.VERSES,
+                        AssistantSectionKind.COMMENTARIES,
+                        AssistantSectionKind.CROSS_REFS,
+                        AssistantSectionKind.DICTIONARY,
+                        AssistantSectionKind.TRANSLATIONS,
+                        AssistantSectionKind.PERSONAL_NOTES,
+                        AssistantSectionKind.STRONG,
+                        AssistantSectionKind.DEVOTIONALS
+                    )
+                    AssistantStudyMode.BALANCED -> listOf(
+                        AssistantSectionKind.VERSES,
+                        AssistantSectionKind.TRANSLATIONS,
+                        AssistantSectionKind.PERSONAL_NOTES,
+                        AssistantSectionKind.DICTIONARY,
+                        AssistantSectionKind.STRONG,
+                        AssistantSectionKind.COMMENTARIES,
+                        AssistantSectionKind.PANORAMA,
+                        AssistantSectionKind.CROSS_REFS,
+                        AssistantSectionKind.DEVOTIONALS
+                    )
+                }
+                val present = modeOrdered.filter { kind ->
                     when (kind) {
                         AssistantSectionKind.VERSES -> answer.verses.isNotEmpty()
                         AssistantSectionKind.TRANSLATIONS -> answer.translationComparisons.size > 1
@@ -1097,7 +1319,9 @@ private fun AssistantAnswerCard(
                         answer = answer,
                         intent = intent,
                         onJumpToVerse = onJumpToVerse,
-                        onSelectStrong = onSelectStrong
+                        onCompareVerse = onCompareVerse,
+                        onSelectStrong = onSelectStrong,
+                        onCopiedItem = onCopiedItem
                     )
                 }
 
@@ -1161,7 +1385,9 @@ private fun AssistantAnswerCard(
                                             answer = answer,
                                             intent = intent,
                                             onJumpToVerse = onJumpToVerse,
-                                            onSelectStrong = onSelectStrong
+                                            onCompareVerse = onCompareVerse,
+                                            onSelectStrong = onSelectStrong,
+                                            onCopiedItem = onCopiedItem
                                         )
                                     }
                                 }
@@ -1172,14 +1398,32 @@ private fun AssistantAnswerCard(
 
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (!answer.isDeepAnalysis && answer.totalEvidenceCount > 0) {
+                        OutlinedButton(
+                            onClick = onDeepenStudy,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("assistant_deepen_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Aprofundar", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                     if (answer.totalEvidenceCount > 0) {
                         FilledTonalButton(
                             onClick = onConvertToOutline,
                             shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("assistant_convert_outline_button")
@@ -1191,6 +1435,38 @@ private fun AssistantAnswerCard(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Virar Esboço", style = MaterialTheme.typography.labelMedium)
+                        }
+                        FilledTonalButton(
+                            onClick = onSaveAsNote,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("assistant_save_note_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.BookmarkAdd,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Salvar Nota", style = MaterialTheme.typography.labelMedium)
+                        }
+                        OutlinedButton(
+                            onClick = onExportPdf,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("assistant_export_pdf_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PictureAsPdf,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("PDF", style = MaterialTheme.typography.labelMedium)
                         }
                     }
                     TextButton(
@@ -1205,10 +1481,172 @@ private fun AssistantAnswerCard(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Copiar resposta")
+                        Text("Copiar")
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun SaveAssistantNoteDialog(
+    initialDraft: AssistantNoteDraft,
+    onDismiss: () -> Unit,
+    onConfirmSave: (title: String, folder: String, tags: String, content: String) -> Unit
+) {
+    var title by remember(initialDraft) { mutableStateOf(initialDraft.title) }
+    var folder by remember(initialDraft) { mutableStateOf(initialDraft.folder) }
+    var tags by remember(initialDraft) { mutableStateOf(initialDraft.tags) }
+    var content by remember(initialDraft) { mutableStateOf(initialDraft.contentRich) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Text(
+                text = "Salvar no Caderno",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Passagem vinculada: ${initialDraft.referenceLabel}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it.take(100) },
+                    label = { Text("Título da nota") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("assistant_note_title_input")
+                )
+                OutlinedTextField(
+                    value = folder,
+                    onValueChange = { folder = it.take(50) },
+                    label = { Text("Pasta") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("assistant_note_folder_input")
+                )
+                OutlinedTextField(
+                    value = tags,
+                    onValueChange = { tags = it.take(80) },
+                    label = { Text("Tags (separadas por vírgula)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("assistant_note_tags_input")
+                )
+                OutlinedTextField(
+                    value = content,
+                    onValueChange = { content = it },
+                    label = { Text("Conteúdo da anotação") },
+                    minLines = 4,
+                    maxLines = 8,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("assistant_note_content_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirmSave(title, folder, tags, content) },
+                enabled = content.isNotBlank(),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("assistant_note_confirm_button")
+            ) {
+                Text("Salvar no Caderno")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Cancelar")
+            }
+        }
+    )
+}
+
+@Composable
+private fun ExportAssistantPdfDialog(
+    studyMode: AssistantStudyMode,
+    onDismiss: () -> Unit,
+    onSavePdf: () -> Unit,
+    onSharePdf: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Text(
+                text = "Exportar Estudo em PDF",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Gere um documento A4 formatado com versículos, termos Strong, comentários e conexões (${studyMode.labelPt}).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FilledTonalButton(
+                    onClick = onSavePdf,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("assistant_pdf_save_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Salvar arquivo PDF")
+                }
+                OutlinedButton(
+                    onClick = onSharePdf,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("assistant_pdf_share_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Compartilhar PDF")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Fechar")
+            }
+        }
+    )
 }

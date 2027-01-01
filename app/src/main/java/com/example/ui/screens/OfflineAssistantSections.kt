@@ -18,9 +18,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CompareArrows
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -452,7 +455,9 @@ internal fun PanoramaAndHarmonyBlock(
 @Composable
 internal fun AssistantVerseHitRow(
     hit: AssistantVerseHit,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onCompareVerse: (() -> Unit)? = null,
+    onCopyVerse: (() -> Unit)? = null
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -464,7 +469,7 @@ internal fun AssistantVerseHitRow(
             .clickable(onClick = onClick)
     ) {
         Column(
-            modifier = Modifier.padding(11.dp),
+            modifier = Modifier.padding(start = 11.dp, end = 4.dp, top = 6.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
@@ -472,26 +477,61 @@ internal fun AssistantVerseHitRow(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "${hit.referenceLabel} (${hit.translationShortName})",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                if (hit.badge.isNotBlank()) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Text(
-                        text = hit.badge,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary,
-                        maxLines = 1
+                        text = "${hit.referenceLabel} (${hit.translationShortName})",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
                     )
+                    if (hit.badge.isNotBlank()) {
+                        Text(
+                            text = hit.badge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onCompareVerse != null) {
+                        IconButton(
+                            onClick = onCompareVerse,
+                            modifier = Modifier.testTag("assistant_verse_compare_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CompareArrows,
+                                contentDescription = "Comparar traduções de ${hit.referenceLabel}",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    if (onCopyVerse != null) {
+                        IconButton(
+                            onClick = onCopyVerse,
+                            modifier = Modifier.testTag("assistant_verse_copy_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = "Copiar versículo ${hit.referenceLabel}",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
                 }
             }
             Text(
                 text = hit.text,
                 fontFamily = EditorialSerifFamily,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(end = 7.dp)
             )
         }
     }
@@ -500,7 +540,8 @@ internal fun AssistantVerseHitRow(
 @Composable
 internal fun AssistantStrongHitRow(
     hit: AssistantStrongHit,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onCopyStrong: (() -> Unit)? = null
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -512,51 +553,73 @@ internal fun AssistantStrongHitRow(
             .clickable(onClick = onClick)
     ) {
         Column(
-            modifier = Modifier.padding(11.dp),
+            modifier = Modifier.padding(start = 11.dp, end = 4.dp, top = 6.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer
+                    ) {
+                        Text(
+                            text = hit.code,
+                            fontFamily = ScholarMonoFamily,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                     Text(
-                        text = hit.code,
-                        fontFamily = ScholarMonoFamily,
-                        style = MaterialTheme.typography.labelSmall,
+                        text = hit.lemma,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "(${hit.transliteration})",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontStyle = FontStyle.Italic,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Text(
-                    text = hit.lemma,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "(${hit.transliteration})",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontStyle = FontStyle.Italic,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (onCopyStrong != null) {
+                    IconButton(
+                        onClick = onCopyStrong,
+                        modifier = Modifier.testTag("assistant_strong_copy_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "Copiar termo Strong ${hit.code}",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
             }
             Text(
                 text = hit.shortDef,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 7.dp)
             )
             if (hit.usageHint.isNotBlank()) {
                 Text(
                     text = "No versículo: \"${hit.usageHint}\"",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary
+                    color = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.padding(end = 7.dp)
                 )
             }
         }
@@ -637,8 +700,13 @@ internal fun AssistantDictHitRow(
 @Composable
 internal fun AssistantCommentaryHitRow(
     hit: AssistantCommentaryHit,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onCopyCommentary: (() -> Unit)? = null
 ) {
+    var expanded by rememberSaveable(hit.source, hit.referenceLabel, hit.excerpt.hashCode()) {
+        mutableStateOf(false)
+    }
+    val canExpand = hit.excerpt.length > 170
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -649,7 +717,7 @@ internal fun AssistantCommentaryHitRow(
             .clickable(onClick = onClick)
     ) {
         Column(
-            modifier = Modifier.padding(11.dp),
+            modifier = Modifier.padding(start = 11.dp, end = 4.dp, top = 6.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
@@ -680,20 +748,56 @@ internal fun AssistantCommentaryHitRow(
                         )
                     }
                 }
+                if (onCopyCommentary != null) {
+                    IconButton(
+                        onClick = onCopyCommentary,
+                        modifier = Modifier.testTag("assistant_commentary_copy_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "Copiar comentário de ${hit.source}",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
             }
             if (hit.title.isNotBlank()) {
                 Text(
                     text = hit.title,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(end = 7.dp)
                 )
             }
             Text(
                 text = hit.excerpt,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = if (expanded || !canExpand) Int.MAX_VALUE else 4,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(end = 7.dp)
             )
+            if (canExpand) {
+                TextButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("assistant_commentary_expand_button")
+                ) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (expanded) "Recolher" else "Ver completo",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
         }
     }
 }

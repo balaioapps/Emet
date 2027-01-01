@@ -146,7 +146,9 @@ object OfflineNarrativeSynthesizer {
         badges: List<String>,
         harmonyEvents: List<AssistantHarmonyHit> = emptyList(),
         citations: List<AssistantCitationHit> = emptyList(),
-        crossReferences: List<AssistantVerseHit> = emptyList()
+        crossReferences: List<AssistantVerseHit> = emptyList(),
+        studyMode: AssistantStudyMode = AssistantStudyMode.BALANCED,
+        isDeepAnalysis: Boolean = false
     ): String {
         if (badges.isEmpty()) {
             return "Não encontrei registros exatos para \"$searchedLabel\" no acervo offline. Tente reformular com outros termos em português, informar um livro (ex.: Romanos), uma referência direta (ex.: Filipenses 4:6) ou um código Strong."
@@ -155,7 +157,10 @@ object OfflineNarrativeSynthesizer {
         val paragraphs = mutableListOf<String>()
         val isComparative = neuralIntent?.isComparative == true
         val isCausalWhy = neuralIntent?.isCausalWhy == true
-        val isPastoral = neuralIntent?.isPastoralCounsel == true
+        val isPastoral = neuralIntent?.isPastoralCounsel == true || studyMode == AssistantStudyMode.DEVOTIONAL
+        val quoteLimit = if (isDeepAnalysis) 235 else 180
+        val commLimit = if (isDeepAnalysis) 245 else 175
+        val maxParagraphs = if (isDeepAnalysis) 4 else 3
 
         when {
             (focusIntent == AssistantFollowUpIntent.ORIGINAL || prefersOriginal) && strongEntries.isNotEmpty() -> {
@@ -283,27 +288,59 @@ object OfflineNarrativeSynthesizer {
                 paragraphs.add(causalAnswer)
             }
 
+            studyMode == AssistantStudyMode.SERMON && focusIntent == AssistantFollowUpIntent.NONE && verses.isNotEmpty() -> {
+                val top = verses.first()
+                paragraphs.add(
+                    "Texto-base em destaque para pregação sobre \"$searchedLabel\": ${top.referenceLabel} (${top.translationShortName}) — \"${trimExcerpt(top.text, quoteLimit)}\""
+                )
+                val secondPoint = buildList {
+                    dictionaryEntries.firstOrNull()?.let { d ->
+                        add("Eixo teológico (${d.termPt}): ${trimExcerpt(d.summary, commLimit)}")
+                    }
+                    verses.getOrNull(1)?.let { v2 ->
+                        add("Passagem complementar em ${v2.referenceLabel}: \"${trimExcerpt(v2.text, 145)}\"")
+                    }
+                }
+                if (secondPoint.isNotEmpty()) {
+                    paragraphs.add(secondPoint.joinToString(" "))
+                }
+            }
+
+            studyMode == AssistantStudyMode.EXEGESIS && focusIntent == AssistantFollowUpIntent.NONE &&
+                (strongEntries.isNotEmpty() || commentaries.isNotEmpty()) -> {
+                val leadVerse = verses.firstOrNull()?.let {
+                    "Em ${it.referenceLabel} (${it.translationShortName}): \"${trimExcerpt(it.text, quoteLimit)}\" "
+                }.orEmpty()
+                val lexPart = strongEntries.firstOrNull { !isGenericProperNameDef(it.shortDef) }?.let { s ->
+                    "No original (${s.language}), ${s.code} — ${s.lemma} (${s.transliteration}) traz o sentido de \"${s.shortDef}\"."
+                }.orEmpty()
+                val commPart = commentaries.firstOrNull { !isLikelyEnglish(it.excerpt) }?.let { c ->
+                    " ${formatCommentarySource(c)} comenta em ${c.referenceLabel}: ${trimExcerpt(c.excerpt, commLimit)}"
+                }.orEmpty()
+                paragraphs.add("$leadVerse$lexPart$commPart".trim())
+            }
+
             dictionaryEntries.isNotEmpty() -> {
                 val d = dictionaryEntries.first()
                 val orig = if (d.originalTerms.isNotBlank()) " (${d.originalTerms})" else ""
-                val topVerse = verses.firstOrNull()?.let { " A passagem em maior destaque é ${it.referenceLabel}: \"${trimExcerpt(it.text, 125)}\"" }.orEmpty()
-                paragraphs.add("${d.termPt}$orig: ${trimExcerpt(d.summary, 185)}$topVerse")
+                val topVerse = verses.firstOrNull()?.let { " A passagem em maior destaque é ${it.referenceLabel}: \"${trimExcerpt(it.text, 135)}\"" }.orEmpty()
+                paragraphs.add("${d.termPt}$orig: ${trimExcerpt(d.summary, commLimit)}$topVerse")
             }
 
             harmonyEvents.isNotEmpty() -> {
                 val h = harmonyEvents.first()
-                val topVerse = verses.firstOrNull()?.let { " Em ${it.referenceLabel} (${it.translationShortName}): \"${trimExcerpt(it.text, 125)}\"" }.orEmpty()
-                paragraphs.add("${h.title} (${h.parallelLabels.joinToString(", ")}): ${trimExcerpt(h.summaryPt, 165)}$topVerse")
+                val topVerse = verses.firstOrNull()?.let { " Em ${it.referenceLabel} (${it.translationShortName}): \"${trimExcerpt(it.text, 135)}\"" }.orEmpty()
+                paragraphs.add("${h.title} (${h.parallelLabels.joinToString(", ")}): ${trimExcerpt(h.summaryPt, commLimit)}$topVerse")
             }
 
             verses.isNotEmpty() -> {
                 val top = verses.first()
                 val prefix = if (isContextFollowUp) "Continuando sobre \"$searchedLabel\", " else "Sobre \"$searchedLabel\", "
-                paragraphs.add("${prefix}o texto em destaque é ${top.referenceLabel} (${top.translationShortName}): \"${trimExcerpt(top.text, 185)}\"")
+                paragraphs.add("${prefix}o texto em destaque é ${top.referenceLabel} (${top.translationShortName}): \"${trimExcerpt(top.text, quoteLimit)}\"")
             }
         }
 
-        // Second/supporting narrative paragraph weaving Strong + Commentaries + Personal Notes (without repeating paragraph 1)
+        // Second/supporting narrative paragraph weaving Strong + Commentaries + Personal Notes + Cross-Refs
         val p1 = paragraphs.firstOrNull().orEmpty()
         val extraClauses = mutableListOf<String>()
         val nonCircularStrong = strongEntries.firstOrNull { !isGenericProperNameDef(it.shortDef) }
@@ -314,21 +351,31 @@ object OfflineNarrativeSynthesizer {
         if (preferredPtCommentary != null && focusIntent != AssistantFollowUpIntent.COMMENTARIES &&
             !p1.contains(preferredPtCommentary.source)
         ) {
-            extraClauses.add("${formatCommentarySource(preferredPtCommentary)} acrescenta em ${preferredPtCommentary.referenceLabel}: ${trimExcerpt(preferredPtCommentary.excerpt, 155)}")
+            extraClauses.add("${formatCommentarySource(preferredPtCommentary)} acrescenta em ${preferredPtCommentary.referenceLabel}: ${trimExcerpt(preferredPtCommentary.excerpt, commLimit)}")
         }
         if (personalNotes.isNotEmpty() && focusIntent != AssistantFollowUpIntent.PERSONAL_NOTES) {
             extraClauses.add("No seu Caderno há ${personalNotes.size} registro(s) relacionados, começando por ${personalNotes.first().referenceLabel}.")
         }
-        if (extraClauses.isEmpty() && devotionals.isNotEmpty() && !isPastoral) {
+        if ((isDeepAnalysis || extraClauses.isEmpty()) && devotionals.isNotEmpty() && !isPastoral) {
             val dev = devotionals.first()
-            extraClauses.add("Na meditação devocional \"${dev.titlePt}\" (${dev.scriptureRefPt}): ${trimExcerpt(dev.excerpt, 150)}")
+            extraClauses.add("Na meditação devocional \"${dev.titlePt}\" (${dev.scriptureRefPt}): ${trimExcerpt(dev.excerpt, 165)}")
         }
-        if (extraClauses.isEmpty() && crossReferences.isNotEmpty() && focusIntent != AssistantFollowUpIntent.CROSS_REFS) {
-            val xr = crossReferences.first()
-            extraClauses.add("Em conexão paralela (TSK), veja também ${xr.referenceLabel}: \"${trimExcerpt(xr.text, 125)}\"")
+        if ((isDeepAnalysis || extraClauses.isEmpty()) && (citations.isNotEmpty() || crossReferences.isNotEmpty()) &&
+            focusIntent != AssistantFollowUpIntent.CROSS_REFS
+        ) {
+            val cit = citations.firstOrNull()
+            val xr = crossReferences.firstOrNull()
+            when {
+                cit != null -> extraClauses.add("Conexão bíblica com ${cit.targetReferenceLabel} (${cit.category}): ${cit.note}.")
+                xr != null -> extraClauses.add("Em conexão paralela (TSK), veja também ${xr.referenceLabel}: \"${trimExcerpt(xr.text, 130)}\"")
+            }
         }
-        if (extraClauses.isNotEmpty() && paragraphs.size < 3) {
-            paragraphs.add(extraClauses.take(2).joinToString(" "))
+        if (extraClauses.isNotEmpty() && paragraphs.size < maxParagraphs) {
+            val takeCount = if (isDeepAnalysis) 3 else 2
+            paragraphs.add(extraClauses.take(takeCount).joinToString(" "))
+            if (isDeepAnalysis && extraClauses.size > takeCount && paragraphs.size < maxParagraphs) {
+                paragraphs.add(extraClauses.drop(takeCount).take(2).joinToString(" "))
+            }
         }
 
         if (paragraphs.isEmpty()) {
@@ -355,20 +402,24 @@ object OfflineNarrativeSynthesizer {
         crossReferences: List<AssistantVerseHit>,
         devotionals: List<AssistantDevotionalHit>,
         isWholeChapterHighlights: Boolean = false,
-        totalChapterVerses: Int = 0
+        totalChapterVerses: Int = 0,
+        studyMode: AssistantStudyMode = AssistantStudyMode.BALANCED,
+        isDeepAnalysis: Boolean = false
     ): String {
         val topVerse = verses.firstOrNull()
         val paragraphs = mutableListOf<String>()
+        val quoteLimit = if (isDeepAnalysis) 235 else 175
+        val commLimit = if (isDeepAnalysis) 230 else 170
 
         when (focusIntent) {
             AssistantFollowUpIntent.ORIGINAL -> {
                 if (strongEntries.isNotEmpty()) {
-                    val terms = strongEntries.take(2).joinToString("; ") {
+                    val terms = strongEntries.take(if (isDeepAnalysis) 4 else 2).joinToString("; ") {
                         "${it.code} ${it.lemma} (${it.transliteration}) = \"${it.shortDef}\""
                     }
                     paragraphs.add("Na leitura original de $anchorLabel, destacam-se estes termos: $terms.")
                     commentaries.firstOrNull { !isLikelyEnglish(it.excerpt) }?.let { c ->
-                        paragraphs.add("${formatCommentarySource(c)} ilumina o sentido da passagem: ${trimExcerpt(c.excerpt, 175)}")
+                        paragraphs.add("${formatCommentarySource(c)} ilumina o sentido da passagem: ${trimExcerpt(c.excerpt, commLimit)}")
                     }
                 } else {
                     paragraphs.add("Não encontrei termos interlineares mapeados especificamente para $anchorLabel, mas reuni o texto bíblico e comentários abaixo.")
@@ -376,10 +427,10 @@ object OfflineNarrativeSynthesizer {
             }
             AssistantFollowUpIntent.TRANSLATIONS -> {
                 if (comparisons.size > 1) {
-                    val pair = comparisons.take(2).joinToString(" enquanto ") { "${it.shortName} traz \"${trimExcerpt(it.text, 90)}\"" }
-                    paragraphs.add("Comparando $anchorLabel entre ${comparisons.size} versões disponíveis, $pair.")
+                    val pair = comparisons.take(if (isDeepAnalysis) 3 else 2).joinToString(" · ") { "${it.shortName}: \"${trimExcerpt(it.text, 95)}\"" }
+                    paragraphs.add("Comparando $anchorLabel entre ${comparisons.size} versões disponíveis: $pair.")
                 } else {
-                    paragraphs.add("$anchorLabel ($translationShortName): \"${trimExcerpt(topVerse?.text.orEmpty(), 175)}\"")
+                    paragraphs.add("$anchorLabel ($translationShortName): \"${trimExcerpt(topVerse?.text.orEmpty(), quoteLimit)}\"")
                 }
             }
             AssistantFollowUpIntent.PANORAMA_CONTEXT -> {
@@ -388,13 +439,13 @@ object OfflineNarrativeSynthesizer {
                 if (p != null) {
                     paragraphs.add("${p.bookName} tem autoria atribuída a ${p.author} (${p.dateRange}); seu tema central é ${p.centralTheme}$harm")
                 } else {
-                    paragraphs.add("Contexto histórico de $primaryRefLabel ($translationShortName): \"${trimExcerpt(topVerse?.text.orEmpty(), 165)}\"$harm")
+                    paragraphs.add("Contexto histórico de $primaryRefLabel ($translationShortName): \"${trimExcerpt(topVerse?.text.orEmpty(), quoteLimit)}\"$harm")
                 }
             }
             AssistantFollowUpIntent.PERSONAL_NOTES -> {
                 if (personalNotes.isNotEmpty()) {
                     val n = personalNotes.first()
-                    paragraphs.add("Você tem ${personalNotes.size} registro(s) salvos no Caderno para $primaryRefLabel. Em ${n.referenceLabel}: \"${trimExcerpt(n.excerpt, 170)}\"")
+                    paragraphs.add("Você tem ${personalNotes.size} registro(s) salvos no Caderno para $primaryRefLabel. Em ${n.referenceLabel}: \"${trimExcerpt(n.excerpt, commLimit)}\"")
                 } else {
                     paragraphs.add("Você ainda não salvou anotações ou destaques pessoais em $primaryRefLabel; abaixo reuni os dados completos da passagem.")
                 }
@@ -402,9 +453,14 @@ object OfflineNarrativeSynthesizer {
             AssistantFollowUpIntent.COMMENTARIES -> {
                 val c = commentaries.firstOrNull()
                 if (c != null) {
-                    paragraphs.add("${formatCommentarySource(c)} analisa $anchorLabel assim: ${trimExcerpt(c.excerpt, 200)}")
+                    paragraphs.add("${formatCommentarySource(c)} analisa $anchorLabel assim: ${trimExcerpt(c.excerpt, 210)}")
                     commentaries.getOrNull(1)?.let { c2 ->
-                        paragraphs.add("Em complemento, ${formatCommentarySource(c2)} destaca: ${trimExcerpt(c2.excerpt, 170)}")
+                        paragraphs.add("Em complemento, ${formatCommentarySource(c2)} destaca: ${trimExcerpt(c2.excerpt, commLimit)}")
+                    }
+                    if (isDeepAnalysis) {
+                        commentaries.getOrNull(2)?.let { c3 ->
+                            paragraphs.add("Ainda sobre a passagem, ${formatCommentarySource(c3)} acrescenta: ${trimExcerpt(c3.excerpt, commLimit)}")
+                        }
                     }
                 } else {
                     paragraphs.add("Não há comentário indexado especificamente para $anchorLabel; confira as referências cruzadas e o léxico abaixo.")
@@ -415,14 +471,14 @@ object OfflineNarrativeSynthesizer {
                 val xr = crossReferences.firstOrNull()
                 when {
                     cit != null -> paragraphs.add("Em $anchorLabel há ligação direta com ${cit.targetReferenceLabel} (${cit.category}): ${cit.note}.")
-                    xr != null -> paragraphs.add("A referência TSK principal de $anchorLabel conecta com ${xr.referenceLabel}: \"${trimExcerpt(xr.text, 165)}\"")
+                    xr != null -> paragraphs.add("A referência TSK principal de $anchorLabel conecta com ${xr.referenceLabel}: \"${trimExcerpt(xr.text, quoteLimit)}\"")
                     else -> paragraphs.add("Não encontrei referências TSK ou citações indexadas para $anchorLabel.")
                 }
             }
             AssistantFollowUpIntent.DEVOTIONALS -> {
                 val dev = devotionals.firstOrNull()
                 if (dev != null) {
-                    paragraphs.add("No devocional de Spurgeon ligado a $primaryRefLabel — \"${dev.titlePt}\" (${dev.dateLabelPt}): ${trimExcerpt(dev.excerpt, 185)}")
+                    paragraphs.add("No devocional de Spurgeon ligado a $primaryRefLabel — \"${dev.titlePt}\" (${dev.dateLabelPt}): ${trimExcerpt(dev.excerpt, commLimit + 20)}")
                 } else {
                     paragraphs.add("Não há devocional ligado diretamente a $primaryRefLabel; veja o texto e os comentários abaixo.")
                 }
@@ -435,18 +491,67 @@ object OfflineNarrativeSynthesizer {
                 } else {
                     ""
                 }
-                val quote = topVerse?.text?.let { ": \"${trimExcerpt(it, 175)}\"" }.orEmpty()
+                val quote = topVerse?.text?.let { ": \"${trimExcerpt(it, quoteLimit)}\"" }.orEmpty()
                 paragraphs.add("$prefix$chapterNote$quote")
 
                 val p2Parts = mutableListOf<String>()
-                strongEntries.firstOrNull { !isGenericProperNameDef(it.shortDef) }?.let {
-                    p2Parts.add("No original, destaca-se ${it.lemma} (${it.transliteration}, ${it.code}: \"${it.shortDef}\").")
+                when (studyMode) {
+                    AssistantStudyMode.EXEGESIS -> {
+                        strongEntries.filter { !isGenericProperNameDef(it.shortDef) }
+                            .take(if (isDeepAnalysis) 3 else 2)
+                            .takeIf { it.isNotEmpty() }
+                            ?.let { items ->
+                                val joined = items.joinToString("; ") { "${it.lemma} (${it.transliteration}, ${it.code}: \"${it.shortDef}\")" }
+                                p2Parts.add("Exegese no original: $joined.")
+                            }
+                        commentaries.firstOrNull { !isLikelyEnglish(it.excerpt) }?.let { c ->
+                            p2Parts.add("${formatCommentarySource(c)} comenta: ${trimExcerpt(c.excerpt, commLimit)}")
+                        }
+                    }
+                    AssistantStudyMode.DEVOTIONAL -> {
+                        devotionals.firstOrNull()?.let { dev ->
+                            p2Parts.add("Aplicação devocional (\"${dev.titlePt}\", ${dev.dateLabelPt}): ${trimExcerpt(dev.excerpt, commLimit)}")
+                        }
+                        if (personalNotes.isNotEmpty()) {
+                            p2Parts.add("No seu Caderno: \"${trimExcerpt(personalNotes.first().excerpt, 140)}\"")
+                        }
+                    }
+                    AssistantStudyMode.SERMON -> {
+                        panoramas.firstOrNull()?.let { pan ->
+                            p2Parts.add("Contexto para exposição (${pan.bookName}): ${pan.centralTheme}")
+                        }
+                        citations.firstOrNull()?.let { ct ->
+                            p2Parts.add("Ponte bíblica com ${ct.targetReferenceLabel}: ${ct.note}.")
+                        }
+                        commentaries.firstOrNull { !isLikelyEnglish(it.excerpt) }?.let { c ->
+                            p2Parts.add("Síntese homilética (${c.source}): ${trimExcerpt(c.excerpt, 155)}")
+                        }
+                    }
+                    AssistantStudyMode.PANORAMA -> {
+                        panoramas.firstOrNull()?.let { pan ->
+                            p2Parts.add("Panorama (${pan.author}, ${pan.dateRange}): ${pan.centralTheme}")
+                        }
+                        harmonyEvents.firstOrNull()?.let { h ->
+                            p2Parts.add("Harmonia (\"${h.title}\"): ${trimExcerpt(h.summaryPt, 145)}")
+                        }
+                    }
+                    AssistantStudyMode.DOCTRINE,
+                    AssistantStudyMode.BALANCED -> {
+                        strongEntries.firstOrNull { !isGenericProperNameDef(it.shortDef) }?.let {
+                            p2Parts.add("No original, destaca-se ${it.lemma} (${it.transliteration}, ${it.code}: \"${it.shortDef}\").")
+                        }
+                        commentaries.firstOrNull { !isLikelyEnglish(it.excerpt) }?.let { c ->
+                            p2Parts.add("${formatCommentarySource(c)} comenta: ${trimExcerpt(c.excerpt, commLimit)}")
+                        }
+                        if (personalNotes.isNotEmpty()) {
+                            p2Parts.add("Você também possui ${personalNotes.size} registro(s) no Caderno nesta passagem.")
+                        }
+                    }
                 }
-                commentaries.firstOrNull { !isLikelyEnglish(it.excerpt) }?.let { c ->
-                    p2Parts.add("${formatCommentarySource(c)} comenta: ${trimExcerpt(c.excerpt, 160)}")
-                }
-                if (personalNotes.isNotEmpty()) {
-                    p2Parts.add("Você também possui ${personalNotes.size} registro(s) no Caderno nesta passagem.")
+                if (isDeepAnalysis) {
+                    crossReferences.firstOrNull()?.let { xr ->
+                        p2Parts.add("Conexão TSK em ${xr.referenceLabel}: \"${trimExcerpt(xr.text, 120)}\"")
+                    }
                 }
                 if (p2Parts.isNotEmpty()) {
                     paragraphs.add(p2Parts.joinToString(" "))

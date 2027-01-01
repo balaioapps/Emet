@@ -47,11 +47,13 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.NightsStay
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -121,9 +123,11 @@ fun DevotionalReaderOverlay(
     onSharePdfFromOutline: (OutlineWithTopics) -> Unit,
     onOpenInPulpit: (DailyDevotionalEntry, OutlineWithTopics) -> Unit,
     onOpenInDraftEditor: (DailyDevotionalEntry, OutlineWithTopics) -> Unit,
-    onSendToOutlinesTab: (DailyDevotionalEntry, OutlineWithTopics) -> Unit
+    onSendToOutlinesTab: (DailyDevotionalEntry, OutlineWithTopics) -> Unit,
+    onResetDevotionalProgress: () -> Unit = {}
 ) {
     var showExplorerSheet by remember { mutableStateOf(false) }
+    var showResetDevotionalDialog by remember { mutableStateOf(false) }
     val scrollState = rememberScrollState()
     val entry = state.selectedEntry
     val isEvening = state.selectedPeriod == DevotionalPeriod.EVENING
@@ -235,6 +239,21 @@ fun DevotionalReaderOverlay(
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Hoje", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+
+                            if (state.totalReadCount > 0) {
+                                IconButton(
+                                    onClick = { showResetDevotionalDialog = true },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("devotional_reset_progress_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.RestartAlt,
+                                        contentDescription = "Reiniciar progresso do devocional",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
 
@@ -843,6 +862,38 @@ fun DevotionalReaderOverlay(
             onSetPeriodFilter = onSetExplorerPeriodFilter,
             onSearchQueryChange = onSearchQueryChange,
             onDismiss = { showExplorerSheet = false }
+        )
+    }
+
+    if (showResetDevotionalDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetDevotionalDialog = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = { Text("Reiniciar progresso do devocional?") },
+            text = {
+                Text(
+                    "Todos os ${state.readCount} dia(s) da manhã e ${state.eveningReadCount} dia(s) da vigília marcados como lidos serão zerados."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onResetDevotionalProgress()
+                        showResetDevotionalDialog = false
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Reiniciar")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showResetDevotionalDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Cancelar")
+                }
+            }
         )
     }
 }

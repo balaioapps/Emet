@@ -789,6 +789,9 @@ interface EmetDao {
     @Query("UPDATE reading_plan_days SET isCompleted = 0, completedAt = 0 WHERE planId = :planId")
     suspend fun resetReadingPlan(planId: String)
 
+    @Query("UPDATE reading_plan_days SET isCompleted = 0, completedAt = 0")
+    suspend fun resetAllReadingPlans()
+
     // Granular Chapter Read Progress (1,189 chapters across 66 books)
     @Query("SELECT * FROM chapter_read_progress ORDER BY bookId ASC, chapter ASC")
     fun observeAllCompletedChapters(): Flow<List<ChapterReadProgress>>
@@ -801,6 +804,9 @@ interface EmetDao {
 
     @Query("DELETE FROM chapter_read_progress WHERE bookId = :bookId AND chapter = :chapter")
     suspend fun deleteCompletedChapter(bookId: Int, chapter: Int)
+
+    @Query("DELETE FROM chapter_read_progress")
+    suspend fun clearAllCompletedChapters()
 
     // Passage History (Recent chapters & Back/Forward persistence)
     @Query("SELECT * FROM passage_history ORDER BY visitedAt DESC LIMIT 60")
@@ -830,6 +836,52 @@ interface EmetDao {
 
     @Query("DELETE FROM verse_bookmarks WHERE verseKey = :verseKey")
     suspend fun deleteBookmark(verseKey: String)
+
+    // User Study Reset Helpers (preserves all Bible translations, Strong lexicons, commentaries, and TSK)
+    @Query("DELETE FROM verse_notes")
+    suspend fun deleteAllNotes()
+
+    @Query("DELETE FROM verse_highlights")
+    suspend fun deleteAllHighlights()
+
+    @Query("DELETE FROM verse_bookmarks")
+    suspend fun deleteAllBookmarks()
+
+    @Query("DELETE FROM outline_topics")
+    suspend fun deleteAllOutlineTopics()
+
+    @Query("DELETE FROM outline_verse_tray")
+    suspend fun deleteAllOutlineTrayItems()
+
+    @Query("DELETE FROM sermon_delivery_logs")
+    suspend fun deleteAllDeliveryLogs()
+
+    @Query("DELETE FROM sermon_outlines")
+    suspend fun deleteAllOutlines()
+
+    @Query("DELETE FROM sermon_series")
+    suspend fun deleteAllSermonSeries()
+
+    @Query("DELETE FROM preaching_schedule_entries")
+    suspend fun deleteAllPreachingSchedule()
+
+    @Transaction
+    suspend fun clearNotesHighlightsAndBookmarks() {
+        deleteAllNotes()
+        deleteAllHighlights()
+        deleteAllBookmarks()
+    }
+
+    @Transaction
+    suspend fun clearOutlinesSeriesAndSchedule() {
+        deleteAllOutlineTopics()
+        deleteAllOutlineTrayItems()
+        deleteAllDeliveryLogs()
+        deleteAllPreachingSchedule()
+        deleteAllOutlines()
+        deleteAllSermonSeries()
+    }
+
 
     // Cleanup helpers for purging removed/partial datasets on upgrade
     @Query("DELETE FROM reading_plan_days")
