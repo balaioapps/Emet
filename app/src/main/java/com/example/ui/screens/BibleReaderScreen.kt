@@ -23,6 +23,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -128,6 +130,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -263,6 +266,7 @@ fun BibleReaderScreen(
     onHistoryForward: () -> Unit = {},
     onOpenHistorySheet: () -> Unit = {},
     onOpenChapterComparator: () -> Unit = {},
+    onOpenSearch: () -> Unit = {},
     onToggleChapterRead: (Boolean) -> Unit = {},
     onToggleBookmark: (Int, Int, Int, String) -> Unit = { _, _, _, _ -> },
     onRetryTranslateStudy: () -> Unit = {},
@@ -712,6 +716,18 @@ fun BibleReaderScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(0.dp)
                             ) {
+                                // Quick Search shortcut right in the reading bar
+                                IconButton(
+                                    onClick = onOpenSearch,
+                                    modifier = Modifier.testTag("reader_quick_search_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = "Buscar na Bíblia e no léxico",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
                                 // Offline Chapter TTS Audio Narration Toggle
                                 val isNarratingCurrent = (ttsState.isPlaying || ttsState.isPaused) &&
                                     ttsState.bookId == state.preferences.bookId &&
@@ -768,32 +784,18 @@ fun BibleReaderScreen(
                                             tint = if (isSelectionActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                } else if (luminaState.isOnline) {
-                                    // On phones, show inline Cast indicator only during an active Lumina session (always accessible via overflow menu)
+
                                     IconButton(
-                                        onClick = onOpenLuminaConnect,
-                                        modifier = Modifier.testTag("reader_lumina_connect_button")
+                                        onClick = { showFontSheet = true },
+                                        modifier = Modifier.testTag("font_size_button")
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.CastConnected,
-                                            contentDescription = "Lumina Worship conectado",
-                                            tint = MaterialTheme.colorScheme.primary
+                                            imageVector = Icons.Rounded.FormatSize,
+                                            contentDescription = "Estúdio de conforto de leitura, fonte e tema",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                }
-
-                                IconButton(
-                                    onClick = { showFontSheet = true },
-                                    modifier = Modifier.testTag("font_size_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.FormatSize,
-                                        contentDescription = "Estúdio de conforto de leitura, fonte e tema",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-
-                                if (!isSplitScreen) {
+                                } else {
                                     Box {
                                         IconButton(
                                             onClick = { showReaderOverflowMenu = true },
@@ -802,13 +804,24 @@ fun BibleReaderScreen(
                                             Icon(
                                                 imageVector = Icons.Rounded.MoreVert,
                                                 contentDescription = "Mais opções de leitura",
-                                                tint = if (isSelectionActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                tint = if (isSelectionActive || luminaState.isOnline) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                         DropdownMenu(
                                             expanded = showReaderOverflowMenu,
                                             onDismissRequest = { showReaderOverflowMenu = false }
                                         ) {
+                                            DropdownMenuItem(
+                                                text = { Text("Fonte, Tema & Conforto") },
+                                                leadingIcon = {
+                                                    Icon(Icons.Rounded.FormatSize, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                },
+                                                onClick = {
+                                                    showReaderOverflowMenu = false
+                                                    showFontSheet = true
+                                                },
+                                                modifier = Modifier.testTag("font_size_button")
+                                            )
                                             DropdownMenuItem(
                                                 text = { Text("Leitura em Tela Cheia") },
                                                 leadingIcon = {
@@ -831,16 +844,7 @@ fun BibleReaderScreen(
                                                     if (isSelectionActive) clearSelection() else multiSelectMode = true
                                                 }
                                             )
-                                            DropdownMenuItem(
-                                                text = { Text("Voz Própria & Sleep Timer") },
-                                                leadingIcon = {
-                                                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                                                },
-                                                onClick = {
-                                                    showReaderOverflowMenu = false
-                                                    onOpenAudioSettings()
-                                                }
-                                            )
+                                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                                             DropdownMenuItem(
                                                 text = { Text("Comparar versões do capítulo") },
                                                 leadingIcon = {
@@ -851,6 +855,17 @@ fun BibleReaderScreen(
                                                     onOpenChapterComparator()
                                                 }
                                             )
+                                            DropdownMenuItem(
+                                                text = { Text("Voz Própria & Sleep Timer") },
+                                                leadingIcon = {
+                                                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                                                },
+                                                onClick = {
+                                                    showReaderOverflowMenu = false
+                                                    onOpenAudioSettings()
+                                                }
+                                            )
+                                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                                             DropdownMenuItem(
                                                 text = {
                                                     Text(
@@ -1249,7 +1264,35 @@ fun BibleReaderScreen(
                                 Modifier
                             }
 
-                            Column(modifier = Modifier.fillMaxSize().then(swipeModifier)) {
+                            val latestReaderFontSize by rememberUpdatedState(state.preferences.fontSizeSp)
+                            val pinchZoomModifier = Modifier.pointerInput(Unit) {
+                                awaitEachGesture {
+                                    var pendingScale = 1f
+                                    do {
+                                        val event = awaitPointerEvent()
+                                        val pressedCount = event.changes.count { it.pressed }
+                                        if (pressedCount >= 2) {
+                                            val zoom = event.calculateZoom()
+                                            if (zoom.isFinite() && zoom != 1f) {
+                                                pendingScale *= zoom
+                                                if (pendingScale > 1.06f || pendingScale < 0.94f) {
+                                                    val updated = (latestReaderFontSize * pendingScale).coerceIn(14f, 30f)
+                                                    onSetFontSize(updated)
+                                                    pendingScale = 1f
+                                                }
+                                                event.changes.forEach { it.consume() }
+                                            }
+                                        }
+                                    } while (event.changes.any { it.pressed })
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(swipeModifier)
+                                    .then(pinchZoomModifier)
+                            ) {
                                 if (state.primaryVerses.isNotEmpty()) {
                                     LinearProgressIndicator(
                                         progress = { chapterScrollProgress },

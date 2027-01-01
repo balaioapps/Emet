@@ -65,8 +65,10 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -137,6 +139,7 @@ import com.example.ui.theme.EmetTheme
 import com.example.ui.viewmodel.EmetNavTab
 import com.example.ui.viewmodel.EmetViewModel
 import com.example.ui.viewmodel.ReaderUiState
+import com.example.ui.viewmodel.ReferenceTab
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -219,12 +222,19 @@ fun EmetApp(
     var pendingNotebookPdfScope by remember { mutableStateOf<NotebookExportScope?>(null) }
     var pendingStudyPackageExport by remember { mutableStateOf<CollaborativeStudyPackage?>(null) }
     var dismissedNamePromptThisSession by rememberSaveable { mutableStateOf(false) }
+    var dismissedWelcomeBannerThisSession by rememberSaveable { mutableStateOf(false) }
     var showEditUserNameDialog by remember { mutableStateOf(false) }
+    var showVerseOfDayOptInDialog by remember { mutableStateOf(false) }
+    var pendingOpenSmartImporter by rememberSaveable { mutableStateOf(false) }
     var lastBackPressTimeMs by remember { mutableLongStateOf(0L) }
 
-    val shouldAskInitialName = readerState.isReady &&
+    val needsInitialNameBanner = readerState.isReady &&
         readerState.preferences.collaboratorName.isBlank() &&
-        !dismissedNamePromptThisSession
+        !dismissedNamePromptThisSession &&
+        !dismissedWelcomeBannerThisSession
+    val needsVerseOfDayBanner = readerState.isReady &&
+        !readerState.preferences.hasSeenVerseOfDayNotificationPrompt &&
+        !dismissedWelcomeBannerThisSession
 
     // Top-level BackHandler: child composables (sheets, fullscreen, outline editor, sub-tabs, passage history)
     // register their own BackHandlers AFTER this one so they intercept first. When none of them are active,
@@ -234,7 +244,7 @@ fun EmetApp(
             pendingPdfStyleRequest != null -> pendingPdfStyleRequest = null
             isLuminaDialogOpen -> viewModel.dismissLuminaConnectDialog()
             showEditUserNameDialog -> showEditUserNameDialog = false
-            shouldAskInitialName -> dismissedNamePromptThisSession = true
+            showVerseOfDayOptInDialog -> showVerseOfDayOptInDialog = false
             dailyVerseStudioSeed != null -> dailyVerseStudioSeed = null
             theologicalStudioSeed != null -> theologicalStudioSeed = null
             miniOutlineStudioSeed != null -> miniOutlineStudioSeed = null
@@ -636,7 +646,35 @@ fun EmetApp(
                                     HomeRouteSlot(
                                         viewModel = viewModel,
                                         readerState = readerState,
+                                        needsUserName = needsInitialNameBanner,
+                                        needsVerseOfDayPrompt = needsVerseOfDayBanner,
                                         onEditUserName = { showEditUserNameDialog = true },
+                                        onOpenVerseOfDaySetup = { showVerseOfDayOptInDialog = true },
+                                        onDismissWelcomeSetupBanner = {
+                                            dismissedWelcomeBannerThisSession = true
+                                            dismissedNamePromptThisSession = true
+                                            if (!readerState.preferences.hasSeenVerseOfDayNotificationPrompt) {
+                                                viewModel.setVerseOfDayNotification(
+                                                    enabled = false,
+                                                    hour = readerState.preferences.verseOfDayNotificationHour,
+                                                    minute = readerState.preferences.verseOfDayNotificationMinute,
+                                                    markPromptSeen = true,
+                                                    showFeedback = false
+                                                )
+                                            }
+                                        },
+                                        onQuickSearch = {
+                                            viewModel.selectReferenceTab(ReferenceTab.VERSES, persist = false)
+                                            viewModel.selectTab(EmetNavTab.LEXICON)
+                                        },
+                                        onQuickWhatsAppImport = {
+                                            pendingOpenSmartImporter = true
+                                            viewModel.selectTab(EmetNavTab.OUTLINES)
+                                        },
+                                        onQuickAssistant = {
+                                            viewModel.selectReferenceTab(ReferenceTab.ASSISTANT, persist = false)
+                                            viewModel.selectTab(EmetNavTab.LEXICON)
+                                        },
                                         onSetDailyVerseSeed = { dailyVerseStudioSeed = it }
                                     )
                                 }
@@ -674,7 +712,9 @@ fun EmetApp(
                                         onTriggerSaveAiExamplePdf = ::triggerSaveAiExamplePdf,
                                         onTriggerShareAiExamplePdf = ::triggerShareAiExamplePdf,
                                         onLaunchStudyFilePicker = ::launchStudyFilePicker,
-                                        onSetMiniOutlineSeed = { miniOutlineStudioSeed = it }
+                                        onSetMiniOutlineSeed = { miniOutlineStudioSeed = it },
+                                        openSmartImporterImmediately = pendingOpenSmartImporter,
+                                        onConsumeOpenSmartImporter = { pendingOpenSmartImporter = false }
                                     )
                                 }
                                 activeTab == EmetNavTab.NOTEBOOK -> {
@@ -826,11 +866,17 @@ fun EmetApp(
                             }
 
                             pendingPdfStyleRequest?.let { (targetOutline, isShare) ->
+                                val rememberedStyle = remember(readerState.preferences.lastPdfStyle) {
+                                    runCatching { OutlinePdfStyle.valueOf(readerState.preferences.lastPdfStyle) }
+                                        .getOrDefault(OutlinePdfStyle.DAILY_MESSAGE)
+                                }
                                 PdfStyleChooserDialog(
                                     isShareAction = isShare,
+                                    lastUsedStyle = rememberedStyle,
                                     onDismiss = { pendingPdfStyleRequest = null },
                                     onSelectStyle = { chosenStyle ->
                                         pendingPdfStyleRequest = null
+                                        viewModel.setLastPdfStyle(chosenStyle.name)
                                         if (isShare) {
                                             performShareOutlinePdf(targetOutline, chosenStyle)
                                         } else {
@@ -840,12 +886,11 @@ fun EmetApp(
                                 )
                             }
 
-                            // First-Launch / Missing-Name Prompt (shown before notification opt-in) or manual name edit
-                            if (showEditUserNameDialog || shouldAskInitialName) {
-                                val isInitialAsk = shouldAskInitialName && !showEditUserNameDialog
+                            // On-demand Name edit dialog (no longer blocks first launch)
+                            if (showEditUserNameDialog) {
                                 WelcomeUserNameDialog(
                                     initialName = readerState.preferences.collaboratorName,
-                                    isInitialPrompt = isInitialAsk,
+                                    isInitialPrompt = readerState.preferences.collaboratorName.isBlank(),
                                     onConfirmName = { cleanName ->
                                         viewModel.updateCollaboratorName(cleanName)
                                         dismissedNamePromptThisSession = true
@@ -853,17 +898,18 @@ fun EmetApp(
                                         viewModel.showMessage("Prazer em receber você, $cleanName!")
                                     },
                                     onDismiss = {
-                                        if (isInitialAsk) {
-                                            dismissedNamePromptThisSession = true
-                                        }
                                         showEditUserNameDialog = false
                                     }
                                 )
-                            } else if (!readerState.preferences.hasSeenVerseOfDayNotificationPrompt) {
+                            }
+
+                            // On-demand Verse of the Day notification opt-in (triggered from Home banner)
+                            if (showVerseOfDayOptInDialog) {
                                 VerseOfDayFirstLaunchDialog(
                                     initialHour = readerState.preferences.verseOfDayNotificationHour,
                                     initialMinute = readerState.preferences.verseOfDayNotificationMinute,
                                     onConfirmEnable = { h, m ->
+                                        showVerseOfDayOptInDialog = false
                                         viewModel.setVerseOfDayNotification(
                                             enabled = true,
                                             hour = h,
@@ -873,6 +919,7 @@ fun EmetApp(
                                         )
                                     },
                                     onPermissionDenied = { h, m ->
+                                        showVerseOfDayOptInDialog = false
                                         viewModel.setVerseOfDayNotification(
                                             enabled = false,
                                             hour = h,
@@ -883,6 +930,7 @@ fun EmetApp(
                                         viewModel.showMessage("Sem permissão de notificações. Você pode ativar depois nas Configurações.")
                                     },
                                     onDismissDecline = { h, m ->
+                                        showVerseOfDayOptInDialog = false
                                         viewModel.setVerseOfDayNotification(
                                             enabled = false,
                                             hour = h,
@@ -906,12 +954,31 @@ private fun EmetSnackbarEffect(
     viewModel: EmetViewModel,
     snackbarHostState: SnackbarHostState
 ) {
+    val snackbarEvent by viewModel.snackbarEvent.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
-    LaunchedEffect(snackbarMessage) {
-        snackbarMessage?.let { msg ->
-            snackbarHostState.showSnackbar(msg)
-            viewModel.clearSnackbar()
+
+    LaunchedEffect(snackbarEvent?.id) {
+        val event = snackbarEvent ?: return@LaunchedEffect
+        snackbarHostState.currentSnackbarData?.dismiss()
+        val result = snackbarHostState.showSnackbar(
+            message = event.message,
+            actionLabel = event.actionLabel,
+            duration = if (event.actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short
+        )
+        viewModel.clearSnackbar(event.id)
+        if (result == SnackbarResult.ActionPerformed) {
+            event.onAction?.invoke()
         }
+    }
+
+    LaunchedEffect(snackbarMessage) {
+        val msg = snackbarMessage ?: return@LaunchedEffect
+        val currentEvent = snackbarEvent
+        if (currentEvent != null && currentEvent.message == msg) {
+            return@LaunchedEffect
+        }
+        snackbarHostState.showSnackbar(msg)
+        viewModel.clearSnackbar()
     }
 }
 
@@ -1055,7 +1122,14 @@ private fun OutlineEditorRouteSlot(
 private fun HomeRouteSlot(
     viewModel: EmetViewModel,
     readerState: ReaderUiState,
+    needsUserName: Boolean,
+    needsVerseOfDayPrompt: Boolean,
     onEditUserName: () -> Unit,
+    onOpenVerseOfDaySetup: () -> Unit,
+    onDismissWelcomeSetupBanner: () -> Unit,
+    onQuickSearch: () -> Unit,
+    onQuickWhatsAppImport: () -> Unit,
+    onQuickAssistant: () -> Unit,
     onSetDailyVerseSeed: (EmetViewModel.DailyVerseStudioSeed) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -1134,7 +1208,15 @@ private fun HomeRouteSlot(
         onViewAllOutlines = { viewModel.selectTab(EmetNavTab.OUTLINES) },
         nextPreachingEntry = nextPreachingEntry,
         nextPreachingConflictsCount = nextPreachingConflictsCount,
-        onOpenScheduleTab = viewModel::openScheduleHubFromHome
+        onOpenScheduleTab = viewModel::openScheduleHubFromHome,
+        needsUserName = needsUserName,
+        needsVerseOfDayPrompt = needsVerseOfDayPrompt,
+        onOpenVerseOfDaySetup = onOpenVerseOfDaySetup,
+        onDismissWelcomeSetupBanner = onDismissWelcomeSetupBanner,
+        onQuickSearch = onQuickSearch,
+        onQuickWhatsAppImport = onQuickWhatsAppImport,
+        onQuickAssistant = onQuickAssistant,
+        pinnedOutlineIds = readerState.preferences.pinnedOutlineIds
     )
 }
 
@@ -1281,6 +1363,10 @@ private fun ReaderRouteSlot(
         onSendSynthesisToOutline = viewModel::sendTheologicalSynthesisToOutline,
         onSendStrongSenseToOutline = viewModel::sendStrongTheologicalSenseToOutline,
         onOpenImporter = { viewModel.selectTab(EmetNavTab.NOTEBOOK) },
+        onOpenSearch = {
+            viewModel.selectReferenceTab(ReferenceTab.VERSES, persist = false)
+            viewModel.selectTab(EmetNavTab.LEXICON)
+        },
         isTranslatingStudy = isTranslatingStudy,
         onShareVersesWhatsApp = { verses, transName ->
             val message = VerseShareFormatter.formatForWhatsApp(
@@ -1430,6 +1516,9 @@ private fun LexiconRouteSlot(
         books = readerState.books,
         favoriteStrongCodes = readerState.preferences.favoriteStrongCodes,
         recentStrongCodes = readerState.preferences.recentStrongCodes,
+        recentSearchQueries = readerState.preferences.recentSearchQueries,
+        onRecordRecentQuery = viewModel::recordRecentSearchQuery,
+        onClearRecentQueries = viewModel::clearRecentSearchQueries,
         outlines = allOutlines,
         onSelectTab = viewModel::selectReferenceTab,
         onQueryChange = viewModel::updateLexiconQuery,
@@ -1522,7 +1611,9 @@ private fun OutlinesRouteSlot(
     onTriggerSaveAiExamplePdf: () -> Unit,
     onTriggerShareAiExamplePdf: () -> Unit,
     onLaunchStudyFilePicker: () -> Unit,
-    onSetMiniOutlineSeed: (EmetViewModel.MiniOutlineStudioSeed) -> Unit
+    onSetMiniOutlineSeed: (EmetViewModel.MiniOutlineStudioSeed) -> Unit,
+    openSmartImporterImmediately: Boolean = false,
+    onConsumeOpenSmartImporter: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1537,6 +1628,13 @@ private fun OutlinesRouteSlot(
     val smartStatus by viewModel.smartImporterStatus.collectAsStateWithLifecycle()
     val smartError by viewModel.smartImporterError.collectAsStateWithLifecycle()
     var showSmartImporter by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(openSmartImporterImmediately) {
+        if (openSmartImporterImmediately) {
+            showSmartImporter = true
+            onConsumeOpenSmartImporter()
+        }
+    }
 
     if (showSmartImporter) {
         com.example.ui.screens.SmartOutlineImporterSheet(
@@ -1561,6 +1659,8 @@ private fun OutlinesRouteSlot(
 
     OutlinesListScreen(
         outlines = allOutlines,
+        pinnedOutlineIds = readerState.preferences.pinnedOutlineIds,
+        onTogglePinOutline = viewModel::togglePinnedOutline,
         translations = readerState.translations,
         seriesList = allSeries,
         scheduleEntries = preachingSchedule,
@@ -2322,9 +2422,17 @@ private fun VerseOfDayFirstLaunchDialog(
 @Composable
 private fun PdfStyleChooserDialog(
     isShareAction: Boolean,
+    lastUsedStyle: OutlinePdfStyle,
     onDismiss: () -> Unit,
     onSelectStyle: (OutlinePdfStyle) -> Unit
 ) {
+    val orderedStyles = remember(lastUsedStyle) {
+        if (lastUsedStyle == OutlinePdfStyle.SERMON) {
+            listOf(OutlinePdfStyle.SERMON, OutlinePdfStyle.DAILY_MESSAGE)
+        } else {
+            listOf(OutlinePdfStyle.DAILY_MESSAGE, OutlinePdfStyle.SERMON)
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -2340,26 +2448,34 @@ private fun PdfStyleChooserDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Escolha o formato do documento antes de continuar:",
+                    text = "Escolha o formato do documento (seu último usado fica destacado):",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                PdfStyleOptionCard(
-                    icon = Icons.Rounded.WbSunny,
-                    title = "Mensagem Diária",
-                    description = "Editorial suave em serifa · Só título, data e texto-base, sem pregador, tempo ou numeração.",
-                    highlight = true,
-                    testTag = "pdf_style_daily_message",
-                    onClick = { onSelectStyle(OutlinePdfStyle.DAILY_MESSAGE) }
-                )
-                PdfStyleOptionCard(
-                    icon = Icons.Rounded.RecordVoiceOver,
-                    title = "Modo Pregação",
-                    description = "Roteiro completo · Pregador, tempo estimado, tópicos numerados e referências técnicas.",
-                    highlight = false,
-                    testTag = "pdf_style_sermon",
-                    onClick = { onSelectStyle(OutlinePdfStyle.SERMON) }
-                )
+                orderedStyles.forEach { style ->
+                    val isLastUsed = style == lastUsedStyle
+                    if (style == OutlinePdfStyle.DAILY_MESSAGE) {
+                        PdfStyleOptionCard(
+                            icon = Icons.Rounded.WbSunny,
+                            title = "Mensagem Diária",
+                            description = "Editorial suave em serifa · Só título, data e texto-base, sem pregador, tempo ou numeração.",
+                            highlight = isLastUsed,
+                            badgeText = if (isLastUsed) "Último usado" else null,
+                            testTag = "pdf_style_daily_message",
+                            onClick = { onSelectStyle(OutlinePdfStyle.DAILY_MESSAGE) }
+                        )
+                    } else {
+                        PdfStyleOptionCard(
+                            icon = Icons.Rounded.RecordVoiceOver,
+                            title = "Modo Pregação",
+                            description = "Roteiro completo · Pregador, tempo estimado, tópicos numerados e referências técnicas.",
+                            highlight = isLastUsed,
+                            badgeText = if (isLastUsed) "Último usado" else null,
+                            testTag = "pdf_style_sermon",
+                            onClick = { onSelectStyle(OutlinePdfStyle.SERMON) }
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
@@ -2381,6 +2497,7 @@ private fun PdfStyleOptionCard(
     title: String,
     description: String,
     highlight: Boolean,
+    badgeText: String? = null,
     testTag: String,
     onClick: () -> Unit
 ) {
@@ -2438,12 +2555,31 @@ private fun PdfStyleOptionCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (badgeText != null) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = badgeText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = description,
                     style = MaterialTheme.typography.bodySmall,

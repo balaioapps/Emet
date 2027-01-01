@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -221,26 +222,49 @@ fun NotebookAndBasesScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column {
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "Caderno & Biblioteca",
-                                fontFamily = EditorialSerifFamily,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "${formatPtBrCount(stats.translationCount)} versões · ${formatPtBrCount(stats.verseCount)} versículos · ${formatPtBrCount(stats.strongEntryCount)} léxicos · ${formatPtBrCount(stats.commentaryCount)} comentários",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = "Caderno & Biblioteca",
+                                    fontFamily = EditorialSerifFamily,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${formatPtBrCount(stats.translationCount)} versões · ${formatPtBrCount(stats.verseCount)} versículos · ${formatPtBrCount(stats.strongEntryCount)} léxicos · ${formatPtBrCount(stats.commentaryCount)} comentários",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    activeTab = 4
+                                    librarySubSection = 1
+                                },
+                                modifier = Modifier.testTag("notebook_open_settings_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = "Abrir configurações e tema",
+                                    tint = if (activeTab == 4 && librarySubSection == 1) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
                         }
                         HorizontalDivider(
                             thickness = 0.75.dp,
@@ -270,7 +294,7 @@ fun NotebookAndBasesScreen(
                             shape = RoundedCornerShape(12.dp),
                             color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
                             modifier = Modifier
-                                .heightIn(min = 40.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("notebook_tab_$idx")
                         ) {
                             Box(

@@ -17,6 +17,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -89,6 +91,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -202,6 +205,8 @@ fun PulpitModeScreen(
         var keepScreenOn by remember { mutableStateOf(true) }
         var showControlsDrawer by remember { mutableStateOf(false) }
         var showPostSermonDialog by remember { mutableStateOf(false) }
+        var showConfirmExitDialog by remember { mutableStateOf(false) }
+        val latestFontSizeSp by rememberUpdatedState(session.fontSizeSp)
         val expandedVerses = remember { mutableStateMapOf<String, Pair<String, String>>() }
         var basePassageExpanded by remember(outlineWithTopics.outline.id) { mutableStateOf(false) }
         var basePassageData by remember(outlineWithTopics.outline.id) { mutableStateOf<Pair<String, String>?>(null) }
@@ -264,12 +269,17 @@ fun PulpitModeScreen(
         }
 
         fun requestClosePulpit() {
-            if (session.elapsedSeconds >= 60 && outline.id > 0L) {
-                if (session.timerRunning) onToggleTimer()
-                onPauseTeleprompter()
-                showPostSermonDialog = true
-            } else {
-                onClose()
+            when {
+                session.elapsedSeconds >= 60 && outline.id > 0L -> {
+                    if (session.timerRunning) onToggleTimer()
+                    onPauseTeleprompter()
+                    showPostSermonDialog = true
+                }
+                session.timerRunning || session.elapsedSeconds > 0 -> {
+                    onPauseTeleprompter()
+                    showConfirmExitDialog = true
+                }
+                else -> onClose()
             }
         }
 
@@ -1078,13 +1088,34 @@ fun PulpitModeScreen(
                 }
             }
 
-            // Delivery Canvas: Either Continuous Scroll or Focused Section Cards
+            // Delivery Canvas: Either Continuous Scroll or Focused Section Cards (supports two-finger pinch-to-zoom font size)
             AnimatedContent(
                 targetState = session.viewMode,
                 transitionSpec = { fadeIn(spring()) togetherWith fadeOut(spring()) },
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            var pendingScale = 1f
+                            do {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                if (pressedCount >= 2) {
+                                    val zoom = event.calculateZoom()
+                                    if (zoom.isFinite() && zoom != 1f) {
+                                        pendingScale *= zoom
+                                        if (pendingScale > 1.06f || pendingScale < 0.94f) {
+                                            val updated = (latestFontSizeSp * pendingScale).coerceIn(16f, 34f)
+                                            onSetFontSize(updated)
+                                            pendingScale = 1f
+                                        }
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
+                        }
+                    },
                 label = "pulpit_delivery_mode"
             ) { mode ->
                 if (mode == PulpitViewMode.SECTION_CARDS && sections.isNotEmpty()) {
@@ -1572,6 +1603,51 @@ fun PulpitModeScreen(
                         modifier = Modifier.testTag("pulpit_exit_without_log")
                     ) {
                         Text("Sair sem registrar")
+                    }
+                }
+            )
+        }
+
+        if (showConfirmExitDialog) {
+            AlertDialog(
+                onDismissRequest = { showConfirmExitDialog = false },
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                title = {
+                    Text(
+                        text = "Sair do Modo Púlpito?",
+                        fontFamily = EditorialSerifFamily,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Text(
+                        text = "O cronômetro está em andamento. Deseja continuar pregando ou encerrar agora?",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { showConfirmExitDialog = false },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("pulpit_confirm_stay_button")
+                    ) {
+                        Text("Continuar")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            showConfirmExitDialog = false
+                            if (session.timerRunning) onToggleTimer()
+                            onClose()
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("pulpit_confirm_exit_button")
+                    ) {
+                        Text("Sair")
                     }
                 }
             )

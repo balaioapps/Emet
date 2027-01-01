@@ -547,6 +547,9 @@ interface EmetDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertHighlight(highlight: VerseHighlight)
 
+    @Query("SELECT * FROM verse_highlights WHERE verseKey = :verseKey LIMIT 1")
+    suspend fun getHighlightOnce(verseKey: String): VerseHighlight?
+
     @Query("DELETE FROM verse_highlights WHERE verseKey = :verseKey")
     suspend fun deleteHighlight(verseKey: String)
 
@@ -623,6 +626,9 @@ interface EmetDao {
     @Query("SELECT * FROM outline_verse_tray WHERE outlineId = :outlineId ORDER BY createdAt DESC")
     fun observeTrayForOutline(outlineId: Long): Flow<List<OutlineVerseTrayItem>>
 
+    @Query("SELECT * FROM outline_verse_tray WHERE outlineId = :outlineId ORDER BY createdAt DESC")
+    suspend fun getTrayForOutlineOnce(outlineId: Long): List<OutlineVerseTrayItem>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTrayItem(item: OutlineVerseTrayItem): Long
 
@@ -680,6 +686,9 @@ interface EmetDao {
 
     @Query("UPDATE preaching_schedule_entries SET seriesId = NULL WHERE seriesId = :seriesId")
     suspend fun unlinkScheduleFromSeries(seriesId: Long)
+
+    @Query("SELECT id FROM preaching_schedule_entries WHERE outlineId = :outlineId")
+    suspend fun getScheduleEntryIdsForOutline(outlineId: Long): List<Long>
 
     @Query("UPDATE preaching_schedule_entries SET outlineId = NULL WHERE outlineId = :outlineId")
     suspend fun unlinkScheduleFromOutline(outlineId: Long)
@@ -833,6 +842,9 @@ interface EmetDao {
 
     @Query("UPDATE verse_bookmarks SET folder = :folder, tags = :tags WHERE verseKey = :verseKey")
     suspend fun updateBookmarkFolderAndTags(verseKey: String, folder: String, tags: String)
+
+    @Query("SELECT * FROM verse_bookmarks WHERE verseKey = :verseKey LIMIT 1")
+    suspend fun getBookmarkOnce(verseKey: String): VerseBookmark?
 
     @Query("DELETE FROM verse_bookmarks WHERE verseKey = :verseKey")
     suspend fun deleteBookmark(verseKey: String)

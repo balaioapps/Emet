@@ -128,8 +128,18 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     private val _canPopTab = MutableStateFlow(false)
     val canPopTab: StateFlow<Boolean> = _canPopTab.asStateFlow()
 
+    data class SnackbarActionPayload(
+        val id: Long,
+        val message: String,
+        val actionLabel: String? = null,
+        val onAction: (() -> Unit)? = null
+    )
+
+    private var nextSnackbarId = 1L
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+    private val _snackbarEvent = MutableStateFlow<SnackbarActionPayload?>(null)
+    val snackbarEvent: StateFlow<SnackbarActionPayload?> = _snackbarEvent.asStateFlow()
 
     private val translatedChapterKeys = mutableSetOf<String>()
     @Volatile
@@ -348,7 +358,8 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         primaryTranslationIdProvider = { readerPrefs.value.primaryTranslationId },
         currentLocationProvider = { readerPrefs.value.bookId to readerPrefs.value.chapter },
         strongComparisonProvider = { lexiconCoordinator.strongComparisonState.value },
-        onShowMessage = ::showMessage
+        onShowMessage = ::showMessage,
+        onShowUndoMessage = ::showUndoMessage
     )
 
     private val libraryCoordinator = LibraryAndExportCoordinator(
@@ -478,6 +489,12 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
                 repository.markInitialSetupCompleted(true)
             }
             _isSeeded.value = true
+            runCatching { ReferenceTab.valueOf(prefs.lastReferenceTab) }.getOrNull()?.let { savedRefTab ->
+                lexiconCoordinator.selectReferenceTab(savedRefTab)
+            }
+            runCatching { OutlinesHubTab.valueOf(prefs.lastOutlinesHubTab) }.getOrNull()?.let { savedHubTab ->
+                seriesAndScheduleCoordinator.selectOutlinesHubTab(savedHubTab)
+            }
             lexiconCoordinator.refreshLexiconSearch()
             if (historyStack.isEmpty()) {
                 historyStack.add(Triple(prefs.bookId, prefs.chapter, null))
@@ -664,17 +681,37 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         return false
     }
 
-    fun clearSnackbar() {
+    fun clearSnackbar(expectedEventId: Long? = null) {
+        if (expectedEventId != null && _snackbarEvent.value?.id != expectedEventId) return
         _snackbarMessage.value = null
+        _snackbarEvent.value = null
     }
 
     fun showMessage(msg: String) {
         _snackbarMessage.value = msg
+        _snackbarEvent.value = SnackbarActionPayload(
+            id = nextSnackbarId++,
+            message = msg
+        )
+    }
+
+    fun showUndoMessage(msg: String, actionLabel: String, onAction: () -> Unit) {
+        _snackbarMessage.value = msg
+        _snackbarEvent.value = SnackbarActionPayload(
+            id = nextSnackbarId++,
+            message = msg,
+            actionLabel = actionLabel,
+            onAction = onAction
+        )
     }
 
     // Reader controls & theme
     fun setAppTheme(theme: EmetAppTheme) {
         viewModelScope.launch { repository.updateAppTheme(theme) }
+    }
+
+    fun setLastPdfStyle(styleName: String) {
+        viewModelScope.launch { repository.updateLastPdfStyle(styleName) }
     }
 
     fun setInterlinearCompactMode(compact: Boolean) {
@@ -848,19 +885,39 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
             val bookName = books.value.firstOrNull { it.id == bookId }?.name ?: "Livro $bookId"
             val ref = if (verse > 0) "$bookName $chapter:$verse" else "$bookName $chapter"
             if (exists && label.isBlank()) {
+                val previous = repository.getBookmarkOnce(key)
                 repository.deleteBookmark(key)
-                _snackbarMessage.value = "$ref removido dos favoritos"
+                if (previous != null) {
+                    showUndoMessage("$ref removido dos favoritos", "Desfazer") {
+                        viewModelScope.launch {
+                            repository.restoreBookmark(previous)
+                            showMessage("$ref restaurado nos favoritos")
+                        }
+                    }
+                } else {
+                    showMessage("$ref removido dos favoritos")
+                }
             } else {
                 repository.saveBookmark(bookId, chapter, verse, label)
-                _snackbarMessage.value = "$ref salvo nos favoritos"
+                showMessage("$ref salvo nos favoritos")
             }
         }
     }
 
     fun deleteBookmark(verseKey: String) {
         viewModelScope.launch {
+            val previous = repository.getBookmarkOnce(verseKey)
             repository.deleteBookmark(verseKey)
-            _snackbarMessage.value = "Favorito removido"
+            if (previous != null) {
+                showUndoMessage("Favorito removido", "Desfazer") {
+                    viewModelScope.launch {
+                        repository.restoreBookmark(previous)
+                        showMessage("Favorito restaurado")
+                    }
+                }
+            } else {
+                showMessage("Favorito removido")
+            }
         }
     }
 
@@ -1359,8 +1416,22 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         lexiconCoordinator.searchStrongsForComparison(query)
     fun retryTranslateCurrentStrong() = lexiconCoordinator.retryTranslateCurrentStrong()
     fun dismissStrongSheet() = lexiconCoordinator.dismissStrongSheet()
-    fun selectReferenceTab(tab: ReferenceTab) = lexiconCoordinator.selectReferenceTab(tab)
+    fun selectReferenceTab(tab: ReferenceTab, persist: Boolean = true) {
+        lexiconCoordinator.selectReferenceTab(tab)
+        if (persist) {
+            viewModelScope.launch { repository.updateLastReferenceTab(tab.name) }
+        }
+    }
     fun updateLexiconQuery(query: String) = lexiconCoordinator.updateLexiconQuery(query)
+    fun recordRecentSearchQuery(query: String) {
+        viewModelScope.launch { repository.recordRecentSearchQuery(query) }
+    }
+    fun clearRecentSearchQueries() {
+        viewModelScope.launch {
+            repository.clearRecentSearchQueries()
+            showMessage("Buscas recentes limpas")
+        }
+    }
     fun updateVerseTestamentFilter(filter: String) = lexiconCoordinator.updateVerseTestamentFilter(filter)
     fun updateVerseDivisionFilter(division: String) = lexiconCoordinator.updateVerseDivisionFilter(division)
     fun updateVerseBookFilter(bookId: Int?) = lexiconCoordinator.updateVerseBookFilter(bookId)
@@ -1377,23 +1448,42 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     // Highlights & Notes
     fun setHighlight(bookId: Int, chapter: Int, verse: Int, theme: HighlightTheme?) {
         viewModelScope.launch {
-            repository.setVerseHighlight(bookId, chapter, verse, theme)
-            val label = theme?.label ?: "removido"
-            _snackbarMessage.value = if (theme != null) "Destaque '$label' aplicado" else "Destaque removido"
+            if (theme == null) {
+                val previous = repository.getVerseHighlightOnce(bookId, chapter, verse)
+                repository.setVerseHighlight(bookId, chapter, verse, null)
+                if (previous != null) {
+                    showUndoMessage("Destaque removido", "Desfazer") {
+                        viewModelScope.launch {
+                            repository.restoreHighlight(previous)
+                            showMessage("Destaque restaurado")
+                        }
+                    }
+                } else {
+                    showMessage("Destaque removido")
+                }
+            } else {
+                repository.setVerseHighlight(bookId, chapter, verse, theme)
+                showMessage("Destaque '${theme.label}' aplicado")
+            }
         }
     }
 
     fun saveVerseNote(note: VerseNote) {
         viewModelScope.launch {
             repository.saveNote(note)
-            _snackbarMessage.value = "Anotação salva"
+            showMessage("Anotação salva")
         }
     }
 
     fun deleteVerseNote(note: VerseNote) {
         viewModelScope.launch {
             repository.deleteNote(note)
-            _snackbarMessage.value = "Anotação excluída"
+            showUndoMessage("Anotação excluída", "Desfazer") {
+                viewModelScope.launch {
+                    repository.saveNote(note)
+                    showMessage("Anotação restaurada")
+                }
+            }
         }
     }
 
@@ -1553,7 +1643,16 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     ): Pair<String, String>? = sermonCoordinator.loadBasePassageForOutline(baseReference, outlineDefaultTranslationId)
 
     // Sermon Series, Preaching Schedule & Bidirectional Device Calendar Actions
-    fun selectOutlinesHubTab(tab: OutlinesHubTab) = seriesAndScheduleCoordinator.selectOutlinesHubTab(tab)
+    fun selectOutlinesHubTab(tab: OutlinesHubTab) {
+        seriesAndScheduleCoordinator.selectOutlinesHubTab(tab)
+        viewModelScope.launch { repository.updateLastOutlinesHubTab(tab.name) }
+    }
+    fun togglePinnedOutline(outlineId: Long) {
+        viewModelScope.launch {
+            val isNowPinned = repository.togglePinnedOutlineId(outlineId)
+            showMessage(if (isNowPinned) "Esboço fixado no topo" else "Esboço desfixado")
+        }
+    }
     fun openScheduleHubFromHome() {
         selectTab(EmetNavTab.OUTLINES)
         seriesAndScheduleCoordinator.selectOutlinesHubTab(OutlinesHubTab.SCHEDULE)

@@ -100,6 +100,11 @@ internal class ReaderPreferencesStore(private val context: Context) {
         val LUMINA_CLIENT_ID = stringPreferencesKey("lumina_client_id")
         val LUMINA_AUTH_TOKEN = stringPreferencesKey("lumina_auth_token")
         val LUMINA_DEVICE_NAME = stringPreferencesKey("lumina_device_name")
+        val LAST_PDF_STYLE = stringPreferencesKey("last_pdf_style")
+        val LAST_REFERENCE_TAB = stringPreferencesKey("last_reference_tab")
+        val LAST_OUTLINES_HUB_TAB = stringPreferencesKey("last_outlines_hub_tab")
+        val RECENT_SEARCH_QUERIES = stringPreferencesKey("recent_search_queries")
+        val PINNED_OUTLINE_IDS = stringPreferencesKey("pinned_outline_ids")
     }
 
     val readerPreferences: Flow<ReaderPreferences> = context.emetDataStore.data.map { prefs ->
@@ -215,7 +220,22 @@ internal class ReaderPreferencesStore(private val context: Context) {
             luminaAutoConnect = prefs[PrefKeys.LUMINA_AUTO_CONNECT] ?: true,
             luminaClientId = prefs[PrefKeys.LUMINA_CLIENT_ID].orEmpty(),
             luminaAuthToken = LuminaTokenCipher.decrypt(prefs[PrefKeys.LUMINA_AUTH_TOKEN].orEmpty()),
-            luminaDeviceName = prefs[PrefKeys.LUMINA_DEVICE_NAME].orEmpty()
+            luminaDeviceName = prefs[PrefKeys.LUMINA_DEVICE_NAME].orEmpty(),
+            lastPdfStyle = prefs[PrefKeys.LAST_PDF_STYLE] ?: "DAILY_MESSAGE",
+            lastReferenceTab = prefs[PrefKeys.LAST_REFERENCE_TAB] ?: "VERSES",
+            lastOutlinesHubTab = prefs[PrefKeys.LAST_OUTLINES_HUB_TAB] ?: "OUTLINES",
+            recentSearchQueries = prefs[PrefKeys.RECENT_SEARCH_QUERIES]
+                ?.split("\u001F")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.distinct()
+                ?.take(10)
+                ?: emptyList(),
+            pinnedOutlineIds = prefs[PrefKeys.PINNED_OUTLINE_IDS]
+                ?.split(",")
+                ?.mapNotNull { it.trim().toLongOrNull() }
+                ?.toSet()
+                ?: emptySet()
         )
     }
 
@@ -282,6 +302,59 @@ internal class ReaderPreferencesStore(private val context: Context) {
 
     suspend fun updateAppTheme(theme: EmetAppTheme) {
         context.emetDataStore.edit { prefs -> prefs[PrefKeys.APP_THEME] = theme.id }
+    }
+
+    suspend fun updateLastPdfStyle(styleName: String) {
+        context.emetDataStore.edit { prefs -> prefs[PrefKeys.LAST_PDF_STYLE] = styleName }
+    }
+
+    suspend fun updateLastReferenceTab(tabName: String) {
+        context.emetDataStore.edit { prefs -> prefs[PrefKeys.LAST_REFERENCE_TAB] = tabName }
+    }
+
+    suspend fun updateLastOutlinesHubTab(tabName: String) {
+        context.emetDataStore.edit { prefs -> prefs[PrefKeys.LAST_OUTLINES_HUB_TAB] = tabName }
+    }
+
+    suspend fun recordRecentSearchQuery(rawQuery: String) {
+        val clean = rawQuery.trim()
+        if (clean.length < 2) return
+        context.emetDataStore.edit { prefs ->
+            val current = prefs[PrefKeys.RECENT_SEARCH_QUERIES]
+                ?.split("\u001F")
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() && !it.equals(clean, ignoreCase = true) }
+                ?: emptyList()
+            val updated = (listOf(clean) + current).take(10)
+            prefs[PrefKeys.RECENT_SEARCH_QUERIES] = updated.joinToString("\u001F")
+        }
+    }
+
+    suspend fun clearRecentSearchQueries() {
+        context.emetDataStore.edit { prefs ->
+            prefs.remove(PrefKeys.RECENT_SEARCH_QUERIES)
+        }
+    }
+
+    suspend fun togglePinnedOutlineId(outlineId: Long): Boolean {
+        if (outlineId <= 0L) return false
+        var nowPinned = false
+        context.emetDataStore.edit { prefs ->
+            val current = prefs[PrefKeys.PINNED_OUTLINE_IDS]
+                ?.split(",")
+                ?.mapNotNull { it.trim().toLongOrNull() }
+                ?.toMutableSet()
+                ?: mutableSetOf()
+            nowPinned = if (current.contains(outlineId)) {
+                current.remove(outlineId)
+                false
+            } else {
+                current.add(outlineId)
+                true
+            }
+            prefs[PrefKeys.PINNED_OUTLINE_IDS] = current.sorted().joinToString(",")
+        }
+        return nowPinned
     }
 
     suspend fun updateCollaboratorName(name: String) {

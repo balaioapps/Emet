@@ -81,6 +81,11 @@ data class ReaderPreferences(
     val verseOfDayNotificationHour: Int = 8,
     val verseOfDayNotificationMinute: Int = 0,
     val hasSeenVerseOfDayNotificationPrompt: Boolean = false,
+    val lastPdfStyle: String = "DAILY_MESSAGE",
+    val lastReferenceTab: String = "VERSES",
+    val lastOutlinesHubTab: String = "OUTLINES",
+    val recentSearchQueries: List<String> = emptyList(),
+    val pinnedOutlineIds: Set<Long> = emptySet(),
     val ttsOwnVoiceId: String = OwnVoiceCatalog.DEFAULT_PROFILE_ID,
     val ttsPitch: Float = 1.0f,
     val ttsSpeechRate: Float = 1.0f,
@@ -221,6 +226,12 @@ class EmetRepository(
     suspend fun updateShowVerseStudyChips(show: Boolean) = preferencesStore.updateShowVerseStudyChips(show)
     suspend fun updateKeepReaderScreenOn(keepOn: Boolean) = preferencesStore.updateKeepReaderScreenOn(keepOn)
     suspend fun updateAppTheme(theme: EmetAppTheme) = preferencesStore.updateAppTheme(theme)
+    suspend fun updateLastPdfStyle(styleName: String) = preferencesStore.updateLastPdfStyle(styleName)
+    suspend fun updateLastReferenceTab(tabName: String) = preferencesStore.updateLastReferenceTab(tabName)
+    suspend fun updateLastOutlinesHubTab(tabName: String) = preferencesStore.updateLastOutlinesHubTab(tabName)
+    suspend fun recordRecentSearchQuery(query: String) = preferencesStore.recordRecentSearchQuery(query)
+    suspend fun clearRecentSearchQueries() = preferencesStore.clearRecentSearchQueries()
+    suspend fun togglePinnedOutlineId(outlineId: Long): Boolean = preferencesStore.togglePinnedOutlineId(outlineId)
     suspend fun updateCollaboratorName(name: String) = preferencesStore.updateCollaboratorName(name)
     suspend fun updateActiveReadingPlan(planId: String) = preferencesStore.updateActiveReadingPlan(planId)
     suspend fun updateInterlinearCompactMode(compact: Boolean) = preferencesStore.updateInterlinearCompactMode(compact)
@@ -604,6 +615,11 @@ class EmetRepository(
         )
     }
 
+    suspend fun getVerseHighlightOnce(bookId: Int, chapter: Int, verse: Int): VerseHighlight? =
+        dao.getHighlightOnce(makeVerseKey(bookId, chapter, verse))
+
+    suspend fun restoreHighlight(highlight: VerseHighlight) = dao.upsertHighlight(highlight)
+
     suspend fun setVerseHighlight(bookId: Int, chapter: Int, verse: Int, theme: HighlightTheme?) {
         val key = makeVerseKey(bookId, chapter, verse)
         if (theme == null) {
@@ -651,6 +667,33 @@ class EmetRepository(
             emptyList()
         }
         return savedId to syncedTray
+    }
+
+    data class DeletedOutlineSnapshot(
+        val outlineWithTopics: OutlineWithTopics,
+        val trayItems: List<OutlineVerseTrayItem>,
+        val linkedScheduleEntryIds: List<Long>
+    )
+
+    suspend fun snapshotOutlineForUndo(outlineId: Long): DeletedOutlineSnapshot? = withContext(Dispatchers.IO) {
+        val data = dao.getOutlineByIdOnce(outlineId) ?: return@withContext null
+        val tray = dao.getTrayForOutlineOnce(outlineId)
+        val scheduleIds = dao.getScheduleEntryIdsForOutline(outlineId)
+        DeletedOutlineSnapshot(data, tray, scheduleIds)
+    }
+
+    suspend fun restoreOutlineSnapshot(snapshot: DeletedOutlineSnapshot): Long = withContext(Dispatchers.IO) {
+        val restoredId = dao.saveOutlineWithTopics(
+            snapshot.outlineWithTopics.outline,
+            snapshot.outlineWithTopics.topics
+        )
+        if (snapshot.trayItems.isNotEmpty()) {
+            dao.insertTrayItems(snapshot.trayItems.map { it.copy(outlineId = restoredId) })
+        }
+        snapshot.linkedScheduleEntryIds.forEach { entryId ->
+            dao.linkOutlineToScheduleEntry(entryId, restoredId)
+        }
+        restoredId
     }
 
     suspend fun deleteOutline(outlineId: Long) = withContext(Dispatchers.IO) {
@@ -954,6 +997,14 @@ class EmetRepository(
         withContext(Dispatchers.IO) {
             dao.updateBookmarkFolderAndTags(verseKey, folder.trim(), tags.trim())
         }
+
+    suspend fun getBookmarkOnce(verseKey: String): VerseBookmark? = withContext(Dispatchers.IO) {
+        dao.getBookmarkOnce(verseKey)
+    }
+
+    suspend fun restoreBookmark(bookmark: VerseBookmark) = withContext(Dispatchers.IO) {
+        dao.upsertBookmark(bookmark)
+    }
 
     suspend fun deleteBookmark(verseKey: String) = withContext(Dispatchers.IO) {
         dao.deleteBookmark(verseKey)

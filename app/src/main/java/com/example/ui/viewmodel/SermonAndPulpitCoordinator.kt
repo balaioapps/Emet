@@ -44,7 +44,8 @@ internal class SermonAndPulpitCoordinator(
     private val primaryTranslationIdProvider: () -> String,
     private val currentLocationProvider: () -> Pair<Int, Int>,
     private val strongComparisonProvider: () -> StrongComparisonUiState,
-    private val onShowMessage: (String) -> Unit
+    private val onShowMessage: (String) -> Unit,
+    private val onShowUndoMessage: (String, String, () -> Unit) -> Unit = { msg, _, _ -> onShowMessage(msg) }
 ) {
     private val _pulpitSession = MutableStateFlow(PulpitSessionState())
     val pulpitSession: StateFlow<PulpitSessionState> = _pulpitSession.asStateFlow()
@@ -960,8 +961,18 @@ internal class SermonAndPulpitCoordinator(
 
     fun deleteOutline(outlineId: Long) {
         scope.launch {
+            val snapshot = repository.snapshotOutlineForUndo(outlineId)
             repository.deleteOutline(outlineId)
-            onShowMessage("Esboço excluído")
+            if (snapshot != null) {
+                onShowUndoMessage("Esboço excluído", "Desfazer") {
+                    scope.launch {
+                        repository.restoreOutlineSnapshot(snapshot)
+                        onShowMessage("Esboço restaurado")
+                    }
+                }
+            } else {
+                onShowMessage("Esboço excluído")
+            }
         }
     }
 

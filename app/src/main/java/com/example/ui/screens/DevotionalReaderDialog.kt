@@ -12,6 +12,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,6 +79,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -409,6 +411,23 @@ fun DevotionalReaderOverlay(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .pointerInput(entry.uniqueKey) {
+                            var cumulativeDragX = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { cumulativeDragX = 0f },
+                                onHorizontalDrag = { _, dragAmount ->
+                                    cumulativeDragX += dragAmount
+                                },
+                                onDragEnd = {
+                                    when {
+                                        cumulativeDragX < -115f -> onNextDay()
+                                        cumulativeDragX > 115f -> onPreviousDay()
+                                    }
+                                    cumulativeDragX = 0f
+                                },
+                                onDragCancel = { cumulativeDragX = 0f }
+                            )
+                        }
                 ) {
                     Column(
                         modifier = Modifier

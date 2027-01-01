@@ -60,6 +60,7 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Timer
@@ -249,6 +250,8 @@ private enum class OutlineListFilterMode(val label: String) {
 @Composable
 fun OutlinesListScreen(
     outlines: List<OutlineWithTopics>,
+    pinnedOutlineIds: Set<Long> = emptySet(),
+    onTogglePinOutline: (Long) -> Unit = {},
     translations: List<BibleTranslation> = emptyList(),
     seriesList: List<SermonSeries> = emptyList(),
     scheduleEntries: List<PreachingScheduleEntry> = emptyList(),
@@ -346,7 +349,7 @@ fun OutlinesListScreen(
         }
     }
 
-    val filtered = remember(standaloneOutlines, query, selectedCategory, filterMode) {
+    val filtered = remember(standaloneOutlines, pinnedOutlineIds, query, selectedCategory, filterMode) {
         val base = standaloneOutlines.filter { item ->
             val matchCat = selectedCategory == "Todos" || item.outline.category.equals(selectedCategory, ignoreCase = true)
             val matchStatus = when (filterMode) {
@@ -370,8 +373,14 @@ fun OutlinesListScreen(
             matchCat && matchStatus && matchQuery
         }
         when (filterMode) {
-            OutlineListFilterMode.TITLE_AZ -> base.sortedBy { it.outline.title.lowercase(Locale.ROOT) }
-            else -> base.sortedByDescending { it.outline.updatedAt }
+            OutlineListFilterMode.TITLE_AZ -> base.sortedWith(
+                compareByDescending<OutlineWithTopics> { it.outline.id in pinnedOutlineIds }
+                    .thenBy { it.outline.title.lowercase(Locale.ROOT) }
+            )
+            else -> base.sortedWith(
+                compareByDescending<OutlineWithTopics> { it.outline.id in pinnedOutlineIds }
+                    .thenByDescending { it.outline.updatedAt }
+            )
         }
     }
 
@@ -784,6 +793,8 @@ fun OutlinesListScreen(
                                             translationShortName = trShort,
                                             seriesName = seriesName,
                                             hasSeries = seriesList.isNotEmpty(),
+                                            isPinned = item.outline.id in pinnedOutlineIds,
+                                            onTogglePin = { onTogglePinOutline(item.outline.id) },
                                             onEdit = { onEditOutline(item) },
                                             onPulpit = { onOpenPulpit(item) },
                                             onScheduleOutline = {
@@ -1139,6 +1150,8 @@ private fun OutlineSummaryCard(
     translationShortName: String? = null,
     seriesName: String? = null,
     hasSeries: Boolean = false,
+    isPinned: Boolean = false,
+    onTogglePin: () -> Unit = {},
     onEdit: () -> Unit,
     onPulpit: () -> Unit,
     onScheduleOutline: () -> Unit = {},
@@ -1177,6 +1190,31 @@ private fun OutlineSummaryCard(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
+                    if (isPinned) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = "Fixado no topo",
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = "FIXADO",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                        }
+                    }
                     Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)) {
                         Text(
                             text = outline.category.uppercase(),
@@ -1402,124 +1440,338 @@ private fun OutlineSummaryCard(
                     }
                 }
 
-                Box {
-                    IconButton(
-                        onClick = { showMoreMenu = true },
-                        modifier = Modifier.testTag("outline_more_btn_${outline.id}")
-                    ) {
-                        Icon(
-                            Icons.Rounded.MoreVert,
-                            contentDescription = "Mais ações do esboço",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    DropdownMenu(
-                        expanded = showMoreMenu,
-                        onDismissRequest = { showMoreMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Enviar esboço para o Lumina") },
-                            leadingIcon = { Icon(Icons.Rounded.Cast, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                            onClick = {
-                                showMoreMenu = false
-                                onSendToLumina(false)
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Enviar e projetar capa agora") },
-                            leadingIcon = { Icon(Icons.Rounded.Tv, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
-                            onClick = {
-                                showMoreMenu = false
-                                onSendToLumina(true)
-                            }
-                        )
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text("Agendar pregação") },
-                            leadingIcon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                            onClick = {
-                                showMoreMenu = false
-                                onScheduleOutline()
-                            }
-                        )
-                        if (hasSeries) {
-                            DropdownMenuItem(
-                                text = { Text("Enviar para Série") },
-                                leadingIcon = { Icon(Icons.Rounded.CollectionsBookmark, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary) },
-                                onClick = {
-                                    showMoreMenu = false
-                                    onSendToSeries()
-                                },
-                                modifier = Modifier.testTag("outline_send_to_series_${outline.id}")
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Enviar no WhatsApp (Texto)") },
-                            leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                            onClick = {
-                                showMoreMenu = false
-                                onShareWhatsAppText()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Copiar esboço (Texto)") },
-                            leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                            onClick = {
-                                showMoreMenu = false
-                                onCopyOutlineText()
-                            }
-                        )
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text("Criar imagem / vídeo (Mini Esboço)") },
-                            leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-                            onClick = {
-                                showMoreMenu = false
-                                onCreateMiniOutlineImage()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Duplicar esboço") },
-                            leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                            onClick = {
-                                showMoreMenu = false
-                                onDuplicate()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Salvar PDF") },
-                            leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
-                            onClick = {
-                                showMoreMenu = false
-                                onSavePdf()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Compartilhar PDF") },
-                            leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                            onClick = {
-                                showMoreMenu = false
-                                onSharePdf()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Enviar estudo colaborativo") },
-                            leadingIcon = { Icon(Icons.Rounded.Groups, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
-                            onClick = {
-                                showMoreMenu = false
-                                onCollaborate()
-                            }
-                        )
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text("Excluir esboço", color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                            onClick = {
-                                showMoreMenu = false
-                                onDelete()
-                            }
-                        )
-                    }
+                IconButton(
+                    onClick = { showMoreMenu = true },
+                    modifier = Modifier.testTag("outline_more_btn_${outline.id}")
+                ) {
+                    Icon(
+                        Icons.Rounded.MoreVert,
+                        contentDescription = "Mais ações do esboço",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+
+    if (showMoreMenu) {
+        OutlineActionsBottomSheet(
+            outlineId = outline.id,
+            outlineTitle = outline.title.ifBlank { "Sem título" },
+            baseReference = outline.baseReference,
+            hasSeries = hasSeries,
+            isPinned = isPinned,
+            onTogglePin = {
+                showMoreMenu = false
+                onTogglePin()
+            },
+            onDismiss = { showMoreMenu = false },
+            onPulpit = {
+                showMoreMenu = false
+                onPulpit()
+            },
+            onSendToLumina = { projectNow ->
+                showMoreMenu = false
+                onSendToLumina(projectNow)
+            },
+            onScheduleOutline = {
+                showMoreMenu = false
+                onScheduleOutline()
+            },
+            onSendToSeries = {
+                showMoreMenu = false
+                onSendToSeries()
+            },
+            onSharePdf = {
+                showMoreMenu = false
+                onSharePdf()
+            },
+            onSavePdf = {
+                showMoreMenu = false
+                onSavePdf()
+            },
+            onShareWhatsAppText = {
+                showMoreMenu = false
+                onShareWhatsAppText()
+            },
+            onCopyOutlineText = {
+                showMoreMenu = false
+                onCopyOutlineText()
+            },
+            onCreateMiniOutlineImage = {
+                showMoreMenu = false
+                onCreateMiniOutlineImage()
+            },
+            onCollaborate = {
+                showMoreMenu = false
+                onCollaborate()
+            },
+            onDuplicate = {
+                showMoreMenu = false
+                onDuplicate()
+            },
+            onDelete = {
+                showMoreMenu = false
+                onDelete()
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OutlineActionsBottomSheet(
+    outlineId: Long,
+    outlineTitle: String,
+    baseReference: String,
+    hasSeries: Boolean,
+    isPinned: Boolean = false,
+    onTogglePin: () -> Unit = {},
+    onDismiss: () -> Unit,
+    onPulpit: () -> Unit,
+    onSendToLumina: (Boolean) -> Unit,
+    onScheduleOutline: () -> Unit,
+    onSendToSeries: () -> Unit,
+    onSharePdf: () -> Unit,
+    onSavePdf: () -> Unit,
+    onShareWhatsAppText: () -> Unit,
+    onCopyOutlineText: () -> Unit,
+    onCreateMiniOutlineImage: () -> Unit,
+    onCollaborate: () -> Unit,
+    onDuplicate: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.testTag("outline_actions_sheet_$outlineId")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = outlineTitle,
+                    fontFamily = EditorialSerifFamily,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (baseReference.isNotBlank()) {
+                    Text(
+                        text = baseReference,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+            }
+
+            OutlineActionSheetGroup(title = "Pregar & Projetar") {
+                OutlineActionSheetRow(
+                    icon = Icons.Rounded.PlayArrow,
+                    title = "Abrir no Modo Púlpito",
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    onClick = onPulpit
+                )
+                OutlineActionSheetRow(
+                    icon = Icons.Rounded.Cast,
+                    title = "Enviar esboço para o Lumina",
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    onClick = { onSendToLumina(false) }
+                )
+                OutlineActionSheetRow(
+                    icon = Icons.Rounded.Tv,
+                    title = "Enviar e projetar capa agora",
+                    iconTint = MaterialTheme.colorScheme.secondary,
+                    onClick = { onSendToLumina(true) }
+                )
+            }
+
+            OutlineActionSheetGroup(title = "Compartilhar & Exportar") {
+                OutlineActionSheetRow(
+                    icon = Icons.Rounded.Share,
+                    title = "Compartilhar PDF",
+                    subtitle = "Mensagem Diária ou Modo Pregação",
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    onClick = onSharePdf
+                )
+                OutlineActionSheetRow(
+                    icon = Icons.Rounded.PictureAsPdf,
+                    title = "Salvar PDF no aparelho",
+                    iconTint = MaterialTheme.colorScheme.secondary,
+                    onClick = onSavePdf
+                )
+                OutlineActionSheetRow(
+                    icon = Icons.Rounded.Share,
+                    title = "Enviar no WhatsApp (Texto)",
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    onClick = onShareWhatsAppText
+                )
+                OutlineActionSheetRow(
+                    icon = Icons.Rounded.ContentCopy,
+                    title = "Copiar esboço (Texto)",
+                    iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    onClick = onCopyOutlineText
+                )
+                OutlineActionSheetRow(
+                    icon = Icons.Rounded.Image,
+                    title = "Criar imagem / vídeo (Mini Esboço)",
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    onClick = onCreateMiniOutlineImage
+                )
+                OutlineActionSheetRow(
+                    icon = Icons.Rounded.Groups,
+                    title = "Enviar estudo colaborativo",
+                    iconTint = MaterialTheme.colorScheme.secondary,
+                    onClick = onCollaborate
+                )
+            }
+
+            OutlineActionSheetGroup(title = "Organizar") {
+                OutlineActionSheetRow(
+                    icon = Icons.Rounded.PushPin,
+                    title = if (isPinned) "Desfixar do topo" else "Fixar no topo",
+                    iconTint = if (isPinned) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    testTag = "outline_toggle_pin_$outlineId",
+                    onClick = onTogglePin
+                )
+                OutlineActionSheetRow(
+                    icon = Icons.Rounded.CalendarMonth,
+                    title = "Agendar pregação",
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    onClick = onScheduleOutline
+                )
+                if (hasSeries) {
+                    OutlineActionSheetRow(
+                        icon = Icons.Rounded.CollectionsBookmark,
+                        title = "Enviar para Série",
+                        iconTint = MaterialTheme.colorScheme.tertiary,
+                        testTag = "outline_send_to_series_$outlineId",
+                        onClick = onSendToSeries
+                    )
+                }
+                OutlineActionSheetRow(
+                    icon = Icons.Rounded.ContentCopy,
+                    title = "Duplicar esboço",
+                    iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    onClick = onDuplicate
+                )
+            }
+
+            Surface(
+                onClick = onDelete,
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Delete,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Excluir esboço",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OutlineActionSheetGroup(
+    title: String,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = title.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                content = content
+            )
+        }
+    }
+}
+
+@Composable
+private fun OutlineActionSheetRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String? = null,
+    iconTint: androidx.compose.ui.graphics.Color,
+    testTag: String? = null,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        color = androidx.compose.ui.graphics.Color.Transparent,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .let { if (testTag != null) it.testTag(testTag) else it }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

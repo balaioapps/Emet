@@ -38,15 +38,21 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.NightsStay
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayCircleOutline
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material.icons.rounded.WbSunny
@@ -147,7 +153,15 @@ fun HomeWelcomeScreen(
     onViewAllOutlines: () -> Unit,
     nextPreachingEntry: PreachingScheduleEntry? = null,
     nextPreachingConflictsCount: Int = 0,
-    onOpenScheduleTab: () -> Unit = {}
+    onOpenScheduleTab: () -> Unit = {},
+    needsUserName: Boolean = false,
+    needsVerseOfDayPrompt: Boolean = false,
+    onOpenVerseOfDaySetup: () -> Unit = {},
+    onDismissWelcomeSetupBanner: () -> Unit = {},
+    onQuickSearch: () -> Unit = {},
+    onQuickWhatsAppImport: () -> Unit = {},
+    onQuickAssistant: () -> Unit = {},
+    pinnedOutlineIds: Set<Long> = emptySet()
 ) {
     val dailyVerse = remember { TheologicalAndTskCatalog.getDailyVerseForToday() }
     val booksById = remember(readerState.books) { readerState.books.associateBy { it.id } }
@@ -160,8 +174,11 @@ fun HomeWelcomeScreen(
     val streakDays = remember(completedChapters, completedDays) {
         ReadingPlanCatalog.computeReadingStreakDays(completedChapters, completedDays)
     }
-    val recentOutlines = remember(outlines) {
-        outlines.sortedByDescending { it.outline.updatedAt }.take(3)
+    val recentOutlines = remember(outlines, pinnedOutlineIds) {
+        outlines.sortedWith(
+            compareByDescending<OutlineWithTopics> { it.outline.id in pinnedOutlineIds }
+                .thenByDescending { it.outline.updatedAt }
+        ).take(3)
     }
 
     var contentVisible by remember { mutableStateOf(false) }
@@ -243,6 +260,39 @@ fun HomeWelcomeScreen(
                         onViewAllOutlines = onViewAllOutlines,
                         onOpenScheduleTab = onOpenScheduleTab
                     )
+                }
+            }
+
+            item(key = "home_quick_actions") {
+                AnimatedVisibility(
+                    visible = contentVisible,
+                    enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
+                        slideInVertically(initialOffsetY = { 10 })
+                ) {
+                    HomeQuickActionsStrip(
+                        onQuickSearch = onQuickSearch,
+                        onCreateNewOutline = onCreateNewOutline,
+                        onQuickWhatsAppImport = onQuickWhatsAppImport,
+                        onQuickAssistant = onQuickAssistant
+                    )
+                }
+            }
+
+            if (needsUserName || needsVerseOfDayPrompt) {
+                item(key = "home_welcome_setup_banner") {
+                    AnimatedVisibility(
+                        visible = contentVisible,
+                        enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
+                            slideInVertically(initialOffsetY = { 14 })
+                    ) {
+                        HomeWelcomeSetupBanner(
+                            needsUserName = needsUserName,
+                            needsVerseOfDayPrompt = needsVerseOfDayPrompt,
+                            onEditUserName = onEditUserName,
+                            onOpenVerseOfDaySetup = onOpenVerseOfDaySetup,
+                            onDismiss = onDismissWelcomeSetupBanner
+                        )
+                    }
                 }
             }
 
@@ -405,6 +455,7 @@ fun HomeWelcomeScreen(
                 ) {
                     HomeRecentOutlinesSection(
                         recentOutlines = recentOutlines,
+                        pinnedOutlineIds = pinnedOutlineIds,
                         allOutlines = outlines,
                         totalOutlinesCount = outlines.size,
                         nextPreachingEntry = nextPreachingEntry,
@@ -1671,6 +1722,7 @@ private fun HomeReadingPlanCard(
 @Composable
 private fun HomeRecentOutlinesSection(
     recentOutlines: List<OutlineWithTopics>,
+    pinnedOutlineIds: Set<Long> = emptySet(),
     allOutlines: List<OutlineWithTopics>,
     totalOutlinesCount: Int,
     nextPreachingEntry: PreachingScheduleEntry?,
@@ -1914,13 +1966,26 @@ private fun HomeRecentOutlinesSection(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                Text(
-                                    text = item.outline.title.ifBlank { "Sermão sem título" },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    if (item.outline.id in pinnedOutlineIds) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PushPin,
+                                            contentDescription = "Fixado no topo",
+                                            tint = MaterialTheme.colorScheme.tertiary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = item.outline.title.ifBlank { "Sermão sem título" },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1985,3 +2050,199 @@ private fun HomeRecentOutlinesSection(
         }
     }
 }
+
+@Composable
+private fun HomeQuickActionsStrip(
+    onQuickSearch: () -> Unit,
+    onCreateNewOutline: () -> Unit,
+    onQuickWhatsAppImport: () -> Unit,
+    onQuickAssistant: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .testTag("home_quick_actions_strip"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        HomeQuickActionPill(
+            icon = Icons.Rounded.Search,
+            label = "Buscar",
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            iconTint = MaterialTheme.colorScheme.primary,
+            testTag = "home_quick_action_search",
+            onClick = onQuickSearch
+        )
+        HomeQuickActionPill(
+            icon = Icons.Rounded.Add,
+            label = "Novo esboço",
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f),
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            iconTint = MaterialTheme.colorScheme.primary,
+            testTag = "home_quick_action_new_outline",
+            onClick = onCreateNewOutline
+        )
+        HomeQuickActionPill(
+            icon = Icons.Rounded.DocumentScanner,
+            label = "Colar do WhatsApp",
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            iconTint = MaterialTheme.colorScheme.secondary,
+            testTag = "home_quick_action_whatsapp",
+            onClick = onQuickWhatsAppImport
+        )
+        HomeQuickActionPill(
+            icon = Icons.Rounded.AutoAwesome,
+            label = "Assistente",
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            iconTint = MaterialTheme.colorScheme.tertiary,
+            testTag = "home_quick_action_assistant",
+            onClick = onQuickAssistant
+        )
+    }
+}
+
+@Composable
+private fun HomeQuickActionPill(
+    icon: ImageVector,
+    label: String,
+    containerColor: Color,
+    contentColor: Color,
+    iconTint: Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HomeWelcomeSetupBanner(
+    needsUserName: Boolean,
+    needsVerseOfDayPrompt: Boolean,
+    onEditUserName: () -> Unit,
+    onOpenVerseOfDaySetup: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_welcome_setup_banner")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.WbSunny,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Personalize seu Emet quando quiser",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Explore à vontade — nada aqui bloqueia sua leitura.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                androidx.compose.material3.IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("home_welcome_banner_dismiss")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Fechar aviso",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (needsUserName) {
+                    FilledTonalButton(
+                        onClick = onEditUserName,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("home_welcome_set_name_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Person,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Definir nome")
+                    }
+                }
+                if (needsVerseOfDayPrompt) {
+                    OutlinedButton(
+                        onClick = onOpenVerseOfDaySetup,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("home_welcome_verse_notif_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Ativar Versículo do Dia")
+                    }
+                }
+            }
+        }
+    }
+}
+

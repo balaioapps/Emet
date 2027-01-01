@@ -22,6 +22,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.BookmarkAdd
@@ -68,6 +70,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,6 +101,9 @@ fun LexiconScreen(
     books: List<BibleBook>,
     favoriteStrongCodes: Set<String> = emptySet(),
     recentStrongCodes: List<String> = emptyList(),
+    recentSearchQueries: List<String> = emptyList(),
+    onRecordRecentQuery: (String) -> Unit = {},
+    onClearRecentQueries: () -> Unit = {},
     outlines: List<OutlineWithTopics> = emptyList(),
     onSelectTab: (ReferenceTab) -> Unit,
     onQueryChange: (String) -> Unit,
@@ -263,6 +269,14 @@ fun LexiconScreen(
                         }
                     },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = {
+                            if (searchState.query.trim().length >= 2) {
+                                onRecordRecentQuery(searchState.query)
+                            }
+                        }
+                    ),
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -272,6 +286,57 @@ fun LexiconScreen(
                         .fillMaxWidth()
                         .testTag("lexicon_search_input")
                 )
+
+                if (searchState.query.isBlank() && recentSearchQueries.isNotEmpty()) {
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("recent_search_queries_row"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        items(recentSearchQueries, key = { "recent_q_$it" }) { recentQuery ->
+                            Surface(
+                                onClick = {
+                                    onQueryChange(recentQuery)
+                                    onRecordRecentQuery(recentQuery)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.History,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = recentQuery,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                        item(key = "clear_recent_queries") {
+                            TextButton(
+                                onClick = onClearRecentQueries,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("clear_recent_queries_button")
+                            ) {
+                                Text("Limpar")
+                            }
+                        }
+                    }
+                }
                 }
 
                 // Unified Segmented Reference Tab Track
