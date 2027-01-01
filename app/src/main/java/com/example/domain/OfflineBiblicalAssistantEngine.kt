@@ -333,20 +333,22 @@ object OfflineBiblicalAssistantEngine {
         } else {
             null
         }
-        val semanticModel = PtBrLiteRtNeuralEngine.activeSemanticModel
         val semanticCharacter = if (
             lexicalCharacter == null &&
             detectedRefs.isEmpty() &&
             explicitStrongCodes.isEmpty() &&
             mentionedBook == null &&
-            semanticModel != ActiveSemanticModel.LIGHTWEIGHT &&
+            PtBrLiteRtNeuralEngine.isHighAccuracyNeuralActive &&
             (isPersonQuery || proofreadQuestion.contains("quem ", ignoreCase = true) || proofreadQuestion.contains("qual mulher", ignoreCase = true) || proofreadQuestion.contains("qual homem", ignoreCase = true) || proofreadQuestion.contains("qual rei", ignoreCase = true) || proofreadQuestion.contains("qual rainha", ignoreCase = true) || proofreadQuestion.contains("qual profeta", ignoreCase = true))
         ) {
-            val minCharSim = if (semanticModel == ActiveSemanticModel.EMBEDDING_GEMMA) 0.56f else 0.84f
-            val minMargin = if (semanticModel == ActiveSemanticModel.EMBEDDING_GEMMA) 0.020f else 0.015f
-            val hits = PtBrLiteRtNeuralEngine.searchSemanticCharacter(queryVector, limit = 2, minSimilarity = minCharSim)
+            val hits = PtBrLiteRtNeuralEngine.searchSemanticCharacter(
+                queryVector = queryVector,
+                limit = 2,
+                minSimilarity = PtBrLiteRtNeuralEngine.semanticCharacterThreshold()
+            )
             val top = hits.firstOrNull()
             val second = hits.getOrNull(1)
+            val minMargin = if (PtBrLiteRtNeuralEngine.isGraniteActive) 0.02f else 0.015f
             if (top != null && (second == null || top.second - second.second >= minMargin)) top.first else null
         } else {
             null
@@ -584,19 +586,14 @@ object OfflineBiblicalAssistantEngine {
 
         // 4) Lexical / Original-language or general conceptual/doctrinal question (with gated LiteRT semantic rescue)
         val rawTopicKeywords = substantiveNewKeywords.ifEmpty { keywords }
-        val activeModel = PtBrLiteRtNeuralEngine.activeSemanticModel
-        val neuralActive = activeModel != ActiveSemanticModel.LIGHTWEIGHT
+        val neuralActive = PtBrLiteRtNeuralEngine.isHighAccuracyNeuralActive
         val effectiveTopicKeywords = when {
             rawTopicKeywords.isNotEmpty() -> rawTopicKeywords
             (hasTopicalConcept || neuralActive) && !isPersonQuery ->
                 PtBrLiteRtNeuralEngine.searchSemanticDictionary(
                     queryVector = queryVector,
                     limit = 2,
-                    minSimilarity = when (activeModel) {
-                        ActiveSemanticModel.EMBEDDING_GEMMA -> 0.52f
-                        ActiveSemanticModel.E5_SMALL -> 0.82f
-                        ActiveSemanticModel.LIGHTWEIGHT -> 0.54f
-                    }
+                    minSimilarity = PtBrLiteRtNeuralEngine.semanticDictionaryStrictThreshold()
                 )
                     .flatMap { (d, _) -> extractKeywords(d.termPt) }
                     .distinct()
@@ -1040,8 +1037,7 @@ object OfflineBiblicalAssistantEngine {
     ): AssistantAnswerPayload {
         val prefersOriginal = focusIntent == AssistantFollowUpIntent.ORIGINAL ||
             rawQuestion.contains("significa", ignoreCase = true)
-        val activeModel = PtBrLiteRtNeuralEngine.activeSemanticModel
-        val neuralActive = activeModel != ActiveSemanticModel.LIGHTWEIGHT
+        val neuralActive = PtBrLiteRtNeuralEngine.isHighAccuracyNeuralActive
         val allowSemanticFallback = (hasTopicalConcept || neuralActive) && !isPersonQuery && queryVector.isNotEmpty()
 
         // Pre-resolve biblical proper-name / phonetic spelling variants if direct verse lookup finds 0 hits
@@ -1096,11 +1092,7 @@ object OfflineBiblicalAssistantEngine {
             PtBrLiteRtNeuralEngine.searchSemanticDictionary(
                 queryVector = queryVector,
                 limit = 4,
-                minSimilarity = when (activeModel) {
-                    ActiveSemanticModel.EMBEDDING_GEMMA -> 0.50f
-                    ActiveSemanticModel.E5_SMALL -> 0.81f
-                    ActiveSemanticModel.LIGHTWEIGHT -> 0.50f
-                }
+                minSimilarity = PtBrLiteRtNeuralEngine.semanticDictionaryThreshold()
             ).map { it.first }
         } else {
             emptyList()
@@ -1132,11 +1124,7 @@ object OfflineBiblicalAssistantEngine {
             PtBrLiteRtNeuralEngine.searchSemanticHarmony(
                 queryVector = queryVector,
                 limit = 2,
-                minSimilarity = when (activeModel) {
-                    ActiveSemanticModel.EMBEDDING_GEMMA -> 0.51f
-                    ActiveSemanticModel.E5_SMALL -> 0.82f
-                    ActiveSemanticModel.LIGHTWEIGHT -> 0.52f
-                }
+                minSimilarity = PtBrLiteRtNeuralEngine.semanticHarmonyThreshold()
             ).map { it.first }
         } else {
             emptyList()
@@ -1393,11 +1381,7 @@ object OfflineBiblicalAssistantEngine {
                 PtBrLiteRtNeuralEngine.searchSemanticPanorama(
                     queryVector = queryVector,
                     limit = 2,
-                    minSimilarity = when (activeModel) {
-                        ActiveSemanticModel.EMBEDDING_GEMMA -> 0.50f
-                        ActiveSemanticModel.E5_SMALL -> 0.81f
-                        ActiveSemanticModel.LIGHTWEIGHT -> 0.52f
-                    }
+                    minSimilarity = PtBrLiteRtNeuralEngine.semanticPanoramaThreshold()
                 ).map { it.first }
             } else {
                 emptyList()
@@ -1415,11 +1399,7 @@ object OfflineBiblicalAssistantEngine {
                 context = context,
                 queryVector = queryVector,
                 limit = 2,
-                minSimilarity = when (activeModel) {
-                    ActiveSemanticModel.EMBEDDING_GEMMA -> 0.50f
-                    ActiveSemanticModel.E5_SMALL -> 0.81f
-                    ActiveSemanticModel.LIGHTWEIGHT -> 0.50f
-                }
+                minSimilarity = PtBrLiteRtNeuralEngine.semanticDevotionalThreshold()
             ).map { (d, _) ->
                 AssistantDevotionalHit(
                     dateLabelPt = d.dateLabelPt,

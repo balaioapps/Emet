@@ -61,8 +61,8 @@ import com.example.domain.AssistantModelStatus
 import com.example.domain.AssistantOutlineConverter
 import com.example.domain.E5ModelDownloadState
 import com.example.domain.E5SemanticModelManager
-import com.example.domain.EmbeddingGemmaModelManager
-import com.example.domain.GemmaModelDownloadState
+import com.example.domain.GraniteModelDownloadState
+import com.example.domain.GraniteModelManager
 import com.example.domain.PtBrLiteRtNeuralEngine
 import com.example.domain.ExtractedSourceKind
 import com.example.domain.LuminaCommandAction
@@ -161,12 +161,12 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     private val _assistantContext = MutableStateFlow(AssistantConversationContext())
     val assistantContext: StateFlow<AssistantConversationContext> = _assistantContext.asStateFlow()
     val assistantModelStatus: StateFlow<AssistantModelStatus> = PtBrLiteRtNeuralEngine.status
+    val graniteModelState: StateFlow<GraniteModelDownloadState> = GraniteModelManager.state
+    val graniteIndexProgress: StateFlow<Float> = PtBrLiteRtNeuralEngine.graniteIndexProgress
     val e5ModelState: StateFlow<E5ModelDownloadState> = E5SemanticModelManager.state
     val e5IndexProgress: StateFlow<Float> = PtBrLiteRtNeuralEngine.e5IndexProgress
-    val gemmaModelState: StateFlow<GemmaModelDownloadState> = EmbeddingGemmaModelManager.state
-    val gemmaIndexProgress: StateFlow<Float> = PtBrLiteRtNeuralEngine.gemmaIndexProgress
+    private var graniteModelJob: Job? = null
     private var e5ModelJob: Job? = null
-    private var gemmaModelJob: Job? = null
     private var nextAssistantMsgId = 1L
     private var activeAssistantJob: Job? = null
     private var assistantGeneration = 0L
@@ -1751,8 +1751,41 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // 100% Offline Biblical Study Assistant & Smart Document -> Outline Importer
+    fun downloadGraniteNeuralModel() {
+        if (graniteModelJob?.isActive == true ||
+            GraniteModelManager.state.value.isDownloading ||
+            E5SemanticModelManager.state.value.isDownloading
+        ) {
+            return
+        }
+        graniteModelJob = viewModelScope.launch {
+            val result = PtBrLiteRtNeuralEngine.downloadAndActivateGranite(getApplication())
+            result.onSuccess {
+                showMessage("Granite 311M Neural ativado 100% offline.")
+            }.onFailure {
+                showMessage("Não foi possível baixar o Granite 311M agora.")
+            }
+        }
+    }
+
+    fun uninstallGraniteNeuralModel() {
+        if (graniteModelJob?.isActive == true) {
+            graniteModelJob?.cancel()
+            graniteModelJob = null
+        }
+        viewModelScope.launch {
+            PtBrLiteRtNeuralEngine.uninstallGranite(getApplication())
+            showMessage("Granite 311M removido.")
+        }
+    }
+
     fun downloadE5NeuralModel() {
-        if (e5ModelJob?.isActive == true || E5SemanticModelManager.state.value.isDownloading) return
+        if (e5ModelJob?.isActive == true ||
+            E5SemanticModelManager.state.value.isDownloading ||
+            GraniteModelManager.state.value.isDownloading
+        ) {
+            return
+        }
         e5ModelJob = viewModelScope.launch {
             val result = PtBrLiteRtNeuralEngine.downloadAndActivateE5(getApplication())
             result.onSuccess {
@@ -1770,42 +1803,7 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             PtBrLiteRtNeuralEngine.uninstallE5(getApplication())
-            showMessage("Modelo E5-Small removido. Modo leve local ativo.")
-        }
-    }
-
-    fun downloadGemmaNeuralModel(hfToken: String) {
-        if (gemmaModelJob?.isActive == true || EmbeddingGemmaModelManager.state.value.isDownloading) return
-        gemmaModelJob = viewModelScope.launch {
-            val result = PtBrLiteRtNeuralEngine.downloadAndActivateGemma(getApplication(), hfToken)
-            result.onSuccess {
-                showMessage("EmbeddingGemma-300M ativado 100% offline.")
-            }.onFailure { err ->
-                showMessage(err.localizedMessage?.take(100) ?: "Não foi possível ativar o EmbeddingGemma.")
-            }
-        }
-    }
-
-    fun importGemmaLocalFiles(modelUri: Uri, tokenizerUri: Uri) {
-        if (gemmaModelJob?.isActive == true || EmbeddingGemmaModelManager.state.value.isDownloading) return
-        gemmaModelJob = viewModelScope.launch {
-            val result = PtBrLiteRtNeuralEngine.importAndActivateGemma(getApplication(), modelUri, tokenizerUri)
-            result.onSuccess {
-                showMessage("EmbeddingGemma-300M importado e ativado offline.")
-            }.onFailure { err ->
-                showMessage(err.localizedMessage?.take(100) ?: "Não foi possível importar os arquivos do Gemma.")
-            }
-        }
-    }
-
-    fun uninstallGemmaNeuralModel() {
-        if (gemmaModelJob?.isActive == true) {
-            gemmaModelJob?.cancel()
-            gemmaModelJob = null
-        }
-        viewModelScope.launch {
-            PtBrLiteRtNeuralEngine.uninstallGemma(getApplication())
-            showMessage("EmbeddingGemma removido.")
+            showMessage("Modelo E5-Small removido.")
         }
     }
 

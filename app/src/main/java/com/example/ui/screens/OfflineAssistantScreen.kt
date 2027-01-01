@@ -23,10 +23,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.NoteAdd
@@ -76,14 +78,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import android.net.Uri
-import android.provider.OpenableColumns
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.runtime.remember
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.example.domain.AssistantAnswerPayload
 import com.example.domain.AssistantConversationContext
 import com.example.domain.AssistantFollowUpIntent
@@ -91,8 +85,8 @@ import com.example.domain.AssistantMessage
 import com.example.domain.AssistantModelStatus
 import com.example.domain.E5ModelDownloadState
 import com.example.domain.E5SemanticModelManager
-import com.example.domain.EmbeddingGemmaModelManager
-import com.example.domain.GemmaModelDownloadState
+import com.example.domain.GraniteModelDownloadState
+import com.example.domain.GraniteModelManager
 import com.example.domain.VerseShareFormatter
 import com.example.ui.theme.EditorialSerifFamily
 
@@ -112,15 +106,14 @@ fun OfflineAssistantScreen(
     activeTranslationName: String,
     conversationContext: AssistantConversationContext = AssistantConversationContext(),
     modelStatus: AssistantModelStatus = AssistantModelStatus.READY_LITERT,
+    graniteModelState: GraniteModelDownloadState = GraniteModelDownloadState(),
+    graniteIndexProgress: Float = 0f,
     e5ModelState: E5ModelDownloadState = E5ModelDownloadState(),
     e5IndexProgress: Float = 0f,
-    gemmaModelState: GemmaModelDownloadState = GemmaModelDownloadState(),
-    gemmaIndexProgress: Float = 0f,
+    onDownloadGraniteModel: () -> Unit = {},
+    onUninstallGraniteModel: () -> Unit = {},
     onDownloadE5Model: () -> Unit = {},
     onUninstallE5Model: () -> Unit = {},
-    onDownloadGemmaModel: (String) -> Unit = {},
-    onImportGemmaLocalFiles: (Uri, Uri) -> Unit = { _, _ -> },
-    onUninstallGemmaModel: () -> Unit = {},
     onAskQuestion: (String) -> Unit,
     onClearConversation: () -> Unit,
     onClearContext: () -> Unit = {},
@@ -133,31 +126,7 @@ fun OfflineAssistantScreen(
     val context = LocalContext.current
     var inputText by rememberSaveable { mutableStateOf("") }
     var showModelDialog by rememberSaveable { mutableStateOf(false) }
-    // Keep personal HF token strictly in memory (never saved to Bundle/disk)
-    var hfTokenInput by remember { mutableStateOf("") }
-    var pickedGemmaModelUri by remember { mutableStateOf<Uri?>(null) }
-    var pickedGemmaTokenizerUri by remember { mutableStateOf<Uri?>(null) }
     val listState = rememberLazyListState()
-
-    val pickGemmaModelLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) pickedGemmaModelUri = uri
-    }
-    val pickGemmaTokenizerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) pickedGemmaTokenizerUri = uri
-    }
-
-    fun resolveDisplayName(uri: Uri?): String? {
-        if (uri == null) return null
-        return runCatching {
-            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                if (c.moveToFirst()) c.getString(0) else null
-            }
-        }.getOrNull() ?: uri.lastPathSegment
-    }
 
     LaunchedEffect(messages.size, isBusy) {
         if (messages.isNotEmpty()) {
@@ -208,12 +177,12 @@ fun OfflineAssistantScreen(
                         .padding(horizontal = 4.dp, vertical = 4.dp)
                         .testTag("assistant_model_status_bar")
                 ) {
-                    if (modelStatus == AssistantModelStatus.INDEXING ||
+                    val isAnyBusy = modelStatus == AssistantModelStatus.INDEXING ||
+                        modelStatus == AssistantModelStatus.DOWNLOADING_GRANITE ||
                         modelStatus == AssistantModelStatus.DOWNLOADING_E5 ||
-                        modelStatus == AssistantModelStatus.DOWNLOADING_GEMMA ||
-                        e5ModelState.isDownloading ||
-                        gemmaModelState.isDownloading
-                    ) {
+                        graniteModelState.isDownloading ||
+                        e5ModelState.isDownloading
+                    if (isAnyBusy) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(15.dp),
                             strokeWidth = 1.8.dp,
@@ -227,31 +196,33 @@ fun OfflineAssistantScreen(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                    val statusText = when {
+                        graniteModelState.isDownloading && !graniteModelState.statusMessage.isNullOrBlank() ->
+                            graniteModelState.statusMessage
+                        e5ModelState.isDownloading && !e5ModelState.statusMessage.isNullOrBlank() ->
+                            e5ModelState.statusMessage
+                        else ->
+                            "100% offline · ${modelStatus.barLabel} · $activeTranslationName"
+                    }
                     Text(
-                        text = when {
-                            gemmaModelState.isDownloading && !gemmaModelState.statusMessage.isNullOrBlank() ->
-                                gemmaModelState.statusMessage
-                            e5ModelState.isDownloading && !e5ModelState.statusMessage.isNullOrBlank() ->
-                                e5ModelState.statusMessage
-                            else -> "100% offline · ${modelStatus.barLabel} · $activeTranslationName"
-                        },
+                        text = statusText,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                val hasOptionalModel = graniteModelState.isInstalled || e5ModelState.isInstalled
                 IconButton(
                     onClick = { showModelDialog = true },
                     modifier = Modifier.testTag("assistant_e5_model_button")
                 ) {
-                    val anyInstalled = gemmaModelState.isInstalled || e5ModelState.isInstalled
                     Icon(
-                        imageVector = if (anyInstalled) Icons.Rounded.Tune else Icons.Rounded.Download,
-                        contentDescription = if (anyInstalled) {
+                        imageVector = if (hasOptionalModel) Icons.Rounded.Tune else Icons.Rounded.Download,
+                        contentDescription = if (hasOptionalModel) {
                             "Gerenciar modelos neurais offline"
                         } else {
-                            "Escolher modelo neural offline"
+                            "Baixar modelo neural PT-BR"
                         },
                         tint = MaterialTheme.colorScheme.onSecondaryContainer
                     )
@@ -272,12 +243,9 @@ fun OfflineAssistantScreen(
         }
 
         if (showModelDialog) {
-            val anyBusy = e5ModelState.isDownloading || gemmaModelState.isDownloading
+            val anyDownloadActive = graniteModelState.isDownloading || e5ModelState.isDownloading
             AlertDialog(
-                onDismissRequest = {
-                    hfTokenInput = ""
-                    showModelDialog = false
-                },
+                onDismissRequest = { showModelDialog = false },
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 title = {
                     Text(
@@ -288,204 +256,169 @@ fun OfflineAssistantScreen(
                 },
                 text = {
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.verticalScroll(rememberScrollState())
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
                             text = when (modelStatus) {
-                                AssistantModelStatus.READY_EMBEDDING_GEMMA ->
-                                    "Ativo: EmbeddingGemma-300M (768-dim, máxima precisão PT-BR)."
+                                AssistantModelStatus.READY_GRANITE_NEURAL ->
+                                    "Ativo: Granite 311M Neural R2 (nível Gemma-3 em PT-BR, sem chave)."
                                 AssistantModelStatus.READY_E5_NEURAL ->
-                                    "Ativo: E5-Small Neural INT8 (~${E5SemanticModelManager.ESTIMATED_SIZE_MB} MB)."
-                                else -> "Ativo: ${modelStatus.barLabel} (embutido e leve)."
+                                    "Ativo: E5-Small Neural multilíngue INT8 (~${E5SemanticModelManager.ESTIMATED_SIZE_MB} MB)."
+                                else ->
+                                    "Ativo: ${modelStatus.barLabel} (embutido e leve)."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                        Text(
+                            text = "Modelos 100% públicos (sem API key, token ou login). Baixe com 1 toque e use offline para entender sinônimos, perguntas amplas e passagens complexas sem inventar dados bíblicos.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
 
-                        // Section 1: EmbeddingGemma-300M
+                        // Option 1 (Recommended): IBM Granite 311M Multilingual R2 (~368 MB)
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
                             border = BorderStroke(
                                 1.dp,
-                                if (modelStatus == AssistantModelStatus.READY_EMBEDDING_GEMMA) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                }
-                            )
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(12.dp)
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Granite 311M R2 (Nível Gemma)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.primary
+                                    ) {
+                                        Text(
+                                            text = if (modelStatus == AssistantModelStatus.READY_GRANITE_NEURAL) "Ativo" else "Recomendado",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
                                 Text(
-                                    text = "EmbeddingGemma-300M (~${EmbeddingGemmaModelManager.ESTIMATED_SIZE_MB} MB)",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    text = "~${GraniteModelManager.ESTIMATED_SIZE_MB} MB · Apache 2.0 · Sem chave/login · vocabulário Gemma-3 em 51 idiomas.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
-                                Text(
-                                    text = "Melhor compreensão de português, sinônimos e personagens bíblicos. Requer aceitar os termos do Gemma em huggingface.co/litert-community/embeddinggemma-300m.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-
-                                if (gemmaModelState.isDownloading) {
+                                if (graniteModelState.isDownloading) {
                                     LinearProgressIndicator(
-                                        progress = { gemmaModelState.progressFraction.coerceIn(0f, 1f) },
+                                        progress = { graniteModelState.progressFraction.coerceIn(0f, 1f) },
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                     Text(
-                                        text = gemmaModelState.statusMessage ?: "Preparando EmbeddingGemma…",
+                                        text = graniteModelState.statusMessage ?: "Baixando Granite 311M…",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
-                                } else if (modelStatus == AssistantModelStatus.INDEXING && gemmaModelState.isInstalled) {
+                                } else if (modelStatus == AssistantModelStatus.INDEXING && graniteModelState.isInstalled) {
                                     LinearProgressIndicator(
-                                        progress = { gemmaIndexProgress.coerceIn(0f, 1f) },
+                                        progress = { graniteIndexProgress.coerceIn(0f, 1f) },
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                     Text(
-                                        text = gemmaModelState.statusMessage ?: "Indexando acervo no EmbeddingGemma…",
+                                        text = graniteModelState.statusMessage ?: "Indexando no Granite 311M…",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 }
-
-                                gemmaModelState.errorMessage?.let { err ->
+                                graniteModelState.errorMessage?.let { err ->
                                     Text(
                                         text = err,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.error
                                     )
                                 }
-
-                                if (!gemmaModelState.isInstalled) {
-                                    OutlinedTextField(
-                                        value = hfTokenInput,
-                                        onValueChange = { hfTokenInput = it },
-                                        label = { Text("Token Hugging Face (opcional)") },
-                                        placeholder = { Text("hf_...") },
-                                        singleLine = true,
-                                        visualTransformation = PasswordVisualTransformation(),
-                                        enabled = !anyBusy,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("assistant_gemma_token_input")
-                                    )
+                                if (!graniteModelState.isInstalled) {
                                     FilledTonalButton(
-                                        onClick = {
-                                            val token = hfTokenInput
-                                            hfTokenInput = ""
-                                            onDownloadGemmaModel(token)
-                                        },
-                                        enabled = !anyBusy && hfTokenInput.isNotBlank(),
+                                        onClick = onDownloadGraniteModel,
+                                        enabled = !anyDownloadActive,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = 48.dp)
-                                            .testTag("assistant_gemma_download_button")
+                                            .testTag("assistant_granite_download_button")
                                     ) {
-                                        Text("Baixar Gemma com token")
-                                    }
-
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                                    Text(
-                                        text = "Ou importe os arquivos locais:",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    OutlinedButton(
-                                        onClick = { pickGemmaModelLauncher.launch(arrayOf("*/*")) },
-                                        enabled = !anyBusy,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("assistant_gemma_pick_tflite_button")
-                                    ) {
-                                        val name = resolveDisplayName(pickedGemmaModelUri)
                                         Text(
-                                            text = if (name != null) "1. $name" else "1. Selecionar .tflite",
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            if (graniteModelState.isDownloading) "Baixando Granite…"
+                                            else "Baixar Granite 311M (~${GraniteModelManager.ESTIMATED_SIZE_MB} MB)"
                                         )
-                                    }
-                                    OutlinedButton(
-                                        onClick = { pickGemmaTokenizerLauncher.launch(arrayOf("*/*")) },
-                                        enabled = !anyBusy,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("assistant_gemma_pick_tokenizer_button")
-                                    ) {
-                                        val name = resolveDisplayName(pickedGemmaTokenizerUri)
-                                        Text(
-                                            text = if (name != null) "2. $name" else "2. Selecionar sentencepiece.model",
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    val mUri = pickedGemmaModelUri
-                                    val tUri = pickedGemmaTokenizerUri
-                                    if (mUri != null && tUri != null) {
-                                        FilledTonalButton(
-                                            onClick = {
-                                                onImportGemmaLocalFiles(mUri, tUri)
-                                                pickedGemmaModelUri = null
-                                                pickedGemmaTokenizerUri = null
-                                            },
-                                            enabled = !anyBusy,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 48.dp)
-                                                .testTag("assistant_gemma_activate_button")
-                                        ) {
-                                            Text("Importar e ativar Gemma")
-                                        }
                                     }
                                 } else {
                                     OutlinedButton(
-                                        onClick = { onUninstallGemmaModel() },
-                                        enabled = !anyBusy,
+                                        onClick = { onUninstallGraniteModel() },
+                                        enabled = !anyDownloadActive,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = 48.dp)
-                                            .testTag("assistant_gemma_remove_button")
+                                            .testTag("assistant_granite_remove_button")
                                     ) {
-                                        Text("Remover EmbeddingGemma")
+                                        Text("Remover Granite (~${GraniteModelManager.ESTIMATED_SIZE_MB} MB)")
                                     }
                                 }
                             }
                         }
 
-                        // Section 2: E5-Small (1-click, no login)
+                        // Option 2 (Compact fallback): E5-Small INT8 (~117 MB)
                         Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
                             border = BorderStroke(
-                                1.dp,
-                                if (modelStatus == AssistantModelStatus.READY_E5_NEURAL) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant
-                                }
-                            )
+                                0.75.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(12.dp)
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "E5-Small Neural INT8",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (modelStatus == AssistantModelStatus.READY_E5_NEURAL) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.secondary
+                                        ) {
+                                            Text(
+                                                text = "Ativo",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSecondary,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
-                                    text = "E5-Small Neural INT8 (~${E5SemanticModelManager.ESTIMATED_SIZE_MB} MB)",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Opção rápida em 1 toque, sem login ou token. Roda 100% offline após o download.",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = "~${E5SemanticModelManager.ESTIMATED_SIZE_MB} MB · Mais leve para aparelhos modestos · Sem chave/login.",
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 if (e5ModelState.isDownloading) {
@@ -494,11 +427,11 @@ fun OfflineAssistantScreen(
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                     Text(
-                                        text = e5ModelState.statusMessage ?: "Baixando modelo…",
+                                        text = e5ModelState.statusMessage ?: "Baixando E5-Small…",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
-                                } else if (modelStatus == AssistantModelStatus.INDEXING && e5ModelState.isInstalled && !gemmaModelState.isInstalled) {
+                                } else if (modelStatus == AssistantModelStatus.INDEXING && e5ModelState.isInstalled && !graniteModelState.isInstalled) {
                                     LinearProgressIndicator(
                                         progress = { e5IndexProgress.coerceIn(0f, 1f) },
                                         modifier = Modifier.fillMaxWidth()
@@ -519,27 +452,27 @@ fun OfflineAssistantScreen(
                                 if (!e5ModelState.isInstalled) {
                                     OutlinedButton(
                                         onClick = onDownloadE5Model,
-                                        enabled = !anyBusy,
+                                        enabled = !anyDownloadActive,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = 48.dp)
                                             .testTag("assistant_e5_download_button")
                                     ) {
                                         Text(
-                                            if (e5ModelState.isDownloading) "Baixando…"
+                                            if (e5ModelState.isDownloading) "Baixando E5-Small…"
                                             else "Baixar E5-Small (~${E5SemanticModelManager.ESTIMATED_SIZE_MB} MB)"
                                         )
                                     }
                                 } else {
                                     OutlinedButton(
                                         onClick = { onUninstallE5Model() },
-                                        enabled = !anyBusy,
+                                        enabled = !anyDownloadActive,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = 48.dp)
                                             .testTag("assistant_e5_remove_button")
                                     ) {
-                                        Text("Remover E5-Small")
+                                        Text("Remover E5-Small (~${E5SemanticModelManager.ESTIMATED_SIZE_MB} MB)")
                                     }
                                 }
                             }
@@ -548,10 +481,7 @@ fun OfflineAssistantScreen(
                 },
                 confirmButton = {
                     TextButton(
-                        onClick = {
-                            hfTokenInput = ""
-                            showModelDialog = false
-                        },
+                        onClick = { showModelDialog = false },
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Text("Fechar")

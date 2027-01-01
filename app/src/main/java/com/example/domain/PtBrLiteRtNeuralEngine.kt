@@ -1,7 +1,6 @@
 package com.example.domain
 
 import android.content.Context
-import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,18 +19,18 @@ import kotlin.math.sqrt
 enum class AssistantModelStatus(val barLabel: String) {
     UNINITIALIZED("Motor local pronto"),
     INDEXING("Aquecendo LiteRT PT-BR…"),
+    DOWNLOADING_GRANITE("Baixando Granite 311M…"),
     DOWNLOADING_E5("Baixando E5-Small…"),
-    DOWNLOADING_GEMMA("Baixando Gemma…"),
     READY_LITERT("LiteRT PT-BR ativo"),
     READY_E5_NEURAL("E5-Small Neural ativo"),
-    READY_EMBEDDING_GEMMA("EmbeddingGemma ativo"),
+    READY_GRANITE_NEURAL("Granite 311M Neural ativo"),
     LIGHTWEIGHT_FALLBACK("Modo leve local")
 }
 
 enum class ActiveSemanticModel {
-    LIGHTWEIGHT,
+    GRANITE_311M,
     E5_SMALL,
-    EMBEDDING_GEMMA
+    LIGHTWEIGHT
 }
 
 data class NeuralIntentPrediction(
@@ -480,8 +479,8 @@ object PtBrLiteRtNeuralEngine {
     private val _e5IndexProgress = MutableStateFlow(0f)
     val e5IndexProgress: StateFlow<Float> = _e5IndexProgress.asStateFlow()
 
-    private val _gemmaIndexProgress = MutableStateFlow(0f)
-    val gemmaIndexProgress: StateFlow<Float> = _gemmaIndexProgress.asStateFlow()
+    private val _graniteIndexProgress = MutableStateFlow(0f)
+    val graniteIndexProgress: StateFlow<Float> = _graniteIndexProgress.asStateFlow()
 
     @Volatile private var vectorizer: PtBrSubwordVectorizer? = null
     @Volatile private var semanticInterpreter: Interpreter? = null
@@ -492,8 +491,8 @@ object PtBrLiteRtNeuralEngine {
     @Volatile private var e5Backend: E5LiteRtBackend? = null
     @Volatile private var isE5IndexReady: Boolean = false
 
-    @Volatile private var gemmaBackend: EmbeddingGemmaBackend? = null
-    @Volatile private var isGemmaIndexReady: Boolean = false
+    @Volatile private var graniteBackend: GraniteLiteRtBackend? = null
+    @Volatile private var isGraniteIndexReady: Boolean = false
 
     @Volatile private var dictVectors: Map<String, FloatArray> = emptyMap()
     @Volatile private var panoramaVectors: Map<Int, FloatArray> = emptyMap()
@@ -506,50 +505,92 @@ object PtBrLiteRtNeuralEngine {
     @Volatile private var e5CharacterVectors: Map<String, FloatArray> = emptyMap()
     @Volatile private var e5DevotionalVectors: Map<Int, FloatArray> = emptyMap()
 
-    @Volatile private var gemmaDictVectors: Map<String, FloatArray> = emptyMap()
-    @Volatile private var gemmaPanoramaVectors: Map<Int, FloatArray> = emptyMap()
-    @Volatile private var gemmaHarmonyVectors: Map<String, FloatArray> = emptyMap()
-    @Volatile private var gemmaCharacterVectors: Map<String, FloatArray> = emptyMap()
-    @Volatile private var gemmaDevotionalVectors: Map<Int, FloatArray> = emptyMap()
+    @Volatile private var graniteDictVectors: Map<String, FloatArray> = emptyMap()
+    @Volatile private var granitePanoramaVectors: Map<Int, FloatArray> = emptyMap()
+    @Volatile private var graniteHarmonyVectors: Map<String, FloatArray> = emptyMap()
+    @Volatile private var graniteCharacterVectors: Map<String, FloatArray> = emptyMap()
+    @Volatile private var graniteDevotionalVectors: Map<Int, FloatArray> = emptyMap()
 
     @Volatile
     private var isIndexReady = false
 
+    val isGraniteActive: Boolean
+        get() = graniteBackend != null && isGraniteIndexReady && graniteDictVectors.isNotEmpty()
+
     val isE5Active: Boolean
         get() = e5Backend != null && isE5IndexReady && e5DictVectors.isNotEmpty()
 
-    val isGemmaActive: Boolean
-        get() = gemmaBackend != null && isGemmaIndexReady && gemmaDictVectors.isNotEmpty()
-
-    val isNeuralTransformerActive: Boolean
-        get() = isGemmaActive || isE5Active
+    val isHighAccuracyNeuralActive: Boolean
+        get() = isGraniteActive || isE5Active
 
     val activeSemanticModel: ActiveSemanticModel
         get() = when {
-            isGemmaActive -> ActiveSemanticModel.EMBEDDING_GEMMA
+            isGraniteActive -> ActiveSemanticModel.GRANITE_311M
             isE5Active -> ActiveSemanticModel.E5_SMALL
             else -> ActiveSemanticModel.LIGHTWEIGHT
         }
 
+    fun semanticCharacterThreshold(): Float = when (activeSemanticModel) {
+        ActiveSemanticModel.GRANITE_311M -> 0.58f
+        ActiveSemanticModel.E5_SMALL -> 0.84f
+        ActiveSemanticModel.LIGHTWEIGHT -> 0.84f
+    }
+
+    fun semanticDictionaryStrictThreshold(): Float = when (activeSemanticModel) {
+        ActiveSemanticModel.GRANITE_311M -> 0.58f
+        ActiveSemanticModel.E5_SMALL -> 0.82f
+        ActiveSemanticModel.LIGHTWEIGHT -> 0.54f
+    }
+
+    fun semanticDictionaryThreshold(): Float = when (activeSemanticModel) {
+        ActiveSemanticModel.GRANITE_311M -> 0.56f
+        ActiveSemanticModel.E5_SMALL -> 0.81f
+        ActiveSemanticModel.LIGHTWEIGHT -> 0.50f
+    }
+
+    fun semanticHarmonyThreshold(): Float = when (activeSemanticModel) {
+        ActiveSemanticModel.GRANITE_311M -> 0.57f
+        ActiveSemanticModel.E5_SMALL -> 0.82f
+        ActiveSemanticModel.LIGHTWEIGHT -> 0.52f
+    }
+
+    fun semanticPanoramaThreshold(): Float = when (activeSemanticModel) {
+        ActiveSemanticModel.GRANITE_311M -> 0.56f
+        ActiveSemanticModel.E5_SMALL -> 0.81f
+        ActiveSemanticModel.LIGHTWEIGHT -> 0.52f
+    }
+
+    fun semanticDevotionalThreshold(): Float = when (activeSemanticModel) {
+        ActiveSemanticModel.GRANITE_311M -> 0.56f
+        ActiveSemanticModel.E5_SMALL -> 0.81f
+        ActiveSemanticModel.LIGHTWEIGHT -> 0.50f
+    }
+
+    fun scoreSentenceSimilarity(rawCosine: Float): Float = when (activeSemanticModel) {
+        ActiveSemanticModel.GRANITE_311M -> ((rawCosine - 0.45f) / 0.35f).coerceIn(0f, 1f) * 12.0f
+        ActiveSemanticModel.E5_SMALL -> ((rawCosine - 0.72f) / 0.22f).coerceIn(0f, 1f) * 10.0f
+        ActiveSemanticModel.LIGHTWEIGHT -> if (rawCosine > 0.25f) rawCosine * 8.0f else 0f
+    }
+
     suspend fun ensureWarmup(context: Context) {
+        GraniteModelManager.refreshState(context)
         E5SemanticModelManager.refreshState(context)
-        EmbeddingGemmaModelManager.refreshState(context)
-        val hasInstalledGemma = EmbeddingGemmaModelManager.resolveInstalledFiles(context) != null
-        val hasInstalledE5 = E5SemanticModelManager.resolveInstalledFiles(context) != null
-        val needsGemma = hasInstalledGemma && !isGemmaActive
-        val needsE5 = !hasInstalledGemma && hasInstalledE5 && !isE5Active
-        if (isIndexReady && vectorizer != null && devotionalVectors.isNotEmpty() && !needsGemma && !needsE5) {
+        val hasGranite = GraniteModelManager.resolveInstalledFiles(context) != null
+        val hasE5 = E5SemanticModelManager.resolveInstalledFiles(context) != null
+        val needsGraniteWarm = hasGranite && !isGraniteActive
+        val needsE5Warm = !hasGranite && hasE5 && !isE5Active
+        if (isIndexReady && vectorizer != null && devotionalVectors.isNotEmpty() && !needsGraniteWarm && !needsE5Warm) {
             return
         }
         initMutex.withLock {
-            val installedGemma = EmbeddingGemmaModelManager.resolveInstalledFiles(context)
+            val installedGranite = GraniteModelManager.resolveInstalledFiles(context)
             val installedE5 = E5SemanticModelManager.resolveInstalledFiles(context)
-            val stillNeedsGemma = installedGemma != null && !isGemmaActive
-            val stillNeedsE5 = installedGemma == null && installedE5 != null && !isE5Active
-            if (isIndexReady && vectorizer != null && devotionalVectors.isNotEmpty() && !stillNeedsGemma && !stillNeedsE5) {
+            val needGranite = installedGranite != null && !isGraniteActive
+            val needE5 = installedGranite == null && installedE5 != null && !isE5Active
+            if (isIndexReady && vectorizer != null && devotionalVectors.isNotEmpty() && !needGranite && !needE5) {
                 return
             }
-            if (!isIndexReady || stillNeedsGemma || stillNeedsE5) {
+            if (!isIndexReady || needGranite || needE5) {
                 _status.value = AssistantModelStatus.INDEXING
             }
             withContext(Dispatchers.Default) {
@@ -558,15 +599,58 @@ object PtBrLiteRtNeuralEngine {
                     buildCatalogVectorsLocked(context)
                     isIndexReady = true
                 }
-                if (installedGemma != null && !isGemmaActive) {
-                    val activated = activateGemmaLocked(context, installedGemma)
-                    if (!activated && installedE5 != null && !isE5Active) {
-                        activateE5Locked(context, installedE5)
-                    }
-                } else if (installedE5 != null && !isE5Active) {
+                if (installedGranite != null && !isGraniteActive) {
+                    val ok = activateGraniteLocked(context, installedGranite)
+                    if (ok) releaseE5InMemoryLocked()
+                } else if (installedGranite == null && installedE5 != null && !isE5Active) {
                     activateE5Locked(context, installedE5)
                 }
                 _status.value = computeCurrentStatus(loadedLiteRt)
+            }
+        }
+    }
+
+    suspend fun downloadAndActivateGranite(context: Context): Result<Unit> {
+        val appContext = context.applicationContext
+        _status.value = AssistantModelStatus.DOWNLOADING_GRANITE
+        val dlResult = GraniteModelManager.downloadAndInstall(appContext)
+        val files = dlResult.getOrElse { err ->
+            _status.value = computeCurrentStatus(semanticInterpreter != null && intentInterpreter != null)
+            return Result.failure(err)
+        }
+        return initMutex.withLock {
+            _status.value = AssistantModelStatus.INDEXING
+            withContext(Dispatchers.Default) {
+                val loadedLiteRt = ensureModelsLoadedLocked(appContext)
+                if (vectorizer != null && (!isIndexReady || devotionalVectors.isEmpty())) {
+                    buildCatalogVectorsLocked(appContext)
+                    isIndexReady = true
+                }
+                // Release E5 interpreter first to maximize free RAM before mapping 336 MB Granite
+                releaseE5InMemoryLocked()
+                val activated = activateGraniteLocked(appContext, files)
+                _status.value = computeCurrentStatus(loadedLiteRt)
+                if (activated) {
+                    GraniteModelManager.markIndexReady(true)
+                    Result.success(Unit)
+                } else {
+                    Result.failure(IllegalStateException("Não foi possível inicializar o modelo Granite 311M neste aparelho."))
+                }
+            }
+        }
+    }
+
+    suspend fun uninstallGranite(context: Context) {
+        initMutex.withLock {
+            withContext(Dispatchers.IO) {
+                releaseGraniteInMemoryLocked()
+                GraniteModelManager.uninstall(context)
+                val installedE5 = E5SemanticModelManager.resolveInstalledFiles(context)
+                if (installedE5 != null && !isE5Active) {
+                    _status.value = AssistantModelStatus.INDEXING
+                    activateE5Locked(context, installedE5)
+                }
+                _status.value = computeCurrentStatus(semanticInterpreter != null && intentInterpreter != null)
             }
         }
     }
@@ -602,121 +686,68 @@ object PtBrLiteRtNeuralEngine {
     suspend fun uninstallE5(context: Context) {
         initMutex.withLock {
             withContext(Dispatchers.IO) {
-                runCatching { e5Backend?.close() }
-                e5Backend = null
-                isE5IndexReady = false
-                e5DictVectors = emptyMap()
-                e5PanoramaVectors = emptyMap()
-                e5HarmonyVectors = emptyMap()
-                e5CharacterVectors = emptyMap()
-                e5DevotionalVectors = emptyMap()
-                _e5IndexProgress.value = 0f
+                releaseE5InMemoryLocked()
                 E5SemanticModelManager.uninstall(context)
                 _status.value = computeCurrentStatus(semanticInterpreter != null && intentInterpreter != null)
             }
         }
     }
 
-    suspend fun downloadAndActivateGemma(context: Context, hfToken: String): Result<Unit> {
-        val appContext = context.applicationContext
-        _status.value = AssistantModelStatus.DOWNLOADING_GEMMA
-        val dlResult = EmbeddingGemmaModelManager.downloadWithToken(appContext, hfToken)
-        val files = dlResult.getOrElse { err ->
-            _status.value = computeCurrentStatus(semanticInterpreter != null && intentInterpreter != null)
-            return Result.failure(err)
-        }
-        return activateGemmaFiles(appContext, files)
+    private fun releaseE5InMemoryLocked() {
+        runCatching { e5Backend?.close() }
+        e5Backend = null
+        isE5IndexReady = false
+        e5DictVectors = emptyMap()
+        e5PanoramaVectors = emptyMap()
+        e5HarmonyVectors = emptyMap()
+        e5CharacterVectors = emptyMap()
+        e5DevotionalVectors = emptyMap()
+        _e5IndexProgress.value = 0f
     }
 
-    suspend fun importAndActivateGemma(context: Context, modelUri: Uri, tokenizerUri: Uri): Result<Unit> {
-        val appContext = context.applicationContext
-        _status.value = AssistantModelStatus.DOWNLOADING_GEMMA
-        val importResult = EmbeddingGemmaModelManager.importLocalFiles(appContext, modelUri, tokenizerUri)
-        val files = importResult.getOrElse { err ->
-            _status.value = computeCurrentStatus(semanticInterpreter != null && intentInterpreter != null)
-            return Result.failure(err)
-        }
-        return activateGemmaFiles(appContext, files)
-    }
-
-    private suspend fun activateGemmaFiles(appContext: Context, files: GemmaModelFiles): Result<Unit> {
-        return initMutex.withLock {
-            _status.value = AssistantModelStatus.INDEXING
-            withContext(Dispatchers.Default) {
-                val loadedLiteRt = ensureModelsLoadedLocked(appContext)
-                if (vectorizer != null && (!isIndexReady || devotionalVectors.isEmpty())) {
-                    buildCatalogVectorsLocked(appContext)
-                    isIndexReady = true
-                }
-                val activated = activateGemmaLocked(appContext, files)
-                _status.value = computeCurrentStatus(loadedLiteRt)
-                if (activated) {
-                    EmbeddingGemmaModelManager.markIndexReady(true)
-                    Result.success(Unit)
-                } else {
-                    Result.failure(
-                        IllegalStateException("Não foi possível carregar o EmbeddingGemma-300M neste aparelho.")
-                    )
-                }
-            }
-        }
-    }
-
-    suspend fun uninstallGemma(context: Context) {
-        initMutex.withLock {
-            withContext(Dispatchers.IO) {
-                runCatching { gemmaBackend?.close() }
-                gemmaBackend = null
-                isGemmaIndexReady = false
-                gemmaDictVectors = emptyMap()
-                gemmaPanoramaVectors = emptyMap()
-                gemmaHarmonyVectors = emptyMap()
-                gemmaCharacterVectors = emptyMap()
-                gemmaDevotionalVectors = emptyMap()
-                _gemmaIndexProgress.value = 0f
-                EmbeddingGemmaModelManager.uninstall(context)
-                // Automatically fall back to installed E5 if present
-                val installedE5 = E5SemanticModelManager.resolveInstalledFiles(context)
-                if (installedE5 != null && !isE5Active) {
-                    activateE5Locked(context, installedE5)
-                }
-                _status.value = computeCurrentStatus(semanticInterpreter != null && intentInterpreter != null)
-            }
-        }
+    private fun releaseGraniteInMemoryLocked() {
+        runCatching { graniteBackend?.close() }
+        graniteBackend = null
+        isGraniteIndexReady = false
+        graniteDictVectors = emptyMap()
+        granitePanoramaVectors = emptyMap()
+        graniteHarmonyVectors = emptyMap()
+        graniteCharacterVectors = emptyMap()
+        graniteDevotionalVectors = emptyMap()
+        _graniteIndexProgress.value = 0f
     }
 
     private fun computeCurrentStatus(loadedLiteRt: Boolean): AssistantModelStatus = when {
-        isGemmaActive -> AssistantModelStatus.READY_EMBEDDING_GEMMA
+        isGraniteActive -> AssistantModelStatus.READY_GRANITE_NEURAL
         isE5Active -> AssistantModelStatus.READY_E5_NEURAL
         loadedLiteRt -> AssistantModelStatus.READY_LITERT
         vectorizer != null -> AssistantModelStatus.LIGHTWEIGHT_FALLBACK
         else -> AssistantModelStatus.LIGHTWEIGHT_FALLBACK
     }
 
-    private suspend fun activateGemmaLocked(context: Context, files: GemmaModelFiles): Boolean {
-        val backend = gemmaBackend ?: EmbeddingGemmaBackend.open(files)?.also { gemmaBackend = it } ?: return false
+    private suspend fun activateGraniteLocked(context: Context, files: GraniteModelFiles): Boolean {
+        val backend = graniteBackend ?: GraniteLiteRtBackend.open(files)?.also { graniteBackend = it } ?: return false
         val allDevs = runCatching { DevotionalCatalog.loadAll(context) }.getOrDefault(emptyList())
-        val cacheFile = EmbeddingGemmaModelManager.indexCacheFile(context)
+        val cacheFile = GraniteModelManager.indexCacheFile(context)
 
-        val cached = E5LiteRtBackend.loadIndexCache(
+        val cached = GraniteLiteRtBackend.loadIndexCache(
             file = cacheFile,
             expectedDim = backend.embeddingDim,
             expectedDictCount = TheologicalAndTskCatalog.dictionaryEntries.size,
             expectedPanoramaCount = 66,
             expectedHarmonyCount = BookPanoramaAndHarmonyCatalog.gospelHarmonyEvents.size,
             expectedCharacterCount = BiblicalCharacterCatalog.profiles.size,
-            expectedDevotionalCount = allDevs.size,
-            expectedMagic = EmbeddingGemmaBackend.CACHE_MAGIC
+            expectedDevotionalCount = allDevs.size
         )
         if (cached != null) {
-            gemmaDictVectors = cached.dictVectors
-            gemmaPanoramaVectors = cached.panoramaVectors
-            gemmaHarmonyVectors = cached.harmonyVectors
-            gemmaCharacterVectors = cached.characterVectors
-            gemmaDevotionalVectors = cached.devotionalVectors
-            isGemmaIndexReady = true
-            _gemmaIndexProgress.value = 1f
-            EmbeddingGemmaModelManager.markIndexReady(true)
+            graniteDictVectors = cached.dictVectors
+            granitePanoramaVectors = cached.panoramaVectors
+            graniteHarmonyVectors = cached.harmonyVectors
+            graniteCharacterVectors = cached.characterVectors
+            graniteDevotionalVectors = cached.devotionalVectors
+            isGraniteIndexReady = true
+            _graniteIndexProgress.value = 1f
+            GraniteModelManager.markIndexReady(true)
             return true
         }
 
@@ -726,73 +757,61 @@ object PtBrLiteRtNeuralEngine {
         var done = 0
         fun reportProgress() {
             done++
-            if (done % 5 == 0 || done == total) {
+            if (done % 10 == 0 || done == total) {
                 val frac = (done.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                _gemmaIndexProgress.value = frac
-                EmbeddingGemmaModelManager.markIndexReady(
+                _graniteIndexProgress.value = frac
+                GraniteModelManager.markIndexReady(
                     ready = false,
-                    message = "Indexando acervo no EmbeddingGemma (${(frac * 100).toInt()}%)…"
+                    message = "Indexando acervo no Granite 311M (${(frac * 100).toInt()}%)…"
                 )
             }
         }
 
         val dictMap = HashMap<String, FloatArray>(TheologicalAndTskCatalog.dictionaryEntries.size)
         for (entry in TheologicalAndTskCatalog.dictionaryEntries) {
-            dictMap[entry.id] = backend.encodePassage(
-                text = "${entry.category}. ${entry.summary} ${entry.biblicalTheology}",
-                title = entry.termPt
-            )
+            dictMap[entry.id] = backend.encodePassage("${entry.termPt}. ${entry.category}. ${entry.summary} ${entry.biblicalTheology}")
             reportProgress()
         }
 
         val panMap = HashMap<Int, FloatArray>(66)
         for (bookId in 1..66) {
             val p = BookPanoramaAndHarmonyCatalog.getBookPanorama(bookId)
-            panMap[bookId] = backend.encodePassage(
-                text = "${p.centralTheme} ${p.audienceAndContext} ${p.keyWordOriginal}"
-            )
+            panMap[bookId] = backend.encodePassage("${p.centralTheme} ${p.audienceAndContext} ${p.keyWordOriginal}")
             reportProgress()
         }
 
         val harmMap = HashMap<String, FloatArray>(BookPanoramaAndHarmonyCatalog.gospelHarmonyEvents.size)
         for (ev in BookPanoramaAndHarmonyCatalog.gospelHarmonyEvents) {
-            harmMap[ev.id] = backend.encodePassage(text = ev.summaryPt, title = ev.title)
+            harmMap[ev.id] = backend.encodePassage("${ev.title}. ${ev.summaryPt}")
             reportProgress()
         }
 
         val charMap = HashMap<String, FloatArray>(BiblicalCharacterCatalog.profiles.size)
         for (ch in BiblicalCharacterCatalog.profiles) {
-            charMap[ch.id] = backend.encodePassage(
-                text = "${ch.roleLabel}. ${ch.whoWasPt} ${ch.whatDidPt}",
-                title = ch.namePt
-            )
+            charMap[ch.id] = backend.encodePassage("${ch.namePt}, ${ch.roleLabel}. ${ch.whoWasPt} ${ch.whatDidPt}")
             reportProgress()
         }
 
         val devMap = HashMap<Int, FloatArray>(allDevs.size)
         allDevs.forEachIndexed { idx, d ->
-            devMap[idx] = backend.encodePassage(
-                text = "${d.themeTags.joinToString(", ")}. ${d.paragraphsPt.firstOrNull().orEmpty().take(360)}",
-                title = d.titlePt
-            )
+            devMap[idx] = backend.encodePassage("${d.titlePt}. ${d.themeTags.joinToString(", ")}. ${d.paragraphsPt.firstOrNull().orEmpty().take(360)}")
             reportProgress()
         }
 
-        gemmaDictVectors = dictMap
-        gemmaPanoramaVectors = panMap
-        gemmaHarmonyVectors = harmMap
-        gemmaCharacterVectors = charMap
-        gemmaDevotionalVectors = devMap
-        isGemmaIndexReady = true
-        _gemmaIndexProgress.value = 1f
+        graniteDictVectors = dictMap
+        granitePanoramaVectors = panMap
+        graniteHarmonyVectors = harmMap
+        graniteCharacterVectors = charMap
+        graniteDevotionalVectors = devMap
+        isGraniteIndexReady = true
+        _graniteIndexProgress.value = 1f
 
-        E5LiteRtBackend.saveIndexCache(
+        GraniteLiteRtBackend.saveIndexCache(
             file = cacheFile,
-            index = E5LiteRtBackend.CachedE5Index(dictMap, panMap, harmMap, charMap, devMap),
-            dim = backend.embeddingDim,
-            magic = EmbeddingGemmaBackend.CACHE_MAGIC
+            index = GraniteLiteRtBackend.CachedGraniteIndex(dictMap, panMap, harmMap, charMap, devMap),
+            dim = backend.embeddingDim
         )
-        EmbeddingGemmaModelManager.markIndexReady(true)
+        GraniteModelManager.markIndexReady(true)
         return true
     }
 
@@ -984,27 +1003,33 @@ object PtBrLiteRtNeuralEngine {
     fun encodeSemanticBlocking(text: String): FloatArray = encodeQueryBlocking(text)
 
     fun encodeQueryBlocking(text: String): FloatArray {
-        val gemma = gemmaBackend
-        if (gemma != null && isGemmaIndexReady) {
-            return runCatching { gemma.encodeQuery(text) }.getOrElse { encodeE5OrLight(text, isQuery = true) }
+        val granite = graniteBackend
+        if (granite != null && isGraniteIndexReady) {
+            return runCatching { granite.encodeQuery(text) }.getOrElse { fallbackQuery(text) }
         }
-        return encodeE5OrLight(text, isQuery = true)
+        return fallbackQuery(text)
     }
 
     fun encodePassageBlocking(text: String): FloatArray {
-        val gemma = gemmaBackend
-        if (gemma != null && isGemmaIndexReady) {
-            return runCatching { gemma.encodePassage(text) }.getOrElse { encodeE5OrLight(text, isQuery = false) }
+        val granite = graniteBackend
+        if (granite != null && isGraniteIndexReady) {
+            return runCatching { granite.encodePassage(text) }.getOrElse { fallbackPassage(text) }
         }
-        return encodeE5OrLight(text, isQuery = false)
+        return fallbackPassage(text)
     }
 
-    private fun encodeE5OrLight(text: String, isQuery: Boolean): FloatArray {
+    private fun fallbackQuery(text: String): FloatArray {
         val e5 = e5Backend
         if (e5 != null && isE5IndexReady) {
-            return runCatching {
-                if (isQuery) e5.encodeQuery(text) else e5.encodePassage(text)
-            }.getOrElse { encodeLightweightBlocking(text) }
+            return runCatching { e5.encodeQuery(text) }.getOrElse { encodeLightweightBlocking(text) }
+        }
+        return encodeLightweightBlocking(text)
+    }
+
+    private fun fallbackPassage(text: String): FloatArray {
+        val e5 = e5Backend
+        if (e5 != null && isE5IndexReady) {
+            return runCatching { e5.encodePassage(text) }.getOrElse { encodeLightweightBlocking(text) }
         }
         return encodeLightweightBlocking(text)
     }
@@ -1103,10 +1128,10 @@ object PtBrLiteRtNeuralEngine {
     fun searchSemanticDictionary(
         queryVector: FloatArray,
         limit: Int = 4,
-        minSimilarity: Float = 0.42f
+        minSimilarity: Float = semanticDictionaryThreshold()
     ): List<Pair<TheologicalDictionaryEntry, Float>> {
         val vecMap = when {
-            isGemmaActive && queryVector.size == gemmaBackend?.embeddingDim -> gemmaDictVectors
+            isGraniteActive && queryVector.size == graniteBackend?.embeddingDim -> graniteDictVectors
             isE5Active && queryVector.size == e5Backend?.embeddingDim -> e5DictVectors
             else -> dictVectors
         }
@@ -1124,10 +1149,10 @@ object PtBrLiteRtNeuralEngine {
     fun searchSemanticHarmony(
         queryVector: FloatArray,
         limit: Int = 2,
-        minSimilarity: Float = 0.45f
+        minSimilarity: Float = semanticHarmonyThreshold()
     ): List<Pair<GospelHarmonyEvent, Float>> {
         val vecMap = when {
-            isGemmaActive && queryVector.size == gemmaBackend?.embeddingDim -> gemmaHarmonyVectors
+            isGraniteActive && queryVector.size == graniteBackend?.embeddingDim -> graniteHarmonyVectors
             isE5Active && queryVector.size == e5Backend?.embeddingDim -> e5HarmonyVectors
             else -> harmonyVectors
         }
@@ -1145,14 +1170,16 @@ object PtBrLiteRtNeuralEngine {
     fun searchSemanticCharacter(
         queryVector: FloatArray,
         limit: Int = 1,
-        minSimilarity: Float = 0.84f
+        minSimilarity: Float = semanticCharacterThreshold()
     ): List<Pair<BiblicalCharacterProfile, Float>> {
         val vecMap = when {
-            isGemmaActive && queryVector.size == gemmaBackend?.embeddingDim -> gemmaCharacterVectors
+            isGraniteActive && queryVector.size == graniteBackend?.embeddingDim -> graniteCharacterVectors
             isE5Active && queryVector.size == e5Backend?.embeddingDim -> e5CharacterVectors
-            else -> return emptyList()
+            else -> emptyMap()
         }
-        if (vecMap.isEmpty()) return emptyList()
+        if (queryVector.isEmpty() || vecMap.isEmpty()) {
+            return emptyList()
+        }
         return BiblicalCharacterCatalog.profiles
             .mapNotNull { profile ->
                 val vec = vecMap[profile.id] ?: return@mapNotNull null
@@ -1167,10 +1194,10 @@ object PtBrLiteRtNeuralEngine {
         context: Context,
         queryVector: FloatArray,
         limit: Int = 2,
-        minSimilarity: Float = 0.44f
+        minSimilarity: Float = semanticDevotionalThreshold()
     ): List<Pair<DailyDevotionalEntry, Float>> {
         val vecMap = when {
-            isGemmaActive && queryVector.size == gemmaBackend?.embeddingDim -> gemmaDevotionalVectors
+            isGraniteActive && queryVector.size == graniteBackend?.embeddingDim -> graniteDevotionalVectors
             isE5Active && queryVector.size == e5Backend?.embeddingDim -> e5DevotionalVectors
             else -> devotionalVectors
         }
@@ -1189,10 +1216,10 @@ object PtBrLiteRtNeuralEngine {
     fun searchSemanticPanorama(
         queryVector: FloatArray,
         limit: Int = 2,
-        minSimilarity: Float = 0.48f
+        minSimilarity: Float = semanticPanoramaThreshold()
     ): List<Pair<Int, Float>> {
         val vecMap = when {
-            isGemmaActive && queryVector.size == gemmaBackend?.embeddingDim -> gemmaPanoramaVectors
+            isGraniteActive && queryVector.size == graniteBackend?.embeddingDim -> granitePanoramaVectors
             isE5Active && queryVector.size == e5Backend?.embeddingDim -> e5PanoramaVectors
             else -> panoramaVectors
         }

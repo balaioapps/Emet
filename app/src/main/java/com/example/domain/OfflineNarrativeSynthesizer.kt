@@ -54,10 +54,9 @@ object OfflineNarrativeSynthesizer {
             .filter { it.length >= 3 || it == "fe" }
             .distinct()
 
-        val activeModel = if (queryVector.isNotEmpty()) PtBrLiteRtNeuralEngine.activeSemanticModel else ActiveSemanticModel.LIGHTWEIGHT
-        val transformerActive = activeModel != ActiveSemanticModel.LIGHTWEIGHT
+        val highAccuracyActive = queryVector.isNotEmpty() && PtBrLiteRtNeuralEngine.isHighAccuracyNeuralActive
 
-        // Pre-compute fast lexical score per sentence so E5 transformer only runs on the top candidates
+        // Pre-compute fast lexical score per sentence so neural transformer only runs on the top candidates
         val lexicalScores = FloatArray(sentences.size) { idx ->
             val normSent = BibleSearchNormalizer.normalizeForBibleSearch(sentences[idx])
             val words = normSent.split(' ').filter { it.isNotBlank() }.toSet()
@@ -93,7 +92,7 @@ object OfflineNarrativeSynthesizer {
 
         val neuralCandidateIndices: Set<Int> = if (queryVector.isEmpty()) {
             emptySet()
-        } else if (transformerActive && sentences.size > 6) {
+        } else if (highAccuracyActive && sentences.size > 6) {
             sentences.indices
                 .sortedWith(compareByDescending<Int> { lexicalScores[it] }.thenBy { it })
                 .take(6)
@@ -110,19 +109,7 @@ object OfflineNarrativeSynthesizer {
             if (idx in neuralCandidateIndices) {
                 val sentVec = PtBrLiteRtNeuralEngine.encodePassageBlocking(sent)
                 val sim = PtBrLiteRtNeuralEngine.cosineSimilarity(queryVector, sentVec)
-                when (activeModel) {
-                    ActiveSemanticModel.EMBEDDING_GEMMA -> {
-                        val normGemma = ((sim - 0.32f) / 0.45f).coerceIn(0f, 1f)
-                        score += normGemma * 11.0f
-                    }
-                    ActiveSemanticModel.E5_SMALL -> {
-                        val normE5 = ((sim - 0.72f) / 0.22f).coerceIn(0f, 1f)
-                        score += normE5 * 10.0f
-                    }
-                    ActiveSemanticModel.LIGHTWEIGHT -> {
-                        if (sim > 0.25f) score += sim * 8.0f
-                    }
-                }
+                score += PtBrLiteRtNeuralEngine.scoreSentenceSimilarity(sim)
             }
             if (score > bestScore) {
                 bestScore = score

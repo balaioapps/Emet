@@ -18,8 +18,10 @@ import com.example.domain.AssistantVerseHit
 import com.example.domain.AssistantModelStatus
 import com.example.domain.BiblicalCharacterCatalog
 import com.example.domain.E5LiteRtBackend
-import com.example.domain.EmbeddingGemmaBackend
 import com.example.domain.ExtractedSourceKind
+import com.example.domain.GraniteLiteRtBackend
+import com.example.domain.GraniteModelManager
+import com.example.domain.HuggingFaceBpeTokenizer
 import com.example.domain.OfflineBiblicalAssistantEngine
 import com.example.domain.OfflineNarrativeSynthesizer
 import com.example.domain.OfflineOutlineStructurer
@@ -27,7 +29,6 @@ import com.example.domain.OfflinePortugueseProofreader
 import com.example.domain.OfflineReferenceDetector
 import com.example.domain.PersonQuestionAspect
 import com.example.domain.PtBrLiteRtNeuralEngine
-import com.example.domain.SentencePieceTokenizer
 import com.example.domain.XlmrUnigramTokenizer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1010,147 +1011,128 @@ class OfflineStudyIntelligenceTest {
     }
 
     @Test
-    fun embeddingGemmaTokenizerPromptsAndCacheIsolationWork() {
-        // Minimal protobuf encoder matching sentencepiece_model.proto
-        fun writeVarint(out: java.io.ByteArrayOutputStream, value: Int) {
-            var v = value
-            while ((v and 0x7F.inv()) != 0) {
-                out.write((v and 0x7F) or 0x80)
-                v = v ushr 7
+    fun graniteBpeTokenizerBucketAndCacheRoundTripWork() {
+        val sampleTokenizerJson = """
+            {
+              "version": "1.0",
+              "added_tokens": [
+                {"id": 0, "content": "<pad>", "special": true},
+                {"id": 1, "content": "<eos>", "special": true},
+                {"id": 2, "content": "<bos>", "special": true},
+                {"id": 3, "content": "<unk>", "special": true}
+              ],
+              "normalizer": {"type": "Replace", "pattern": {"String": " "}, "content": "\u2581"},
+              "pre_tokenizer": {"type": "Split", "pattern": {"String": " "}, "behavior": "MergedWithPrevious", "invert": false},
+              "post_processor": {
+                "type": "TemplateProcessing",
+                "single": [
+                  {"SpecialToken": {"id": "<bos>", "type_id": 0}},
+                  {"Sequence": {"id": "A", "type_id": 0}}
+                ]
+              },
+              "model": {
+                "type": "BPE",
+                "unk_token": "<unk>",
+                "byte_fallback": true,
+                "vocab": {
+                  "<pad>": 0,
+                  "<eos>": 1,
+                  "<bos>": 2,
+                  "<unk>": 3,
+                  "\u2581": 4,
+                  "a": 5,
+                  "m": 6,
+                  "o": 7,
+                  "r": 8,
+                  "d": 9,
+                  "e": 10,
+                  "am": 11,
+                  "amo": 12,
+                  "amor": 13,
+                  "\u2581d": 14,
+                  "\u2581de": 15,
+                  "<0xC3>": 16,
+                  "<0xA9>": 17,
+                  "f": 18,
+                  "f<0xC3><0xA9>": 19,
+                  "am<0xC3>": 20
+                },
+                "merges": [
+                  ["\u2581", "d"],
+                  ["\u2581d", "e"],
+                  ["a", "m"],
+                  ["am", "o"],
+                  ["amo", "r"]
+                ]
+              }
             }
-            out.write(v and 0x7F)
-        }
-        fun writeTag(out: java.io.ByteArrayOutputStream, fieldNumber: Int, wireType: Int) {
-            writeVarint(out, (fieldNumber shl 3) or wireType)
-        }
-        fun writeBytesField(out: java.io.ByteArrayOutputStream, fieldNumber: Int, payload: ByteArray) {
-            writeTag(out, fieldNumber, 2)
-            writeVarint(out, payload.size)
-            out.write(payload)
-        }
-        fun writeFloatField(out: java.io.ByteArrayOutputStream, fieldNumber: Int, f: Float) {
-            writeTag(out, fieldNumber, 5)
-            val bb = java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putFloat(f)
-            out.write(bb.array())
-        }
-        fun writeIntField(out: java.io.ByteArrayOutputStream, fieldNumber: Int, v: Int) {
-            writeTag(out, fieldNumber, 0)
-            writeVarint(out, v)
-        }
-        fun addPiece(root: java.io.ByteArrayOutputStream, piece: String, score: Float, type: Int = 1) {
-            val sub = java.io.ByteArrayOutputStream()
-            writeBytesField(sub, 1, piece.toByteArray(Charsets.UTF_8))
-            writeFloatField(sub, 2, score)
-            writeIntField(sub, 3, type)
-            writeBytesField(root, 1, sub.toByteArray())
-        }
+        """.trimIndent()
 
-        val proto = java.io.ByteArrayOutputStream()
-        // Gemma-style special IDs: 0=<pad>, 1=<eos>, 2=<bos>, 3=<unk>
-        addPiece(proto, "<pad>", 0f, 3)
-        addPiece(proto, "<eos>", 0f, 3)
-        addPiece(proto, "<bos>", 0f, 3)
-        addPiece(proto, "<unk>", 0f, 2)
-        // Normal pieces for BPE merge test: "▁amor" beats char split
-        addPiece(proto, "\u2581", -1f)       // 4
-        addPiece(proto, "a", -2f)            // 5
-        addPiece(proto, "m", -2f)            // 6
-        addPiece(proto, "o", -2f)            // 7
-        addPiece(proto, "r", -2f)            // 8
-        addPiece(proto, "\u2581a", -0.8f)    // 9
-        addPiece(proto, "mo", -0.5f)         // 10 (highest merge)
-        addPiece(proto, "mor", -0.7f)        // 11
-        addPiece(proto, "\u2581amor", -0.9f) // 12
-        // Byte fallback token for 'é' (0xC3 0xA9)
-        addPiece(proto, "<0xC3>", -5f, 6)    // 13
-        addPiece(proto, "<0xA9>", -5f, 6)    // 14
+        val tokenizer = HuggingFaceBpeTokenizer.loadFromJsonText(sampleTokenizerJson)
+        assertEquals(2, tokenizer.bosId)
+        assertEquals(0, tokenizer.padId)
+        assertEquals(1, tokenizer.eosId)
+        assertEquals(3, tokenizer.unkId)
+        assertTrue(tokenizer.prependBos)
+        assertFalse(tokenizer.appendEos)
 
-        // TrainerSpec (field 2): model_type=BPE(2), byte_fallback=true(35), unk=3(40), bos=2(41), eos=1(42), pad=0(43)
-        val trainer = java.io.ByteArrayOutputStream()
-        writeIntField(trainer, 3, 2)
-        writeIntField(trainer, 35, 1)
-        writeIntField(trainer, 40, 3)
-        writeIntField(trainer, 41, 2)
-        writeIntField(trainer, 42, 1)
-        writeIntField(trainer, 43, 0)
-        writeBytesField(proto, 2, trainer.toByteArray())
+        val seq = tokenizer.encodePadded("amor de fé", targetLength = 12)
+        assertEquals(12, seq.inputIds.size)
+        assertEquals(12, seq.attentionMask.size)
+        // Expected tokens: [<bos>(2), amor(13), ▁de(15), ▁(4), f(18), <0xC3>(16), <0xA9>(17)] -> 7 active tokens
+        assertEquals(2, seq.inputIds[0])
+        assertEquals(13, seq.inputIds[1])
+        assertEquals(15, seq.inputIds[2])
+        assertEquals(4, seq.inputIds[3])
+        assertEquals(18, seq.inputIds[4])
+        assertEquals(16, seq.inputIds[5])
+        assertEquals(17, seq.inputIds[6])
+        assertEquals(7, seq.activeTokenCount)
+        assertEquals(1, seq.attentionMask[6])
+        assertEquals(0, seq.attentionMask[7])
+        assertEquals(0, seq.inputIds[7]) // right-padded with <pad> = 0
 
-        // NormalizerSpec (field 3): add_dummy_prefix=true(3), remove_extra_whitespaces=true(4), escape_whitespaces=true(5)
-        val norm = java.io.ByteArrayOutputStream()
-        writeIntField(norm, 3, 1)
-        writeIntField(norm, 4, 1)
-        writeIntField(norm, 5, 1)
-        writeBytesField(proto, 3, norm.toByteArray())
-
-        val tok = SentencePieceTokenizer.loadFromBytes(proto.toByteArray())
-        assertEquals(0, tok.padId)
-        assertEquals(1, tok.eosId)
-        assertEquals(2, tok.bosId)
-        assertEquals(3, tok.unkId)
-
-        val seq = tok.encode("amor", maxLength = 10)
-        assertEquals(2L, seq.inputIds[0]) // <bos>
-        assertEquals(12L, seq.inputIds[1]) // ▁amor merged via BPE
-        assertEquals(1L, seq.inputIds[2]) // <eos>
-        assertEquals(0L, seq.inputIds[3]) // <pad>
-        assertEquals(3, seq.activeTokenCount)
-
-        // Byte fallback encodes UTF-8 'é' into <0xC3>, <0xA9> instead of <unk>
-        val accentSeq = tok.encode("é", maxLength = 10)
-        assertEquals(2L, accentSeq.inputIds[0]) // <bos>
-        assertEquals(4L, accentSeq.inputIds[1]) // ▁ dummy prefix
-        assertEquals(13L, accentSeq.inputIds[2]) // <0xC3>
-        assertEquals(14L, accentSeq.inputIds[3]) // <0xA9>
-        assertEquals(1L, accentSeq.inputIds[4]) // <eos>
-
-        // Asymmetric EmbeddingGemma task prompts
-        assertEquals(
-            "task: search result | query: quem era jezabel?",
-            EmbeddingGemmaBackend.formatQueryPrompt("  quem era jezabel? ")
-        )
-        assertEquals(
-            "title: none | text: Graça imerecida.",
-            EmbeddingGemmaBackend.formatPassagePrompt("Graça imerecida.")
-        )
-        assertEquals(
-            "title: Graça | text: Favor imerecido de Deus.",
-            EmbeddingGemmaBackend.formatPassagePrompt("Favor imerecido de Deus.", title = "Graça")
-        )
-
-        // 768-dim cache round-trip and magic isolation vs E5 cache
-        val tmpFile = File.createTempFile("gemma_cache_test", ".bin")
+        // Binary tokenizer cache round-trip produces identical output
+        val tokBin = File.createTempFile("granite_tok_test", ".bin")
+        val idxBin = File.createTempFile("granite_idx_test", ".bin")
         try {
-            val dim = 768
-            val vec = FloatArray(dim) { i -> if (i == 0) 0.75f else 0.001f }
-            val idx = E5LiteRtBackend.CachedE5Index(
-                dictVectors = mapOf("graca" to vec),
-                panoramaVectors = mapOf(1 to vec),
-                harmonyVectors = mapOf("h1" to vec),
-                characterVectors = mapOf("jezabel" to vec),
-                devotionalVectors = mapOf(0 to vec)
+            tokenizer.saveBinaryCache(tokBin)
+            val reloaded = HuggingFaceBpeTokenizer.loadFromBinaryCache(tokBin)
+            assertNotNull(reloaded)
+            val seqReloaded = reloaded!!.encodePadded("amor de fé", targetLength = 12)
+            assertTrue(seq.inputIds.contentEquals(seqReloaded.inputIds))
+            assertTrue(seq.attentionMask.contentEquals(seqReloaded.attentionMask))
+
+            // Signature bucket selection matches smallest static signature
+            val buckets = listOf(64, 128, 256, 512)
+            assertEquals(64, GraniteLiteRtBackend.selectBucketSeqLen(buckets, 7))
+            assertEquals(64, GraniteLiteRtBackend.selectBucketSeqLen(buckets, 64))
+            assertEquals(128, GraniteLiteRtBackend.selectBucketSeqLen(buckets, 65))
+            assertEquals(256, GraniteLiteRtBackend.selectBucketSeqLen(buckets, 200))
+            assertEquals(512, GraniteLiteRtBackend.selectBucketSeqLen(buckets, 400))
+            assertEquals(512, GraniteLiteRtBackend.selectBucketSeqLen(buckets, 700))
+
+            // Granite binary index cache round-trip & magic isolation from E5 cache
+            val idx = GraniteLiteRtBackend.CachedGraniteIndex(
+                dictVectors = mapOf("fe" to floatArrayOf(0.5f, 0.5f, 0.5f, 0.5f)),
+                panoramaVectors = mapOf(19 to floatArrayOf(0.2f, 0.4f, 0.6f, 0.4f)),
+                harmonyVectors = mapOf("h1" to floatArrayOf(0.1f, 0.2f, 0.3f, 0.9f)),
+                characterVectors = mapOf("davi" to floatArrayOf(0.7f, 0.2f, 0.1f, 0.6f)),
+                devotionalVectors = mapOf(0 to floatArrayOf(0.3f, 0.3f, 0.8f, 0.1f))
             )
-            E5LiteRtBackend.saveIndexCache(tmpFile, idx, dim, magic = EmbeddingGemmaBackend.CACHE_MAGIC)
-            // Reading with E5 magic must return null (no cross-model corruption)
-            assertNull(E5LiteRtBackend.loadIndexCache(tmpFile, dim, 1, 1, 1, 1, 1))
-            // Reading with Gemma magic succeeds
-            val loaded = E5LiteRtBackend.loadIndexCache(
-                file = tmpFile,
-                expectedDim = dim,
-                expectedDictCount = 1,
-                expectedPanoramaCount = 1,
-                expectedHarmonyCount = 1,
-                expectedCharacterCount = 1,
-                expectedDevotionalCount = 1,
-                expectedMagic = EmbeddingGemmaBackend.CACHE_MAGIC
-            )
-            assertNotNull(loaded)
-            assertEquals(768, loaded!!.characterVectors["jezabel"]!!.size)
-            assertEquals(0.75f, loaded.characterVectors["jezabel"]!![0], 1e-6f)
+            GraniteLiteRtBackend.saveIndexCache(idxBin, idx, dim = 4)
+            val loadedIdx = GraniteLiteRtBackend.loadIndexCache(idxBin, 4, 1, 1, 1, 1, 1)
+            assertNotNull(loadedIdx)
+            assertEquals(0.7f, loadedIdx!!.characterVectors["davi"]!![0], 1e-6f)
+            assertNull("Granite cache magic must not load as E5 cache", E5LiteRtBackend.loadIndexCache(idxBin, 4, 1, 1, 1, 1, 1))
         } finally {
-            tmpFile.delete()
+            tokBin.delete()
+            idxBin.delete()
         }
 
-        assertTrue(AssistantModelStatus.READY_EMBEDDING_GEMMA.barLabel.contains("Gemma"))
-        assertTrue(AssistantModelStatus.DOWNLOADING_GEMMA.barLabel.contains("Gemma"))
+        assertTrue(AssistantModelStatus.READY_GRANITE_NEURAL.barLabel.contains("Granite"))
+        assertTrue(AssistantModelStatus.DOWNLOADING_GRANITE.barLabel.contains("Granite"))
+        assertTrue(GraniteModelManager.MODEL_URL.contains("litert-community/granite-embedding-311m-multilingual-r2"))
+        assertTrue(GraniteModelManager.TOKENIZER_URL.contains("tokenizer.json"))
     }
 }

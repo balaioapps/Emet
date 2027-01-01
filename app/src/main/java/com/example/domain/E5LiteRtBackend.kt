@@ -182,8 +182,7 @@ internal class E5LiteRtBackend private constructor(
             expectedPanoramaCount: Int,
             expectedHarmonyCount: Int,
             expectedCharacterCount: Int,
-            expectedDevotionalCount: Int,
-            expectedMagic: Int = CACHE_MAGIC
+            expectedDevotionalCount: Int
         ): CachedE5Index? {
             if (!file.isFile || file.length() < 32L) return null
             return runCatching {
@@ -191,7 +190,7 @@ internal class E5LiteRtBackend private constructor(
                     val magic = dis.readInt()
                     val version = dis.readInt()
                     val dim = dis.readInt()
-                    if (magic != expectedMagic || version != CACHE_VERSION || dim != expectedDim) {
+                    if (magic != CACHE_MAGIC || version != CACHE_VERSION || dim != expectedDim) {
                         return null
                     }
 
@@ -235,17 +234,12 @@ internal class E5LiteRtBackend private constructor(
             }.getOrNull()
         }
 
-        fun saveIndexCache(
-            file: File,
-            index: CachedE5Index,
-            dim: Int,
-            magic: Int = CACHE_MAGIC
-        ) {
+        fun saveIndexCache(file: File, index: CachedE5Index, dim: Int) {
             runCatching {
                 file.parentFile?.mkdirs()
                 val tmp = File(file.parentFile, "${file.name}.tmp")
                 DataOutputStream(BufferedOutputStream(FileOutputStream(tmp), 64 * 1024)).use { dos ->
-                    dos.writeInt(magic)
+                    dos.writeInt(CACHE_MAGIC)
                     dos.writeInt(CACHE_VERSION)
                     dos.writeInt(dim)
 

@@ -1377,10 +1377,10 @@ private fun LexiconRouteSlot(
     val assistantBusy by viewModel.assistantBusy.collectAsStateWithLifecycle()
     val assistantContext by viewModel.assistantContext.collectAsStateWithLifecycle()
     val assistantModelStatus by viewModel.assistantModelStatus.collectAsStateWithLifecycle()
+    val graniteModelState by viewModel.graniteModelState.collectAsStateWithLifecycle()
+    val graniteIndexProgress by viewModel.graniteIndexProgress.collectAsStateWithLifecycle()
     val e5ModelState by viewModel.e5ModelState.collectAsStateWithLifecycle()
     val e5IndexProgress by viewModel.e5IndexProgress.collectAsStateWithLifecycle()
-    val gemmaModelState by viewModel.gemmaModelState.collectAsStateWithLifecycle()
-    val gemmaIndexProgress by viewModel.gemmaIndexProgress.collectAsStateWithLifecycle()
 
     val activeTransName = readerState.translations
         .firstOrNull { it.id == readerState.preferences.primaryTranslationId }
@@ -1446,15 +1446,14 @@ private fun LexiconRouteSlot(
         assistantBusy = assistantBusy,
         assistantContext = assistantContext,
         assistantModelStatus = assistantModelStatus,
+        graniteModelState = graniteModelState,
+        graniteIndexProgress = graniteIndexProgress,
         e5ModelState = e5ModelState,
         e5IndexProgress = e5IndexProgress,
-        gemmaModelState = gemmaModelState,
-        gemmaIndexProgress = gemmaIndexProgress,
+        onDownloadGraniteModel = viewModel::downloadGraniteNeuralModel,
+        onUninstallGraniteModel = viewModel::uninstallGraniteNeuralModel,
         onDownloadE5Model = viewModel::downloadE5NeuralModel,
         onUninstallE5Model = viewModel::uninstallE5NeuralModel,
-        onDownloadGemmaModel = viewModel::downloadGemmaNeuralModel,
-        onImportGemmaLocalFiles = viewModel::importGemmaLocalFiles,
-        onUninstallGemmaModel = viewModel::uninstallGemmaNeuralModel,
         onAskAssistant = viewModel::askOfflineAssistant,
         onClearAssistant = viewModel::clearOfflineAssistant,
         onClearAssistantContext = viewModel::clearAssistantContext,
