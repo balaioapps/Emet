@@ -111,7 +111,11 @@ data class ReaderPreferences(
     val luminaAutoConnect: Boolean = true,
     val luminaClientId: String = "",
     val luminaAuthToken: String = "",
-    val luminaDeviceName: String = ""
+    val luminaDeviceName: String = "",
+    val lastFullBackupEpochMs: Long = 0L,
+    val lastFullBackupItemCount: Int = 0,
+    val backupReminderDismissedAtMs: Long = 0L,
+    val readingPlanStartEpochDays: Map<String, Long> = emptyMap()
 )
 
 data class ImageStudioPreferences(
@@ -232,8 +236,16 @@ class EmetRepository(
     suspend fun recordRecentSearchQuery(query: String) = preferencesStore.recordRecentSearchQuery(query)
     suspend fun clearRecentSearchQueries() = preferencesStore.clearRecentSearchQueries()
     suspend fun togglePinnedOutlineId(outlineId: Long): Boolean = preferencesStore.togglePinnedOutlineId(outlineId)
+    suspend fun recordFullBackupCompleted(itemCount: Int, timestampMs: Long = System.currentTimeMillis()) =
+        preferencesStore.recordFullBackupCompleted(itemCount, timestampMs)
+    suspend fun dismissBackupReminder(timestampMs: Long = System.currentTimeMillis()) =
+        preferencesStore.dismissBackupReminder(timestampMs)
     suspend fun updateCollaboratorName(name: String) = preferencesStore.updateCollaboratorName(name)
     suspend fun updateActiveReadingPlan(planId: String) = preferencesStore.updateActiveReadingPlan(planId)
+    suspend fun setReadingPlanStartEpochDay(planId: String, startDayIndex: Long?) =
+        preferencesStore.setReadingPlanStartEpochDay(planId, startDayIndex)
+    suspend fun ensureReadingPlanStartEpochDayIfMissing(planId: String, fallbackStartDayIndex: Long) =
+        preferencesStore.ensureReadingPlanStartEpochDayIfMissing(planId, fallbackStartDayIndex)
     suspend fun updateInterlinearCompactMode(compact: Boolean) = preferencesStore.updateInterlinearCompactMode(compact)
     suspend fun updateInterlinearGrammarColors(enabled: Boolean) = preferencesStore.updateInterlinearGrammarColors(enabled)
     suspend fun updateInterlinearShowTranslit(show: Boolean) = preferencesStore.updateInterlinearShowTranslit(show)
@@ -912,10 +924,12 @@ class EmetRepository(
 
     suspend fun resetReadingPlan(planId: String) = withContext(Dispatchers.IO) {
         dao.resetReadingPlan(planId)
+        preferencesStore.setReadingPlanStartEpochDay(planId, null)
     }
 
     suspend fun resetAllReadingPlans() = withContext(Dispatchers.IO) {
         dao.resetAllReadingPlans()
+        preferencesStore.clearAllReadingPlanStartDates()
     }
 
     suspend fun clearBibleReadingProgress() = withContext(Dispatchers.IO) {
@@ -933,6 +947,7 @@ class EmetRepository(
         }
         if (selection.resetReadingPlans) {
             dao.resetAllReadingPlans()
+            preferencesStore.clearAllReadingPlanStartDates()
         }
         if (selection.resetDevotionalProgress) {
             preferencesStore.clearDevotionalProgress()

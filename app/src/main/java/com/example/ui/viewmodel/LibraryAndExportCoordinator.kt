@@ -584,6 +584,8 @@ internal class LibraryAndExportCoordinator(
                 }
                 val result = CollaborativeStudyCodec.writeJsonBackupToUri(application, uri, pkg)
                 result.onSuccess {
+                    val coreStudyCount = outlines.size + notes.size + highlights.size + bookmarks.size
+                    repository.recordFullBackupCompleted(itemCount = coreStudyCount)
                     onShowMessage(
                         "Backup completo salvo (${outlines.size} esboços, ${notes.size} notas, ${highlights.size} destaques, ${bookmarks.size} favoritos)."
                     )

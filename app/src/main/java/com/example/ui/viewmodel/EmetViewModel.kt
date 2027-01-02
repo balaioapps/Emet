@@ -39,9 +39,12 @@ import com.example.data.model.VerseHighlight
 import com.example.data.model.VerseNote
 import com.example.data.model.VerseVersionComparison
 import com.example.data.model.makeVerseKey
+import com.example.data.repository.AssistantHistorySnapshot
+import com.example.data.repository.AssistantHistoryStore
 import com.example.data.repository.EmetRepository
 import com.example.data.repository.ImageStudioPreferences
 import com.example.data.repository.ReaderPreferences
+import com.example.data.repository.SavedAssistantSession
 import com.example.domain.BundledBiblesIndexProgress
 import com.example.domain.ChapterTtsController
 import com.example.domain.CollaborativeStudyPackage
@@ -71,6 +74,7 @@ import com.example.domain.OfflineBiblicalAssistantEngine
 import com.example.domain.OfflineDocumentTextExtractor
 import com.example.domain.OfflineOutlineStructurer
 import com.example.domain.PortugueseTranslator
+import com.example.domain.ReadingPlanScheduleHelper
 import com.example.domain.RichTextEngine
 import com.example.domain.StrongComparisonUiState
 import com.example.domain.StrongImageInfo
@@ -115,6 +119,7 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
 
     private val database = EmetDatabase.getInstance(application)
     private val repository = EmetRepository(application, database.emetDao())
+    private val assistantHistoryStore = AssistantHistoryStore(application)
     private val voiceModelManager = VoiceModelManager(application)
     private val ttsController = ChapterTtsController(application, voiceModelManager)
     val ttsState: StateFlow<TtsPlaybackState> = ttsController.state
@@ -172,6 +177,10 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
     val assistantBusy: StateFlow<Boolean> = _assistantBusy.asStateFlow()
     private val _assistantContext = MutableStateFlow(AssistantConversationContext())
     val assistantContext: StateFlow<AssistantConversationContext> = _assistantContext.asStateFlow()
+    private val _assistantSavedSessions = MutableStateFlow<List<SavedAssistantSession>>(emptyList())
+    val assistantSavedSessions: StateFlow<List<SavedAssistantSession>> = _assistantSavedSessions.asStateFlow()
+    private val _activeAssistantSessionId = MutableStateFlow<String?>(null)
+    val activeAssistantSessionId: StateFlow<String?> = _activeAssistantSessionId.asStateFlow()
     val assistantModelStatus: StateFlow<AssistantModelStatus> = PtBrLiteRtNeuralEngine.status
     val graniteModelState: StateFlow<GraniteModelDownloadState> = GraniteModelManager.state
     val graniteIndexProgress: StateFlow<Float> = PtBrLiteRtNeuralEngine.graniteIndexProgress
@@ -507,6 +516,24 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { PtBrLiteRtNeuralEngine.ensureWarmup(application) }
         }
         viewModelScope.launch {
+            val snapshot = assistantHistoryStore.load()
+            if (_assistantMessages.value.isEmpty() && snapshot.sessions.isNotEmpty()) {
+                _assistantSavedSessions.value = snapshot.sessions
+                val activeSession = snapshot.activeSessionId?.let { id ->
+                    snapshot.sessions.firstOrNull { it.id == id }
+                }
+                if (activeSession != null) {
+                    _activeAssistantSessionId.value = activeSession.id
+                    _assistantMessages.value = activeSession.messages
+                    _assistantContext.value = activeSession.context
+                }
+                val maxId = snapshot.sessions.flatMap { it.messages }.maxOfOrNull { it.id } ?: 0L
+                if (maxId >= nextAssistantMsgId) {
+                    nextAssistantMsgId = maxId + 1L
+                }
+            }
+        }
+        viewModelScope.launch {
             val loadedEntries = runCatching { DevotionalCatalog.loadAll(application) }.getOrDefault(emptyList())
             val todayKey = DevotionalCatalog.todayDateKey()
             val prefs = repository.readerPreferences.first()
@@ -716,6 +743,10 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setLastPdfStyle(styleName: String) {
         viewModelScope.launch { repository.updateLastPdfStyle(styleName) }
+    }
+
+    fun dismissBackupReminder() {
+        viewModelScope.launch { repository.dismissBackupReminder() }
     }
 
     fun setInterlinearCompactMode(compact: Boolean) {
@@ -1082,10 +1113,60 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val next = !day.isCompleted
             repository.setReadingPlanDayCompleted(day, next)
+            if (next) {
+                val anchorStart = ReadingPlanScheduleHelper.computeStartDayIndexForTargetDay(
+                    targetDayNumber = day.dayNumber,
+                    targetDayIndex = ReadingPlanScheduleHelper.todayLocalDayIndex()
+                )
+                repository.ensureReadingPlanStartEpochDayIfMissing(day.planId, anchorStart)
+            }
             _snackbarMessage.value = if (next) {
                 "Dia ${day.dayNumber} concluído (${day.title})!"
             } else {
                 "Dia ${day.dayNumber} desmarcado"
+            }
+        }
+    }
+
+    /**
+     * Re-aligns the reading plan schedule so the next pending day lands on today
+     * ([dayOffsetFromToday] = 0) or tomorrow ([dayOffsetFromToday] = 1), without
+     * losing any already completed days, and provides an Undo action.
+     */
+    fun rescheduleReadingPlanDates(planId: String, dayOffsetFromToday: Int = 0) {
+        viewModelScope.launch {
+            val planDays = readingPlanDays.value
+                .filter { it.planId == planId }
+                .sortedBy { it.dayNumber }
+            val nextPending = planDays.firstOrNull { !it.isCompleted }
+            if (nextPending == null) {
+                _snackbarMessage.value = "Todos os dias deste plano já foram concluídos!"
+                return@launch
+            }
+            val safeOffset = dayOffsetFromToday.coerceIn(0, 30)
+            val previousSavedStart = readerPrefs.value.readingPlanStartEpochDays[planId]
+            val targetDayIndex = ReadingPlanScheduleHelper.todayLocalDayIndex() + safeOffset
+            val newStartDayIndex = ReadingPlanScheduleHelper.computeStartDayIndexForTargetDay(
+                targetDayNumber = nextPending.dayNumber,
+                targetDayIndex = targetDayIndex
+            )
+            repository.setReadingPlanStartEpochDay(planId, newStartDayIndex)
+            val totalDays = planDays.lastOrNull()?.dayNumber ?: planDays.size.coerceAtLeast(1)
+            val projectedEndLabel = ReadingPlanScheduleHelper.formatFullDate(
+                ReadingPlanScheduleHelper.scheduledDayIndexFor(newStartDayIndex, totalDays)
+            )
+            val whenLabel = when (safeOffset) {
+                0 -> "hoje"
+                1 -> "amanhã"
+                else -> ReadingPlanScheduleHelper.formatShortDate(targetDayIndex)
+            }
+            showUndoMessage(
+                msg = "Cronograma em dia! Dia ${nextPending.dayNumber} ajustado para $whenLabel (término: $projectedEndLabel)",
+                actionLabel = "Desfazer"
+            ) {
+                viewModelScope.launch {
+                    repository.setReadingPlanStartEpochDay(planId, previousSavedStart)
+                }
             }
         }
     }
@@ -1137,6 +1218,9 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
                 _assistantBusy.value = false
                 _assistantMessages.value = emptyList()
                 _assistantContext.value = AssistantConversationContext()
+                _assistantSavedSessions.value = emptyList()
+                _activeAssistantSessionId.value = null
+                assistantHistoryStore.clearAll()
             }
             if (selection.resetDevotionalProgress) {
                 _devotionalInternal.update {
@@ -1983,6 +2067,7 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
             text = trimmed
         )
         _assistantMessages.update { it + userMsg }
+        persistCurrentAssistantSession()
         _assistantBusy.value = true
         activeAssistantJob?.cancel()
         activeAssistantJob = viewModelScope.launch {
@@ -2013,6 +2098,7 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
                     answer = answer
                 )
                 _assistantMessages.update { it + botMsg }
+                persistCurrentAssistantSession()
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
@@ -2024,6 +2110,7 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
                     text = "Não foi possível concluir a consulta na base local agora. Tente novamente em instantes."
                 )
                 _assistantMessages.update { it + errMsg }
+                persistCurrentAssistantSession()
             } finally {
                 if (gen == assistantGeneration) {
                     _assistantBusy.value = false
@@ -2033,17 +2120,154 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun clearAssistantContext() {
-        _assistantContext.value = AssistantConversationContext()
+    private fun persistCurrentAssistantSession() {
+        val currentMessages = _assistantMessages.value
+        if (currentMessages.isEmpty()) return
+        val sessionId = _activeAssistantSessionId.value ?: "asst_${System.currentTimeMillis()}".also {
+            _activeAssistantSessionId.value = it
+        }
+        val firstUserQuestion = currentMessages.firstOrNull { it.isUser }?.text?.trim().orEmpty()
+        val ctx = _assistantContext.value
+        val title = firstUserQuestion.ifBlank { ctx.summaryLabel() }.ifBlank { "Estudo bíblico" }.take(64)
+        val updatedSession = SavedAssistantSession(
+            id = sessionId,
+            title = title,
+            updatedAtMs = currentMessages.last().timestampMs,
+            messages = currentMessages,
+            context = ctx
+        )
+        val merged = (listOf(updatedSession) + _assistantSavedSessions.value.filterNot { it.id == sessionId })
+            .sortedByDescending { it.updatedAtMs }
+            .take(20)
+        _assistantSavedSessions.value = merged
+        viewModelScope.launch {
+            assistantHistoryStore.save(
+                AssistantHistorySnapshot(
+                    activeSessionId = sessionId,
+                    sessions = merged
+                )
+            )
+        }
     }
 
-    fun clearOfflineAssistant() {
+    fun clearAssistantContext() {
+        _assistantContext.value = AssistantConversationContext()
+        if (_assistantMessages.value.isNotEmpty()) {
+            persistCurrentAssistantSession()
+        }
+    }
+
+    fun startNewAssistantConversation() {
+        val hadMessages = _assistantMessages.value.isNotEmpty()
+        if (hadMessages) {
+            persistCurrentAssistantSession()
+        }
         assistantGeneration++
         activeAssistantJob?.cancel()
         activeAssistantJob = null
         _assistantBusy.value = false
         _assistantMessages.value = emptyList()
         _assistantContext.value = AssistantConversationContext()
+        _activeAssistantSessionId.value = null
+        val snapshotSessions = _assistantSavedSessions.value
+        viewModelScope.launch {
+            assistantHistoryStore.save(
+                AssistantHistorySnapshot(
+                    activeSessionId = null,
+                    sessions = snapshotSessions
+                )
+            )
+        }
+        if (hadMessages) {
+            showMessage("Conversa anterior salva no histórico.")
+        }
+    }
+
+    fun openSavedAssistantSession(sessionId: String) {
+        val target = _assistantSavedSessions.value.firstOrNull { it.id == sessionId } ?: return
+        assistantGeneration++
+        activeAssistantJob?.cancel()
+        activeAssistantJob = null
+        _assistantBusy.value = false
+        _activeAssistantSessionId.value = target.id
+        _assistantMessages.value = target.messages
+        _assistantContext.value = target.context
+        val maxId = target.messages.maxOfOrNull { it.id } ?: 0L
+        if (maxId >= nextAssistantMsgId) {
+            nextAssistantMsgId = maxId + 1L
+        }
+        val snapshotSessions = _assistantSavedSessions.value
+        viewModelScope.launch {
+            assistantHistoryStore.save(
+                AssistantHistorySnapshot(
+                    activeSessionId = target.id,
+                    sessions = snapshotSessions
+                )
+            )
+        }
+    }
+
+    fun deleteSavedAssistantSession(sessionId: String) {
+        val previousSessions = _assistantSavedSessions.value
+        val removed = previousSessions.firstOrNull { it.id == sessionId } ?: return
+        val wasActive = _activeAssistantSessionId.value == sessionId
+        val updatedSessions = previousSessions.filterNot { it.id == sessionId }
+        _assistantSavedSessions.value = updatedSessions
+        if (wasActive) {
+            assistantGeneration++
+            activeAssistantJob?.cancel()
+            activeAssistantJob = null
+            _assistantBusy.value = false
+            _activeAssistantSessionId.value = null
+            _assistantMessages.value = emptyList()
+            _assistantContext.value = AssistantConversationContext()
+        }
+        viewModelScope.launch {
+            assistantHistoryStore.save(
+                AssistantHistorySnapshot(
+                    activeSessionId = _activeAssistantSessionId.value,
+                    sessions = updatedSessions
+                )
+            )
+        }
+        showUndoMessage("Conversa removida do histórico", "Desfazer") {
+            val restored = (listOf(removed) + _assistantSavedSessions.value.filterNot { it.id == removed.id })
+                .sortedByDescending { it.updatedAtMs }
+                .take(20)
+            _assistantSavedSessions.value = restored
+            if (wasActive && _assistantMessages.value.isEmpty()) {
+                _activeAssistantSessionId.value = removed.id
+                _assistantMessages.value = removed.messages
+                _assistantContext.value = removed.context
+            }
+            viewModelScope.launch {
+                assistantHistoryStore.save(
+                    AssistantHistorySnapshot(
+                        activeSessionId = _activeAssistantSessionId.value,
+                        sessions = restored
+                    )
+                )
+            }
+        }
+    }
+
+    fun clearAllAssistantHistory() {
+        assistantGeneration++
+        activeAssistantJob?.cancel()
+        activeAssistantJob = null
+        _assistantBusy.value = false
+        _assistantMessages.value = emptyList()
+        _assistantContext.value = AssistantConversationContext()
+        _assistantSavedSessions.value = emptyList()
+        _activeAssistantSessionId.value = null
+        viewModelScope.launch {
+            assistantHistoryStore.clearAll()
+        }
+        showMessage("Histórico do Assistente limpo.")
+    }
+
+    fun clearOfflineAssistant() {
+        startNewAssistantConversation()
     }
 
     fun convertAssistantAnswerToOutline(question: String, answer: AssistantAnswerPayload) {

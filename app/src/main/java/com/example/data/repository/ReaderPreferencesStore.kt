@@ -20,6 +20,7 @@ import com.example.domain.DevotionalPeriod
 import com.example.domain.LuminaTokenCipher
 import com.example.domain.OwnVoiceCatalog
 import com.example.domain.ReadingPlanCatalog
+import com.example.domain.ReadingPlanScheduleHelper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import java.util.UUID
@@ -105,6 +106,10 @@ internal class ReaderPreferencesStore(private val context: Context) {
         val LAST_OUTLINES_HUB_TAB = stringPreferencesKey("last_outlines_hub_tab")
         val RECENT_SEARCH_QUERIES = stringPreferencesKey("recent_search_queries")
         val PINNED_OUTLINE_IDS = stringPreferencesKey("pinned_outline_ids")
+        val LAST_FULL_BACKUP_EPOCH_MS = longPreferencesKey("last_full_backup_epoch_ms")
+        val LAST_FULL_BACKUP_ITEM_COUNT = intPreferencesKey("last_full_backup_item_count")
+        val BACKUP_REMINDER_DISMISSED_AT_MS = longPreferencesKey("backup_reminder_dismissed_at_ms")
+        val READING_PLAN_START_DATES = stringPreferencesKey("reading_plan_start_dates")
     }
 
     val readerPreferences: Flow<ReaderPreferences> = context.emetDataStore.data.map { prefs ->
@@ -235,7 +240,11 @@ internal class ReaderPreferencesStore(private val context: Context) {
                 ?.split(",")
                 ?.mapNotNull { it.trim().toLongOrNull() }
                 ?.toSet()
-                ?: emptySet()
+                ?: emptySet(),
+            lastFullBackupEpochMs = prefs[PrefKeys.LAST_FULL_BACKUP_EPOCH_MS] ?: 0L,
+            lastFullBackupItemCount = prefs[PrefKeys.LAST_FULL_BACKUP_ITEM_COUNT] ?: 0,
+            backupReminderDismissedAtMs = prefs[PrefKeys.BACKUP_REMINDER_DISMISSED_AT_MS] ?: 0L,
+            readingPlanStartEpochDays = ReadingPlanScheduleHelper.parseStartDates(prefs[PrefKeys.READING_PLAN_START_DATES])
         )
     }
 
@@ -357,12 +366,61 @@ internal class ReaderPreferencesStore(private val context: Context) {
         return nowPinned
     }
 
+    suspend fun recordFullBackupCompleted(itemCount: Int, timestampMs: Long = System.currentTimeMillis()) {
+        context.emetDataStore.edit { prefs ->
+            prefs[PrefKeys.LAST_FULL_BACKUP_EPOCH_MS] = timestampMs
+            prefs[PrefKeys.LAST_FULL_BACKUP_ITEM_COUNT] = itemCount.coerceAtLeast(0)
+        }
+    }
+
+    suspend fun dismissBackupReminder(timestampMs: Long = System.currentTimeMillis()) {
+        context.emetDataStore.edit { prefs ->
+            prefs[PrefKeys.BACKUP_REMINDER_DISMISSED_AT_MS] = timestampMs
+        }
+    }
+
     suspend fun updateCollaboratorName(name: String) {
         context.emetDataStore.edit { prefs -> prefs[PrefKeys.COLLABORATOR_NAME] = name.trim() }
     }
 
     suspend fun updateActiveReadingPlan(planId: String) {
         context.emetDataStore.edit { prefs -> prefs[PrefKeys.ACTIVE_READING_PLAN_ID] = planId }
+    }
+
+    suspend fun setReadingPlanStartEpochDay(planId: String, startDayIndex: Long?) {
+        val cleanId = planId.trim()
+        if (cleanId.isEmpty()) return
+        context.emetDataStore.edit { prefs ->
+            val current = ReadingPlanScheduleHelper.parseStartDates(prefs[PrefKeys.READING_PLAN_START_DATES]).toMutableMap()
+            if (startDayIndex == null || startDayIndex <= 0L) {
+                current.remove(cleanId)
+            } else {
+                current[cleanId] = startDayIndex
+            }
+            if (current.isEmpty()) {
+                prefs.remove(PrefKeys.READING_PLAN_START_DATES)
+            } else {
+                prefs[PrefKeys.READING_PLAN_START_DATES] = ReadingPlanScheduleHelper.serializeStartDates(current)
+            }
+        }
+    }
+
+    suspend fun ensureReadingPlanStartEpochDayIfMissing(planId: String, fallbackStartDayIndex: Long) {
+        val cleanId = planId.trim()
+        if (cleanId.isEmpty() || fallbackStartDayIndex <= 0L) return
+        context.emetDataStore.edit { prefs ->
+            val current = ReadingPlanScheduleHelper.parseStartDates(prefs[PrefKeys.READING_PLAN_START_DATES]).toMutableMap()
+            if (!current.containsKey(cleanId)) {
+                current[cleanId] = fallbackStartDayIndex
+                prefs[PrefKeys.READING_PLAN_START_DATES] = ReadingPlanScheduleHelper.serializeStartDates(current)
+            }
+        }
+    }
+
+    suspend fun clearAllReadingPlanStartDates() {
+        context.emetDataStore.edit { prefs ->
+            prefs.remove(PrefKeys.READING_PLAN_START_DATES)
+        }
     }
 
     suspend fun updateInterlinearCompactMode(compact: Boolean) {
@@ -606,6 +664,7 @@ internal class ReaderPreferencesStore(private val context: Context) {
         context.emetDataStore.edit { prefs ->
             prefs.remove(PrefKeys.FAVORITE_STRONG_CODES)
             prefs.remove(PrefKeys.COLLABORATOR_NAME)
+            prefs.remove(PrefKeys.READING_PLAN_START_DATES)
             prefs[PrefKeys.ACTIVE_READING_PLAN_ID] = ReadingPlanCatalog.PLAN_BIBLE_365
             prefs[PrefKeys.BOOK_ID] = 43
             prefs[PrefKeys.CHAPTER] = 1

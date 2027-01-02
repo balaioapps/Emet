@@ -209,6 +209,7 @@ import com.example.ui.components.LuminaLiveControlBar
 import com.example.ui.components.LuminaStatusPill
 import com.example.ui.components.ReadingComfortBottomSheet
 import com.example.ui.components.VerseImageStudioSheet
+import com.example.ui.components.buildHighlightedChapterText
 import com.example.ui.theme.EditorialSerifFamily
 import com.example.ui.theme.ScholarMonoFamily
 import com.example.ui.theme.toFontFamily
@@ -513,6 +514,8 @@ internal fun InterlinearVerseCard(
     highlight: VerseHighlight?,
     isSelected: Boolean = false,
     isMultiSelected: Boolean = false,
+    findQuery: String = "",
+    activeFindOccurrenceIndex: Int? = null,
     words: List<InterlinearWord>,
     compactMode: Boolean = false,
     grammarColorsEnabled: Boolean = true,
@@ -594,9 +597,14 @@ internal fun InterlinearVerseCard(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     if (!isCompactReading) {
+                        val highlightedVerseText = buildHighlightedChapterText(
+                            text = verse.text,
+                            query = findQuery,
+                            activeOccurrenceIndex = activeFindOccurrenceIndex
+                        )
                         CompositionLocalProvider(LocalLayoutDirection provides if (primaryIsRtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
                             Text(
-                                text = verse.text,
+                                text = highlightedVerseText,
                                 fontFamily = if (primaryIsRtl) MaterialTheme.typography.bodyLarge.fontFamily else fontFamily,
                                 fontSize = (fontSizeSp - 1f).coerceAtLeast(15f).sp,
                                 lineHeight = ((fontSizeSp - 1f).coerceAtLeast(15f) * lineHeightMultiplier).sp,

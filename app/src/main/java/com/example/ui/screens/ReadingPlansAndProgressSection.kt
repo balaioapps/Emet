@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -89,7 +90,11 @@ import com.example.domain.BiblicalDivision
 import com.example.domain.BookPanoramaAndHarmonyCatalog
 import com.example.domain.DailyReadingReminderScheduler
 import com.example.domain.ReadingPlanCatalog
+import com.example.domain.ReadingPlanScheduleHelper
 import com.example.domain.TheologicalAndTskCatalog
+import com.example.ui.components.ReadingPlanCatchUpBanner
+import com.example.ui.components.ReadingPlanDayDateBadge
+import com.example.ui.components.ReadingPlanScheduleInfoRow
 import com.example.ui.theme.EditorialSerifFamily
 import kotlin.math.roundToInt
 
@@ -192,6 +197,9 @@ fun LazyListScope.readingPlansAndProgressItems(
     onSelectPlan: (String) -> Unit,
     onOpenPlanDay: (ReadingPlanDay) -> Unit,
     onTogglePlanDay: (ReadingPlanDay, Boolean) -> Unit,
+    savedPlanStartEpochDay: Long? = null,
+    onCatchUpPlanToday: () -> Unit = {},
+    onRequestReschedulePlan: () -> Unit = {},
     onRequestResetPlan: () -> Unit,
     onOpenResetCenter: (StudyResetSelection) -> Unit = {},
     onJumpToBook: (Int, Int) -> Unit,
@@ -216,6 +224,10 @@ fun LazyListScope.readingPlansAndProgressItems(
     val completedDaysCount = activePlanDays.count { it.isCompleted }
     val planFraction = if (activePlanDays.isNotEmpty()) completedDaysCount.toFloat() / activePlanDays.size else 0f
     val nextPendingDay = activePlanDays.firstOrNull { !it.isCompleted }
+    val scheduleSummary = ReadingPlanScheduleHelper.buildSummary(
+        planDays = activePlanDays,
+        savedStartDayIndex = savedPlanStartEpochDay
+    )
     val streakDays = ReadingPlanCatalog.computeReadingStreakDays(completedChapters, planDays)
 
     val totalReadCount = completedChaptersSet.size
@@ -987,6 +999,22 @@ fun LazyListScope.readingPlansAndProgressItems(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    if (nextPendingDay != null) {
+                        IconButton(
+                            onClick = onRequestReschedulePlan,
+                            modifier = Modifier.testTag("reschedule_reading_plan_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.EventRepeat,
+                                contentDescription = "Reajustar datas do plano",
+                                tint = if (scheduleSummary.overdueCount > 0) {
+                                    MaterialTheme.colorScheme.tertiary
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                }
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onRequestResetPlan,
                         modifier = Modifier.testTag("reset_reading_plan_button")
@@ -1013,7 +1041,22 @@ fun LazyListScope.readingPlansAndProgressItems(
                     color = MaterialTheme.colorScheme.primary
                 )
 
+                if (activePlanDays.isNotEmpty()) {
+                    ReadingPlanScheduleInfoRow(summary = scheduleSummary)
+                }
+
+                ReadingPlanCatchUpBanner(
+                    summary = scheduleSummary,
+                    completedDaysCount = completedDaysCount,
+                    onCatchUpToday = onCatchUpPlanToday,
+                    onOpenRescheduleOptions = onRequestReschedulePlan
+                )
+
                 if (nextPendingDay != null) {
+                    val nextDayScheduledIndex = ReadingPlanScheduleHelper.scheduledDayIndexFor(
+                        startDayIndex = scheduleSummary.startDayIndex,
+                        dayNumber = nextPendingDay.dayNumber
+                    )
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
@@ -1024,11 +1067,23 @@ fun LazyListScope.readingPlansAndProgressItems(
                             modifier = Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "PRÓXIMA LEITURA · DIA ${nextPendingDay.dayNumber}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "PRÓXIMA LEITURA · DIA ${nextPendingDay.dayNumber}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                ReadingPlanDayDateBadge(
+                                    scheduledDayIndex = nextDayScheduledIndex,
+                                    todayDayIndex = scheduleSummary.todayDayIndex,
+                                    isCompleted = false
+                                )
+                            }
                             Text(
                                 text = nextPendingDay.title,
                                 style = MaterialTheme.typography.titleMedium,
@@ -1088,23 +1143,30 @@ fun LazyListScope.readingPlansAndProgressItems(
     }
 
     // 5. Plan Days Checklist Filter + Paginated List
+    val effectiveDayFilter = if (dayFilter == "OVERDUE" && scheduleSummary.overdueCount == 0) {
+        "PENDING"
+    } else {
+        dayFilter
+    }
     item(key = "plan_days_filter") {
         val pendingDaysCount = activePlanDays.count { !it.isCompleted }
+        val filterOptions = buildList {
+            if (scheduleSummary.overdueCount > 0) {
+                add("OVERDUE" to "Atrasados (${scheduleSummary.overdueCount})")
+            }
+            add("PENDING" to "Pendentes ($pendingDaysCount)")
+            add("DONE" to "Concluídos ($completedDaysCount)")
+            add("ALL" to "Todos (${activePlanDays.size})")
+        }
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            items(
-                listOf(
-                    "PENDING" to "Pendentes ($pendingDaysCount)",
-                    "DONE" to "Concluídos ($completedDaysCount)",
-                    "ALL" to "Todos (${activePlanDays.size})"
-                )
-            ) { (id, label) ->
+            items(filterOptions, key = { it.first }) { (id, label) ->
                 FilterChip(
-                    selected = dayFilter == id,
+                    selected = effectiveDayFilter == id,
                     onClick = { onChangeDayFilter(id) },
                     label = {
                         Text(
@@ -1113,13 +1175,28 @@ fun LazyListScope.readingPlansAndProgressItems(
                             maxLines = 1,
                             softWrap = false
                         )
-                    }
+                    },
+                    colors = if (id == "OVERDUE") {
+                        FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    } else {
+                        FilterChipDefaults.filterChipColors()
+                    },
+                    modifier = Modifier.testTag("reading_plan_filter_${id.lowercase()}")
                 )
             }
         }
     }
 
-    val filteredDays = when (dayFilter) {
+    val filteredDays = when (effectiveDayFilter) {
+        "OVERDUE" -> activePlanDays.filter { day ->
+            !day.isCompleted && ReadingPlanScheduleHelper.scheduledDayIndexFor(
+                scheduleSummary.startDayIndex,
+                day.dayNumber
+            ) < scheduleSummary.todayDayIndex
+        }
         "PENDING" -> activePlanDays.filter { !it.isCompleted }
         "DONE" -> activePlanDays.filter { it.isCompleted }
         else -> activePlanDays
@@ -1129,7 +1206,7 @@ fun LazyListScope.readingPlansAndProgressItems(
     if (visibleDays.isEmpty()) {
         item(key = "empty_plan_days") {
             Text(
-                text = if (dayFilter == "DONE") {
+                text = if (effectiveDayFilter == "DONE") {
                     "Nenhum dia concluído ainda neste plano."
                 } else {
                     "Todos os dias deste filtro foram concluídos."
@@ -1141,17 +1218,26 @@ fun LazyListScope.readingPlansAndProgressItems(
         }
     } else {
         items(visibleDays, key = { it.id }) { day ->
+            val scheduledIndex = ReadingPlanScheduleHelper.scheduledDayIndexFor(
+                startDayIndex = scheduleSummary.startDayIndex,
+                dayNumber = day.dayNumber
+            )
+            val isOverdueDay = !day.isCompleted && scheduledIndex < scheduleSummary.todayDayIndex
             Surface(
                 onClick = { onOpenPlanDay(day) },
                 shape = RoundedCornerShape(12.dp),
-                color = if (day.isCompleted) {
-                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
-                } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
+                color = when {
+                    day.isCompleted -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+                    isOverdueDay -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.22f)
+                    else -> MaterialTheme.colorScheme.surfaceContainerLow
                 },
                 border = BorderStroke(
                     1.dp,
-                    if (day.isCompleted) MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant
+                    when {
+                        day.isCompleted -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                        isOverdueDay -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)
+                        else -> MaterialTheme.colorScheme.outlineVariant
+                    }
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1174,14 +1260,29 @@ fun LazyListScope.readingPlansAndProgressItems(
                             tint = if (day.isCompleted) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Dia ${day.dayNumber} · ${day.title}",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Dia ${day.dayNumber} · ${day.title}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            ReadingPlanDayDateBadge(
+                                scheduledDayIndex = scheduledIndex,
+                                todayDayIndex = scheduleSummary.todayDayIndex,
+                                isCompleted = day.isCompleted
+                            )
+                        }
                         Text(
                             text = day.summaryPt,
                             style = MaterialTheme.typography.bodySmall,

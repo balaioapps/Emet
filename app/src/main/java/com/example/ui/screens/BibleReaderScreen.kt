@@ -13,8 +13,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -75,6 +77,7 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.FindInPage
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
@@ -208,10 +211,13 @@ import com.example.domain.StrongTheologicalSense
 import com.example.domain.TheologicalAndTskCatalog
 import com.example.domain.TtsPlaybackState
 import com.example.domain.VerseShareFormatter
+import com.example.ui.components.InChapterFindBar
+import com.example.ui.components.InChapterFindEngine
 import com.example.ui.components.LuminaLiveControlBar
 import com.example.ui.components.LuminaStatusPill
 import com.example.ui.components.ReadingComfortBottomSheet
 import com.example.ui.components.VerseImageStudioSheet
+import com.example.ui.components.appendChapterTextWithFindHighlight
 import com.example.ui.theme.EditorialSerifFamily
 import com.example.ui.theme.ScholarMonoFamily
 import com.example.ui.theme.toFontFamily
@@ -469,8 +475,52 @@ fun BibleReaderScreen(
         multiSelectMode = false
     }
 
+    var isFindInChapterOpen by remember { mutableStateOf(false) }
+    var chapterFindQuery by remember(state.preferences.bookId, state.preferences.chapter) {
+        mutableStateOf("")
+    }
+    val chapterFindMatches = remember(state.primaryVerses, chapterFindQuery, isFindInChapterOpen) {
+        if (!isFindInChapterOpen) {
+            emptyList()
+        } else {
+            InChapterFindEngine.findChapterMatches(state.primaryVerses, chapterFindQuery)
+        }
+    }
+    var activeFindMatchIndex by remember(
+        state.preferences.bookId,
+        state.preferences.chapter,
+        chapterFindQuery
+    ) {
+        mutableIntStateOf(0)
+    }
+    val safeActiveFindIndex = if (chapterFindMatches.isEmpty()) {
+        0
+    } else {
+        activeFindMatchIndex.coerceIn(0, chapterFindMatches.lastIndex)
+    }
+    val activeFindMatch = chapterFindMatches.getOrNull(safeActiveFindIndex)
+    val effectiveFindQuery = if (isFindInChapterOpen) chapterFindQuery.trim() else ""
+
+    LaunchedEffect(
+        isFindInChapterOpen,
+        state.preferences.bookId,
+        state.preferences.chapter,
+        chapterFindQuery,
+        safeActiveFindIndex,
+        activeFindMatch?.verseNumber
+    ) {
+        if (isFindInChapterOpen && activeFindMatch != null) {
+            queueLocalVerseScroll(
+                bookId = state.preferences.bookId,
+                chapter = state.preferences.chapter,
+                verse = activeFindMatch.verseNumber
+            )
+        }
+    }
+
     BackHandler(
-        enabled = activeQuickWord != null ||
+        enabled = isFindInChapterOpen ||
+            activeQuickWord != null ||
             isSelectionActive ||
             isFullscreenReading ||
             strongSheet != null ||
@@ -478,6 +528,10 @@ fun BibleReaderScreen(
             historyNavState.canGoBack
     ) {
         when {
+            isFindInChapterOpen -> {
+                isFindInChapterOpen = false
+                chapterFindQuery = ""
+            }
             activeQuickWord != null -> activeQuickWord = null
             isSelectionActive -> clearSelection()
             isFullscreenReading -> onToggleFullscreenReading()
@@ -728,6 +782,22 @@ fun BibleReaderScreen(
                                     )
                                 }
 
+                                if (isSplitScreen) {
+                                    IconButton(
+                                        onClick = {
+                                            isFindInChapterOpen = !isFindInChapterOpen
+                                            if (!isFindInChapterOpen) chapterFindQuery = ""
+                                        },
+                                        modifier = Modifier.testTag("reader_find_in_chapter_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.FindInPage,
+                                            contentDescription = "Localizar palavra neste capítulo",
+                                            tint = if (isFindInChapterOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+
                                 // Offline Chapter TTS Audio Narration Toggle
                                 val isNarratingCurrent = (ttsState.isPlaying || ttsState.isPaused) &&
                                     ttsState.bookId == state.preferences.bookId &&
@@ -811,6 +881,22 @@ fun BibleReaderScreen(
                                             expanded = showReaderOverflowMenu,
                                             onDismissRequest = { showReaderOverflowMenu = false }
                                         ) {
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        if (isFindInChapterOpen) "Fechar busca no capítulo" else "Localizar no capítulo"
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(Icons.Rounded.FindInPage, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                },
+                                                onClick = {
+                                                    showReaderOverflowMenu = false
+                                                    isFindInChapterOpen = !isFindInChapterOpen
+                                                    if (!isFindInChapterOpen) chapterFindQuery = ""
+                                                },
+                                                modifier = Modifier.testTag("reader_find_in_chapter_menu_item")
+                                            )
                                             DropdownMenuItem(
                                                 text = { Text("Fonte, Tema & Conforto") },
                                                 leadingIcon = {
@@ -1027,6 +1113,45 @@ fun BibleReaderScreen(
                         }
                     }
                 }
+            }
+
+            AnimatedVisibility(
+                visible = isFindInChapterOpen && !isFullscreenReading,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                InChapterFindBar(
+                    chapterLabel = "${currentBook?.name ?: "Capítulo"} ${state.preferences.chapter}",
+                    query = chapterFindQuery,
+                    onQueryChange = { updated ->
+                        chapterFindQuery = updated
+                        activeFindMatchIndex = 0
+                    },
+                    matches = chapterFindMatches,
+                    activeMatchIndex = safeActiveFindIndex,
+                    onPreviousMatch = {
+                        if (chapterFindMatches.isNotEmpty()) {
+                            activeFindMatchIndex = if (safeActiveFindIndex <= 0) {
+                                chapterFindMatches.lastIndex
+                            } else {
+                                safeActiveFindIndex - 1
+                            }
+                        }
+                    },
+                    onNextMatch = {
+                        if (chapterFindMatches.isNotEmpty()) {
+                            activeFindMatchIndex = (safeActiveFindIndex + 1) % chapterFindMatches.size
+                        }
+                    },
+                    onOpenGlobalSearch = {
+                        isFindInChapterOpen = false
+                        onOpenSearch()
+                    },
+                    onClose = {
+                        isFindInChapterOpen = false
+                        chapterFindQuery = ""
+                    }
+                )
             }
 
             // Main Body: Split-Screen Workstation (>= 700.dp) or Single-Column Mobile / Fullscreen
@@ -1344,6 +1469,11 @@ fun BibleReaderScreen(
                                             activeRepetitionCode = activeRepetitionCode,
                                             activeRepetitionCount = activeRepetitionCode?.let { chapterWordFrequencyByCode[it] } ?: 0,
                                             onClearRepetitionHighlight = { activeRepetitionCode = null },
+                                            isFindInChapterOpen = isFindInChapterOpen,
+                                            onToggleFindInChapter = {
+                                                isFindInChapterOpen = !isFindInChapterOpen
+                                                if (!isFindInChapterOpen) chapterFindQuery = ""
+                                            },
                                             onOpenPanorama = {
                                                 panoramaInitialBookId = state.preferences.bookId
                                                 panoramaInitialTab = 0
@@ -1386,7 +1516,10 @@ fun BibleReaderScreen(
                                             highlightsByVerse = state.highlightsByVerse,
                                             notesByVerse = state.notesByVerse,
                                             bookmarkedVerseKeys = bookmarkedVerseKeys,
-                                            highlightedVerseNumber = activeTtsVerse ?: focusedTargetVerse,
+                                            highlightedVerseNumber = activeTtsVerse ?: activeFindMatch?.verseNumber ?: focusedTargetVerse,
+                                            findQuery = effectiveFindQuery,
+                                            activeFindVerseNumber = activeFindMatch?.verseNumber,
+                                            activeFindOccurrenceIndex = activeFindMatch?.occurrenceIndexInVerse,
                                             onLayoutReady = { text, layout ->
                                                 val fv = state.primaryVerses.firstOrNull()
                                                 if (fv != null) {
@@ -1478,6 +1611,11 @@ fun BibleReaderScreen(
                                             }
                                         }
 
+                                        val verseActiveOccurrence = if (activeFindMatch?.verseNumber == verse.verse) {
+                                            activeFindMatch.occurrenceIndexInVerse
+                                        } else {
+                                            null
+                                        }
                                         when (mode) {
                                             ReadingMode.READING -> {
                                                 if (isCleanReadingMode) {
@@ -1490,9 +1628,11 @@ fun BibleReaderScreen(
                                                         lineHeightMultiplier = readerLineMultiplier,
                                                         textAlign = readerTextAlign,
                                                         highlight = highlight,
-                                                        isSelected = isSelected,
+                                                        isSelected = isSelected || activeFindMatch?.verseNumber == verse.verse,
                                                         isMultiSelected = isMultiSelected,
                                                         selectionModeActive = isSelectionActive,
+                                                        findQuery = effectiveFindQuery,
+                                                        activeFindOccurrenceIndex = verseActiveOccurrence,
                                                         isBookmarked = isBookmarked,
                                                         notesCount = notes.size,
                                                         crossRefsCount = crossRefs.size,
@@ -1514,9 +1654,11 @@ fun BibleReaderScreen(
                                                         lineHeightMultiplier = readerLineMultiplier,
                                                         textAlign = readerTextAlign,
                                                         highlight = highlight,
-                                                        isSelected = isSelected,
+                                                        isSelected = isSelected || activeFindMatch?.verseNumber == verse.verse,
                                                         isMultiSelected = isMultiSelected,
                                                         selectionModeActive = isSelectionActive,
+                                                        findQuery = effectiveFindQuery,
+                                                        activeFindOccurrenceIndex = verseActiveOccurrence,
                                                         isBookmarked = isBookmarked,
                                                         notesCount = notes.size,
                                                         crossRefsCount = crossRefs.size,
@@ -1547,8 +1689,10 @@ fun BibleReaderScreen(
                                                     fontFamily = readerFontFamily,
                                                     lineHeightMultiplier = readerLineMultiplier,
                                                     highlight = highlight,
-                                                    isSelected = isSelected,
+                                                    isSelected = isSelected || activeFindMatch?.verseNumber == verse.verse,
                                                     isMultiSelected = isMultiSelected,
+                                                    findQuery = effectiveFindQuery,
+                                                    activeFindOccurrenceIndex = verseActiveOccurrence,
                                                     words = interlinear,
                                                     compactMode = state.preferences.interlinearCompactMode,
                                                     grammarColorsEnabled = state.preferences.interlinearGrammarColors,
@@ -1587,8 +1731,10 @@ fun BibleReaderScreen(
                                                     lineHeightMultiplier = readerLineMultiplier,
                                                     textAlign = readerTextAlign,
                                                     highlight = highlight,
-                                                    isSelected = isSelected,
+                                                    isSelected = isSelected || activeFindMatch?.verseNumber == verse.verse,
                                                     isMultiSelected = isMultiSelected,
+                                                    findQuery = effectiveFindQuery,
+                                                    activeFindOccurrenceIndex = verseActiveOccurrence,
                                                     notesCount = notes.size,
                                                     hasCommentary = hasCommentary,
                                                     onClickVerse = handleVerseClick,
@@ -3068,6 +3214,8 @@ private fun ChapterHeaderBanner(
     activeRepetitionCode: String? = null,
     activeRepetitionCount: Int = 0,
     onClearRepetitionHighlight: () -> Unit = {},
+    isFindInChapterOpen: Boolean = false,
+    onToggleFindInChapter: () -> Unit = {},
     onOpenPanorama: () -> Unit = {}
 ) {
     val origLangLabel = if (book?.originalLanguage == "HEBREW") {
@@ -3100,7 +3248,7 @@ private fun ChapterHeaderBanner(
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (isCurrentChapterRead) {
                     Surface(
@@ -3116,11 +3264,24 @@ private fun ChapterHeaderBanner(
                         )
                     }
                 }
+                IconButton(
+                    onClick = onToggleFindInChapter,
+                    modifier = Modifier.testTag("chapter_banner_find_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FindInPage,
+                        contentDescription = "Localizar palavra neste capítulo",
+                        tint = if (isFindInChapterOpen) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
                 Surface(
                     onClick = onOpenPanorama,
                     shape = RoundedCornerShape(999.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.heightIn(min = 36.dp)
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .heightIn(min = 36.dp)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -3175,6 +3336,8 @@ private fun CleanReadingVerseRow(
     isSelected: Boolean = false,
     isMultiSelected: Boolean = false,
     selectionModeActive: Boolean = false,
+    findQuery: String = "",
+    activeFindOccurrenceIndex: Int? = null,
     isBookmarked: Boolean = false,
     notesCount: Int,
     crossRefsCount: Int,
@@ -3187,6 +3350,10 @@ private fun CleanReadingVerseRow(
     onLongClick: () -> Unit = {}
 ) {
     val theme = HighlightTheme.fromId(highlight?.themeId)
+    val matchBg = MaterialTheme.colorScheme.tertiaryContainer
+    val matchText = MaterialTheme.colorScheme.onTertiaryContainer
+    val activeMatchBg = MaterialTheme.colorScheme.tertiary
+    val activeMatchText = MaterialTheme.colorScheme.onTertiary
     val bgColor = when {
         isMultiSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
         isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
@@ -3253,7 +3420,19 @@ private fun CleanReadingVerseRow(
                             }
                             append("  ")
                         }
-                        append(verse.text)
+                        if (findQuery.isBlank()) {
+                            append(verse.text)
+                        } else {
+                            appendChapterTextWithFindHighlight(
+                                text = verse.text,
+                                query = findQuery,
+                                activeOccurrenceIndex = activeFindOccurrenceIndex,
+                                matchBg = matchBg,
+                                matchText = matchText,
+                                activeMatchBg = activeMatchBg,
+                                activeMatchText = activeMatchText
+                            )
+                        }
                     },
                     fontFamily = if (isRtl) MaterialTheme.typography.bodyLarge.fontFamily else fontFamily,
                     fontSize = (if (isRtl) fontSizeSp + 2f else fontSizeSp).sp,
@@ -3320,6 +3499,9 @@ private fun InlineContinuousProseBlock(
     notesByVerse: Map<Int, List<VerseNote>>,
     bookmarkedVerseKeys: Set<String>,
     highlightedVerseNumber: Int?,
+    findQuery: String = "",
+    activeFindVerseNumber: Int? = null,
+    activeFindOccurrenceIndex: Int? = null,
     onLayoutReady: (AnnotatedString, TextLayoutResult) -> Unit = { _, _ -> },
     onSelectVerse: (BibleVerse) -> Unit,
     onLongClickVerse: (BibleVerse) -> Unit
@@ -3328,6 +3510,10 @@ private fun InlineContinuousProseBlock(
     val primaryColor = MaterialTheme.colorScheme.primary
     val primaryContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
     val onSurfaceColor = MaterialTheme.colorScheme.onBackground
+    val matchBg = MaterialTheme.colorScheme.tertiaryContainer
+    val matchText = MaterialTheme.colorScheme.onTertiaryContainer
+    val activeMatchBg = MaterialTheme.colorScheme.tertiary
+    val activeMatchText = MaterialTheme.colorScheme.onTertiary
 
     val proseText = remember(
         verses,
@@ -3335,9 +3521,16 @@ private fun InlineContinuousProseBlock(
         notesByVerse,
         bookmarkedVerseKeys,
         highlightedVerseNumber,
+        findQuery,
+        activeFindVerseNumber,
+        activeFindOccurrenceIndex,
         primaryColor,
         primaryContainerColor,
         onSurfaceColor,
+        matchBg,
+        matchText,
+        activeMatchBg,
+        activeMatchText,
         fontSizeSp
     ) {
         buildAnnotatedString {
@@ -3372,7 +3565,20 @@ private fun InlineContinuousProseBlock(
                         }
                     )
                 ) {
-                    append(verse.text.trim())
+                    val cleanVerseText = verse.text.trim()
+                    if (findQuery.isBlank()) {
+                        append(cleanVerseText)
+                    } else {
+                        appendChapterTextWithFindHighlight(
+                            text = cleanVerseText,
+                            query = findQuery,
+                            activeOccurrenceIndex = if (activeFindVerseNumber == verse.verse) activeFindOccurrenceIndex else null,
+                            matchBg = matchBg,
+                            matchText = matchText,
+                            activeMatchBg = activeMatchBg,
+                            activeMatchText = activeMatchText
+                        )
+                    }
                 }
                 pop()
                 if (index < verses.lastIndex) append("  ")
@@ -3440,6 +3646,8 @@ private fun ReadingVerseCard(
     isSelected: Boolean = false,
     isMultiSelected: Boolean = false,
     selectionModeActive: Boolean = false,
+    findQuery: String = "",
+    activeFindOccurrenceIndex: Int? = null,
     isBookmarked: Boolean = false,
     notesCount: Int,
     crossRefsCount: Int,
@@ -3452,6 +3660,10 @@ private fun ReadingVerseCard(
     onLongClick: () -> Unit = {}
 ) {
     val theme = HighlightTheme.fromId(highlight?.themeId)
+    val matchBg = MaterialTheme.colorScheme.tertiaryContainer
+    val matchText = MaterialTheme.colorScheme.onTertiaryContainer
+    val activeMatchBg = MaterialTheme.colorScheme.tertiary
+    val activeMatchText = MaterialTheme.colorScheme.onTertiary
     val bgColor = when {
         isMultiSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
         theme != null -> theme.backgroundColor
@@ -3511,7 +3723,19 @@ private fun ReadingVerseCard(
                                 }
                                 append("  ")
                             }
-                            append(verse.text)
+                            if (findQuery.isBlank()) {
+                                append(verse.text)
+                            } else {
+                                appendChapterTextWithFindHighlight(
+                                    text = verse.text,
+                                    query = findQuery,
+                                    activeOccurrenceIndex = activeFindOccurrenceIndex,
+                                    matchBg = matchBg,
+                                    matchText = matchText,
+                                    activeMatchBg = activeMatchBg,
+                                    activeMatchText = activeMatchText
+                                )
+                            }
                         },
                         fontFamily = if (isRtl) MaterialTheme.typography.bodyLarge.fontFamily else fontFamily,
                         fontSize = (if (isRtl) fontSizeSp + 2f else fontSizeSp).sp,

@@ -138,6 +138,7 @@ import com.example.ui.theme.EditorialSerifFamily
 import com.example.ui.theme.EmetTheme
 import com.example.ui.viewmodel.EmetNavTab
 import com.example.ui.viewmodel.EmetViewModel
+import com.example.ui.viewmodel.OutlinesHubTab
 import com.example.ui.viewmodel.ReaderUiState
 import com.example.ui.viewmodel.ReferenceTab
 import com.example.widget.EmetDailyVerseWidgetProvider
@@ -162,6 +163,8 @@ fun EmetApp(
     onConsumeIncomingReminderTarget: () -> Unit = {},
     incomingWidgetAction: String? = null,
     onConsumeIncomingWidgetAction: () -> Unit = {},
+    incomingSharedText: Pair<String, String>? = null,
+    onConsumeIncomingSharedText: () -> Unit = {},
     onThemeChanged: (isLightTheme: Boolean) -> Unit = {},
     viewModel: EmetViewModel = viewModel()
 ) {
@@ -229,6 +232,9 @@ fun EmetApp(
     var showEditUserNameDialog by remember { mutableStateOf(false) }
     var showVerseOfDayOptInDialog by remember { mutableStateOf(false) }
     var pendingOpenSmartImporter by rememberSaveable { mutableStateOf(false) }
+    var pendingSharedTextTitle by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingSharedTextBody by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingSharedTextNonce by rememberSaveable { mutableIntStateOf(0) }
     var lastBackPressTimeMs by remember { mutableLongStateOf(0L) }
 
     val needsInitialNameBanner = readerState.isReady &&
@@ -307,6 +313,19 @@ fun EmetApp(
                 }
             }
             onConsumeIncomingWidgetAction()
+        }
+    }
+
+    LaunchedEffect(incomingSharedText, readerState.isReady) {
+        val shared = incomingSharedText
+        if (shared != null && readerState.isReady) {
+            pendingSharedTextTitle = shared.first
+            pendingSharedTextBody = shared.second
+            pendingSharedTextNonce += 1
+            pendingOpenSmartImporter = true
+            viewModel.selectOutlinesHubTab(OutlinesHubTab.OUTLINES)
+            viewModel.selectTab(EmetNavTab.OUTLINES)
+            onConsumeIncomingSharedText()
         }
     }
 
@@ -732,7 +751,14 @@ fun EmetApp(
                                         onLaunchStudyFilePicker = ::launchStudyFilePicker,
                                         onSetMiniOutlineSeed = { miniOutlineStudioSeed = it },
                                         openSmartImporterImmediately = pendingOpenSmartImporter,
-                                        onConsumeOpenSmartImporter = { pendingOpenSmartImporter = false }
+                                        onConsumeOpenSmartImporter = { pendingOpenSmartImporter = false },
+                                        incomingSharedTextTitle = pendingSharedTextTitle,
+                                        incomingSharedTextBody = pendingSharedTextBody,
+                                        incomingSharedTextNonce = pendingSharedTextNonce,
+                                        onConsumeIncomingSharedText = {
+                                            pendingSharedTextTitle = null
+                                            pendingSharedTextBody = null
+                                        }
                                     )
                                 }
                                 activeTab == EmetNavTab.NOTEBOOK -> {
@@ -1519,6 +1545,8 @@ private fun LexiconRouteSlot(
     val assistantMessages by viewModel.assistantMessages.collectAsStateWithLifecycle()
     val assistantBusy by viewModel.assistantBusy.collectAsStateWithLifecycle()
     val assistantContext by viewModel.assistantContext.collectAsStateWithLifecycle()
+    val assistantSavedSessions by viewModel.assistantSavedSessions.collectAsStateWithLifecycle()
+    val activeAssistantSessionId by viewModel.activeAssistantSessionId.collectAsStateWithLifecycle()
     val assistantModelStatus by viewModel.assistantModelStatus.collectAsStateWithLifecycle()
     val graniteModelState by viewModel.graniteModelState.collectAsStateWithLifecycle()
     val graniteIndexProgress by viewModel.graniteIndexProgress.collectAsStateWithLifecycle()
@@ -1589,6 +1617,8 @@ private fun LexiconRouteSlot(
         assistantMessages = assistantMessages,
         assistantBusy = assistantBusy,
         assistantContext = assistantContext,
+        assistantSavedSessions = assistantSavedSessions,
+        activeAssistantSessionId = activeAssistantSessionId,
         assistantModelStatus = assistantModelStatus,
         graniteModelState = graniteModelState,
         graniteIndexProgress = graniteIndexProgress,
@@ -1598,7 +1628,10 @@ private fun LexiconRouteSlot(
         onDiscardGranitePartialDownload = viewModel::discardGranitePartialDownload,
         onUninstallGraniteModel = viewModel::uninstallGraniteNeuralModel,
         onAskAssistant = viewModel::askOfflineAssistant,
-        onClearAssistant = viewModel::clearOfflineAssistant,
+        onClearAssistant = viewModel::startNewAssistantConversation,
+        onSelectAssistantSession = viewModel::openSavedAssistantSession,
+        onDeleteAssistantSession = viewModel::deleteSavedAssistantSession,
+        onClearAllAssistantHistory = viewModel::clearAllAssistantHistory,
         onClearAssistantContext = viewModel::clearAssistantContext,
         onConvertAssistantToOutline = viewModel::convertAssistantAnswerToOutline,
         onBuildAssistantNoteDraft = viewModel::buildAssistantNoteDraft,
@@ -1631,7 +1664,11 @@ private fun OutlinesRouteSlot(
     onLaunchStudyFilePicker: () -> Unit,
     onSetMiniOutlineSeed: (EmetViewModel.MiniOutlineStudioSeed) -> Unit,
     openSmartImporterImmediately: Boolean = false,
-    onConsumeOpenSmartImporter: () -> Unit = {}
+    onConsumeOpenSmartImporter: () -> Unit = {},
+    incomingSharedTextTitle: String? = null,
+    incomingSharedTextBody: String? = null,
+    incomingSharedTextNonce: Int = 0,
+    onConsumeIncomingSharedText: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1647,10 +1684,12 @@ private fun OutlinesRouteSlot(
     val smartError by viewModel.smartImporterError.collectAsStateWithLifecycle()
     var showSmartImporter by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(openSmartImporterImmediately) {
-        if (openSmartImporterImmediately) {
+    LaunchedEffect(openSmartImporterImmediately, incomingSharedTextNonce) {
+        if (openSmartImporterImmediately || !incomingSharedTextBody.isNullOrBlank()) {
             showSmartImporter = true
-            onConsumeOpenSmartImporter()
+            if (openSmartImporterImmediately) {
+                onConsumeOpenSmartImporter()
+            }
         }
     }
 
@@ -1665,13 +1704,19 @@ private fun OutlinesRouteSlot(
             onDismiss = {
                 showSmartImporter = false
                 viewModel.clearSmartImporterState()
+                onConsumeIncomingSharedText()
             },
             onProcessDocumentUri = viewModel::startSmartImportFromUri,
             onProcessPastedText = viewModel::startSmartImportFromPaste,
             onConfirmImport = { preview ->
                 showSmartImporter = false
                 viewModel.importStructuredOutline(preview)
-            }
+                onConsumeIncomingSharedText()
+            },
+            initialSharedTextTitle = incomingSharedTextTitle,
+            initialSharedTextBody = incomingSharedTextBody,
+            initialSharedTextNonce = incomingSharedTextNonce,
+            onConsumeInitialSharedText = onConsumeIncomingSharedText
         )
     }
 
@@ -1875,12 +1920,14 @@ private fun NotebookRouteSlot(
         onSaveNote = viewModel::saveVerseNote,
         activeReadingPlanId = readerState.preferences.activeReadingPlanId,
         readingPlanDays = readingPlanDays,
+        readingPlanStartEpochDays = readerState.preferences.readingPlanStartEpochDays,
         completedChapters = completedChapters,
         bookmarks = allBookmarks,
         onSelectReadingPlan = viewModel::selectActiveReadingPlan,
         onOpenReadingPlanDay = viewModel::openReadingPlanDay,
         onToggleReadingPlanDay = { day, _ -> viewModel.toggleReadingPlanDay(day) },
         onToggleChapterRead = viewModel::toggleChapterRead,
+        onRescheduleReadingPlan = viewModel::rescheduleReadingPlanDates,
         onResetReadingPlan = viewModel::resetReadingPlan,
         onDeleteBookmark = viewModel::deleteBookmark,
         onUpdateBookmarkFolderAndTags = viewModel::updateBookmarkFolderAndTags,
@@ -1900,6 +1947,10 @@ private fun NotebookRouteSlot(
         onOpenAudioSettings = onOpenAudioSettings,
         luminaState = luminaState,
         onOpenLuminaConnect = viewModel::openLuminaConnectDialog,
+        lastFullBackupEpochMs = readerState.preferences.lastFullBackupEpochMs,
+        lastFullBackupItemCount = readerState.preferences.lastFullBackupItemCount,
+        backupReminderDismissedAtMs = readerState.preferences.backupReminderDismissedAtMs,
+        onDismissBackupReminder = viewModel::dismissBackupReminder,
         resetCounts = resetCounts,
         onExecuteStudyReset = viewModel::executeStudyReset,
         onShowMessage = viewModel::showMessage

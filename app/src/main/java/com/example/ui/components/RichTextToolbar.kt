@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -22,6 +23,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +59,13 @@ fun RichTextEditorCard(
 ) {
     var internalPreviewMode by remember { mutableStateOf(false) }
     val previewMode = externalPreviewMode ?: internalPreviewMode
+    val launchDictation = rememberVoiceDictationLauncher(
+        prompt = "Ditar para $label",
+        onTextRecognized = { spoken ->
+            onFocused?.invoke()
+            onValueChange(insertDictatedText(value, spoken))
+        }
+    )
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -67,31 +76,67 @@ fun RichTextEditorCard(
             Text(
                 text = label,
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f)
             )
-            if (externalPreviewMode == null) {
-                Surface(
-                    onClick = { internalPreviewMode = !internalPreviewMode },
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (previewMode) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.testTag("${testTagPrefix}_toggle_preview")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!previewMode) {
+                    Surface(
+                        onClick = launchDictation,
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("${testTagPrefix}_voice_dictate")
                     ) {
-                        Icon(
-                            imageVector = if (previewMode) Icons.Rounded.Edit else Icons.Rounded.Visibility,
-                            contentDescription = if (previewMode) "Voltar à edição" else "Visualizar formatação",
-                            tint = if (previewMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.height(14.dp)
-                        )
-                        Text(
-                            text = if (previewMode) "Editar" else "Prévia",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (previewMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mic,
+                                contentDescription = "Ditar por voz em $label",
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.height(14.dp)
+                            )
+                            Text(
+                                text = "Ditar",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                }
+                if (externalPreviewMode == null) {
+                    Surface(
+                        onClick = { internalPreviewMode = !internalPreviewMode },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (previewMode) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("${testTagPrefix}_toggle_preview")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (previewMode) Icons.Rounded.Edit else Icons.Rounded.Visibility,
+                                contentDescription = if (previewMode) "Voltar à edição" else "Visualizar formatação",
+                                tint = if (previewMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.height(14.dp)
+                            )
+                            Text(
+                                text = if (previewMode) "Editar" else "Prévia",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (previewMode) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -201,8 +246,13 @@ fun UnifiedRichTextFormattingBar(
     isPreviewMode: Boolean,
     onTogglePreviewMode: () -> Unit,
     onApplyFormat: (RichFormatAction) -> Unit,
+    onDictatedText: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val launchDictation = rememberVoiceDictationLauncher(
+        prompt = "Ditar para $activeTargetLabel",
+        onTextRecognized = { spoken -> onDictatedText?.invoke(spoken) }
+    )
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 6.dp,
@@ -261,6 +311,34 @@ fun UnifiedRichTextFormattingBar(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (onDictatedText != null) {
+                        Surface(
+                            onClick = launchDictation,
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                            modifier = Modifier.testTag("unified_fmt_voice_dictate")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Mic,
+                                    contentDescription = "Ditar por voz",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.height(14.dp)
+                                )
+                                Text(
+                                    text = "Ditar",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                    }
                     RichFormatAction.entries.forEach { action ->
                         Surface(
                             onClick = { onApplyFormat(action) },

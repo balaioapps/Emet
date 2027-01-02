@@ -91,7 +91,11 @@ fun SmartOutlineImporterSheet(
     onDismiss: () -> Unit,
     onProcessDocumentUri: (Uri, Boolean) -> Unit,
     onProcessPastedText: (String, String, Boolean) -> Unit,
-    onConfirmImport: (StructuredOutlinePreview) -> Unit
+    onConfirmImport: (StructuredOutlinePreview) -> Unit,
+    initialSharedTextTitle: String? = null,
+    initialSharedTextBody: String? = null,
+    initialSharedTextNonce: Int = 0,
+    onConsumeInitialSharedText: () -> Unit = {}
 ) {
     var applyProofreading by rememberSaveable { mutableStateOf(true) }
 
@@ -105,6 +109,24 @@ fun SmartOutlineImporterSheet(
     var showDetectedRefsExpanded by rememberSaveable { mutableStateOf(true) }
     var isEditingPreviewFields by rememberSaveable { mutableStateOf(false) }
     val clipboardManager = LocalClipboardManager.current
+
+    androidx.compose.runtime.LaunchedEffect(initialSharedTextNonce, initialSharedTextBody) {
+        val incomingBody = initialSharedTextBody?.trim().orEmpty()
+        if (incomingBody.isNotBlank()) {
+            val incomingTitle = initialSharedTextTitle?.trim().orEmpty()
+            pasteTitleHint = incomingTitle
+            pasteBody = incomingBody
+            showPasteEditor = true
+            showOriginalVsCorrected = false
+            showDetectedRefsExpanded = true
+            onClearError()
+            onPreviewChange(null)
+            onConsumeInitialSharedText()
+            if (incomingBody.length >= 20) {
+                onProcessPastedText(incomingBody, incomingTitle, applyProofreading)
+            }
+        }
+    }
 
     val handleDismissOrBack: () -> Unit = {
         when {

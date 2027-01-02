@@ -208,6 +208,7 @@ import com.example.ui.components.LuminaLiveControlBar
 import com.example.ui.components.LuminaStatusPill
 import com.example.ui.components.ReadingComfortBottomSheet
 import com.example.ui.components.VerseImageStudioSheet
+import com.example.ui.components.buildHighlightedChapterText
 import com.example.ui.theme.EditorialSerifFamily
 import com.example.ui.theme.ScholarMonoFamily
 import com.example.ui.theme.toFontFamily
@@ -236,6 +237,8 @@ internal fun ParallelVerseCard(
     highlight: VerseHighlight?,
     isSelected: Boolean = false,
     isMultiSelected: Boolean = false,
+    findQuery: String = "",
+    activeFindOccurrenceIndex: Int? = null,
     notesCount: Int,
     hasCommentary: Boolean,
     onClickVerse: () -> Unit,
@@ -287,6 +290,8 @@ internal fun ParallelVerseCard(
                             textAlign = textAlign,
                             isRtl = primaryIsRtl,
                             accent = MaterialTheme.colorScheme.primary,
+                            findQuery = findQuery,
+                            activeFindOccurrenceIndex = activeFindOccurrenceIndex,
                             modifier = Modifier.weight(1f)
                         )
                         ParallelColumn(
@@ -299,6 +304,8 @@ internal fun ParallelVerseCard(
                             textAlign = textAlign,
                             isRtl = secondaryIsRtl,
                             accent = MaterialTheme.colorScheme.secondary,
+                            findQuery = findQuery,
+                            activeFindOccurrenceIndex = null,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -314,6 +321,8 @@ internal fun ParallelVerseCard(
                             textAlign = textAlign,
                             isRtl = primaryIsRtl,
                             accent = MaterialTheme.colorScheme.primary,
+                            findQuery = findQuery,
+                            activeFindOccurrenceIndex = activeFindOccurrenceIndex,
                             modifier = Modifier.fillMaxWidth()
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
@@ -327,6 +336,8 @@ internal fun ParallelVerseCard(
                             textAlign = textAlign,
                             isRtl = secondaryIsRtl,
                             accent = MaterialTheme.colorScheme.secondary,
+                            findQuery = findQuery,
+                            activeFindOccurrenceIndex = null,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -354,8 +365,15 @@ internal fun ParallelColumn(
     isRtl: Boolean,
     accent: Color,
     transliteration: String? = null,
+    findQuery: String = "",
+    activeFindOccurrenceIndex: Int? = null,
     modifier: Modifier = Modifier
 ) {
+    val styledText = buildHighlightedChapterText(
+        text = text,
+        query = findQuery,
+        activeOccurrenceIndex = activeFindOccurrenceIndex
+    )
     Column(modifier = modifier) {
         Text(
             text = badge.uppercase(),
@@ -365,7 +383,7 @@ internal fun ParallelColumn(
         Spacer(modifier = Modifier.height(4.dp))
         CompositionLocalProvider(LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
             Text(
-                text = text,
+                text = styledText,
                 fontFamily = if (isRtl) MaterialTheme.typography.bodyLarge.fontFamily else fontFamily,
                 fontSize = fontSizeSp.sp,
                 lineHeight = (fontSizeSp * lineHeightMultiplier).sp,

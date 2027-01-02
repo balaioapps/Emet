@@ -25,12 +25,16 @@ class MainActivity : ComponentActivity() {
     private var incomingStudyUri by mutableStateOf<Uri?>(null)
     private var incomingReminderTarget by mutableStateOf<Triple<Int, Int, Int?>?>(null)
     private var incomingWidgetAction by mutableStateOf<String?>(null)
+    private var incomingSharedText by mutableStateOf<Pair<String, String>?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         incomingStudyUri = extractStudyUri(intent)
         incomingReminderTarget = extractReminderTarget(intent)
         incomingWidgetAction = extractWidgetAction(intent)
+        if (incomingStudyUri == null) {
+            incomingSharedText = extractSharedText(intent)
+        }
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -46,6 +50,8 @@ class MainActivity : ComponentActivity() {
                 onConsumeIncomingReminderTarget = { incomingReminderTarget = null },
                 incomingWidgetAction = incomingWidgetAction,
                 onConsumeIncomingWidgetAction = { incomingWidgetAction = null },
+                incomingSharedText = incomingSharedText,
+                onConsumeIncomingSharedText = { incomingSharedText = null },
                 onThemeChanged = { isLightTheme ->
                     val style = if (isLightTheme) {
                         SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
@@ -94,8 +100,13 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        extractStudyUri(intent)?.let { uri ->
+        val uri = extractStudyUri(intent)
+        if (uri != null) {
             incomingStudyUri = uri
+        } else {
+            extractSharedText(intent)?.let { shared ->
+                incomingSharedText = shared
+            }
         }
         extractReminderTarget(intent)?.let { target ->
             incomingReminderTarget = target
@@ -103,6 +114,22 @@ class MainActivity : ComponentActivity() {
         extractWidgetAction(intent)?.let { widgetAction ->
             incomingWidgetAction = widgetAction
         }
+    }
+
+    private fun extractSharedText(intent: Intent?): Pair<String, String>? {
+        if (intent == null || intent.action != Intent.ACTION_SEND) return null
+        val mime = intent.type?.lowercase().orEmpty()
+        if (!mime.startsWith("text/")) return null
+        val rawText = (
+            intent.getStringExtra(Intent.EXTRA_TEXT)
+                ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+            )?.trim().orEmpty()
+        if (rawText.isBlank()) return null
+        val subject = (
+            intent.getStringExtra(Intent.EXTRA_SUBJECT)
+                ?: intent.getStringExtra(Intent.EXTRA_TITLE)
+            )?.trim().orEmpty().take(120)
+        return subject to rawText.take(120_000)
     }
 
     private fun extractWidgetAction(intent: Intent?): String? {

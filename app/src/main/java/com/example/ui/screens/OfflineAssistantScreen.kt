@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkAdd
@@ -41,10 +42,12 @@ import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.HistoryEdu
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -87,6 +90,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.repository.SavedAssistantSession
 import com.example.domain.AssistantAnswerPayload
 import com.example.domain.AssistantConversationContext
 import com.example.domain.AssistantFollowUpIntent
@@ -98,6 +102,9 @@ import com.example.domain.AssistantStudyMode
 import com.example.domain.GraniteModelDownloadState
 import com.example.domain.GraniteModelManager
 import com.example.domain.VerseShareFormatter
+import com.example.ui.components.AssistantHistoryBottomSheet
+import com.example.ui.components.appendDictatedText
+import com.example.ui.components.rememberVoiceDictationLauncher
 import com.example.ui.theme.EditorialSerifFamily
 
 private val QuickAssistantPrompts = listOf(
@@ -115,6 +122,8 @@ fun OfflineAssistantScreen(
     isBusy: Boolean,
     activeTranslationName: String,
     conversationContext: AssistantConversationContext = AssistantConversationContext(),
+    savedSessions: List<SavedAssistantSession> = emptyList(),
+    activeSessionId: String? = null,
     modelStatus: AssistantModelStatus = AssistantModelStatus.READY_LITERT,
     graniteModelState: GraniteModelDownloadState = GraniteModelDownloadState(),
     graniteIndexProgress: Float = 0f,
@@ -125,6 +134,9 @@ fun OfflineAssistantScreen(
     onUninstallGraniteModel: () -> Unit = {},
     onAskQuestion: (String) -> Unit,
     onClearConversation: () -> Unit,
+    onSelectSavedSession: (String) -> Unit = {},
+    onDeleteSavedSession: (String) -> Unit = {},
+    onClearAllSavedSessions: () -> Unit = {},
     onClearContext: () -> Unit = {},
     onJumpToVerse: (Int, Int, Int?) -> Unit,
     onSelectStrong: (String) -> Unit,
@@ -142,6 +154,7 @@ fun OfflineAssistantScreen(
     val context = LocalContext.current
     var inputText by rememberSaveable { mutableStateOf("") }
     var showModelDialog by rememberSaveable { mutableStateOf(false) }
+    var showHistorySheet by rememberSaveable { mutableStateOf(false) }
     var pendingNoteDraft by remember { mutableStateOf<AssistantNoteDraft?>(null) }
     var pendingPdfExport by remember { mutableStateOf<Pair<String, AssistantAnswerPayload>?>(null) }
     val listState = rememberLazyListState()
@@ -158,6 +171,16 @@ fun OfflineAssistantScreen(
         inputText = ""
         onAskQuestion(clean)
     }
+
+    val launchAssistantVoiceInput = rememberVoiceDictationLauncher(
+        prompt = "Pergunte ao Assistente Bíblico...",
+        onTextRecognized = { spoken ->
+            inputText = appendDictatedText(inputText, spoken, maxLength = 500)
+        },
+        onUnavailable = {
+            onCopiedMessage("Ditado por voz indisponível neste aparelho.")
+        }
+    )
 
     val lastFollowUps = messages
         .lastOrNull { !it.isUser && it.answer != null }
@@ -229,6 +252,20 @@ fun OfflineAssistantScreen(
                     )
                 }
                 IconButton(
+                    onClick = { showHistorySheet = true },
+                    modifier = Modifier.testTag("assistant_history_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = "Histórico de conversas (${savedSessions.size})",
+                        tint = if (savedSessions.isNotEmpty()) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        }
+                    )
+                }
+                IconButton(
                     onClick = { showModelDialog = true },
                     modifier = Modifier.testTag("assistant_granite_model_button")
                 ) {
@@ -248,13 +285,25 @@ fun OfflineAssistantScreen(
                         modifier = Modifier.testTag("assistant_clear_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Limpar conversa",
+                            imageVector = Icons.Rounded.AddComment,
+                            contentDescription = "Nova conversa (salva a atual no histórico)",
                             tint = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     }
                 }
             }
+        }
+
+        if (showHistorySheet) {
+            AssistantHistoryBottomSheet(
+                sessions = savedSessions,
+                activeSessionId = activeSessionId,
+                onSelectSession = onSelectSavedSession,
+                onStartNewConversation = onClearConversation,
+                onDeleteSession = onDeleteSavedSession,
+                onClearAllSessions = onClearAllSavedSessions,
+                onDismiss = { showHistorySheet = false }
+            )
         }
 
         if (showModelDialog) {
@@ -710,6 +759,19 @@ fun OfflineAssistantScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                },
+                trailingIcon = {
+                    IconButton(
+                        onClick = launchAssistantVoiceInput,
+                        enabled = !isBusy,
+                        modifier = Modifier.testTag("assistant_voice_dictation_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = "Ditar pergunta por voz",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 },
                 singleLine = false,
                 maxLines = 3,
@@ -1548,10 +1610,28 @@ private fun SaveAssistantNoteDialog(
                         .fillMaxWidth()
                         .testTag("assistant_note_tags_input")
                 )
+                val launchNoteDictation = rememberVoiceDictationLauncher(
+                    prompt = "Ditar conteúdo da nota...",
+                    onTextRecognized = { spoken ->
+                        content = appendDictatedText(content, spoken)
+                    }
+                )
                 OutlinedTextField(
                     value = content,
                     onValueChange = { content = it },
                     label = { Text("Conteúdo da anotação") },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = launchNoteDictation,
+                            modifier = Modifier.testTag("assistant_note_voice_dictation_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Mic,
+                                contentDescription = "Ditar conteúdo da anotação",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    },
                     minLines = 4,
                     maxLines = 8,
                     modifier = Modifier

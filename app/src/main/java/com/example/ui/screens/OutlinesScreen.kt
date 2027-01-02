@@ -159,6 +159,7 @@ import com.example.ui.components.LuminaLiveControlBar
 import com.example.ui.components.LuminaStatusPill
 import com.example.ui.components.RichTextEditorCard
 import com.example.ui.components.UnifiedRichTextFormattingBar
+import com.example.ui.components.insertDictatedText
 import com.example.ui.theme.EditorialSerifFamily
 import com.example.ui.theme.ScholarMonoFamily
 import com.example.ui.viewmodel.EditorBiblePaneState
@@ -3798,6 +3799,35 @@ private fun OutlineEditorFormPane(
                                 val list = st.topics.toMutableList()
                                 if (idx in list.indices) {
                                     list[idx] = list[idx].copy(bodyRich = formatted.text)
+                                }
+                                st.copy(topics = list)
+                            }
+                        }
+                    }
+                },
+                onDictatedText = { spoken ->
+                    when (val target = draft.insertTarget) {
+                        OutlineInsertTarget.INTRO -> {
+                            val updated = insertDictatedText(introField, spoken)
+                            introField = updated
+                            onUpdateDraft { it.copy(introductionRich = updated.text) }
+                        }
+                        OutlineInsertTarget.CONCLUSION -> {
+                            val updated = insertDictatedText(conclusionField, spoken)
+                            conclusionField = updated
+                            onUpdateDraft { it.copy(conclusionRich = updated.text) }
+                        }
+                        is OutlineInsertTarget.TOPIC -> {
+                            val idx = target.index.coerceIn(0, (draft.topics.size - 1).coerceAtLeast(0))
+                            val topic = draft.topics.getOrNull(idx) ?: return@UnifiedRichTextFormattingBar
+                            val currentVal = activeTopicSelection?.takeIf { it.first == idx }?.second
+                                ?: TextFieldValue(topic.bodyRich, TextRange(topic.bodyRich.length))
+                            val updated = insertDictatedText(currentVal, spoken)
+                            activeTopicSelection = idx to updated
+                            onUpdateDraft { st ->
+                                val list = st.topics.toMutableList()
+                                if (idx in list.indices) {
+                                    list[idx] = list[idx].copy(bodyRich = updated.text)
                                 }
                                 st.copy(topics = list)
                             }

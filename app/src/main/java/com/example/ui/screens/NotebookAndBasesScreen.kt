@@ -96,12 +96,17 @@ import com.example.domain.DailyReadingReminderScheduler
 import com.example.domain.GitHubCatalogItem
 import com.example.domain.ImportOutcome
 import com.example.domain.ReadingPlanCatalog
+import com.example.domain.ReadingPlanScheduleHelper
 import com.example.domain.RichTextEngine
 import com.example.domain.StudyCrossLinkEngine
+import com.example.ui.components.BackupGentleReminderBanner
+import com.example.ui.components.BackupStatusStrip
 import com.example.ui.components.HomeWidgetSettingsCard
+import com.example.ui.components.RescheduleReadingPlanDialog
 import com.example.ui.components.ResetProgressAndDataDialog
 import com.example.ui.components.ResetProgressAndDataSettingsCard
 import com.example.ui.components.StudyResetSummaryCounts
+import com.example.ui.components.shouldShowBackupReminder
 import com.example.ui.theme.EditorialSerifFamily
 import com.example.ui.viewmodel.LibraryDownloadUiState
 import com.example.ui.viewmodel.LuminaConnectionStatus
@@ -145,12 +150,14 @@ fun NotebookAndBasesScreen(
     onUpdateBookmarkFolderAndTags: (String, String, String) -> Unit = { _, _, _ -> },
     activeReadingPlanId: String = ReadingPlanCatalog.PLAN_BIBLE_365,
     readingPlanDays: List<ReadingPlanDay> = emptyList(),
+    readingPlanStartEpochDays: Map<String, Long> = emptyMap(),
     completedChapters: List<ChapterReadProgress> = emptyList(),
     bookmarks: List<VerseBookmark> = emptyList(),
     onSelectReadingPlan: (String) -> Unit = {},
     onOpenReadingPlanDay: (ReadingPlanDay) -> Unit = {},
     onToggleReadingPlanDay: (ReadingPlanDay, Boolean) -> Unit = { _, _ -> },
     onToggleChapterRead: (Int, Int) -> Unit = { _, _ -> },
+    onRescheduleReadingPlan: (String, Int) -> Unit = { _, _ -> },
     onResetReadingPlan: (String) -> Unit = {},
     onDeleteBookmark: (String) -> Unit = {},
     dailyReminderEnabled: Boolean = false,
@@ -167,6 +174,10 @@ fun NotebookAndBasesScreen(
     onOpenAudioSettings: () -> Unit = {},
     luminaState: LuminaUiState = LuminaUiState(),
     onOpenLuminaConnect: () -> Unit = {},
+    lastFullBackupEpochMs: Long = 0L,
+    lastFullBackupItemCount: Int = 0,
+    backupReminderDismissedAtMs: Long = 0L,
+    onDismissBackupReminder: () -> Unit = {},
     resetCounts: StudyResetSummaryCounts = StudyResetSummaryCounts(),
     onExecuteStudyReset: (StudyResetSelection) -> Unit = {},
     onShowMessage: (String) -> Unit = {},
@@ -184,6 +195,7 @@ fun NotebookAndBasesScreen(
     var selectedNoteFolder by remember { mutableStateOf<String?>(null) }
     var selectedNoteTag by remember { mutableStateOf<String?>(null) }
     var showResetPlanDialog by remember { mutableStateOf(false) }
+    var showReschedulePlanDialog by remember { mutableStateOf(false) }
     var pendingResetDialogInitialSelection by remember { mutableStateOf<StudyResetSelection?>(null) }
     var planDayFilter by remember(activeReadingPlanId) { mutableStateOf("PENDING") }
     var visiblePlanDaysLimit by remember(activeReadingPlanId, planDayFilter) { mutableIntStateOf(20) }
@@ -314,6 +326,25 @@ fun NotebookAndBasesScreen(
                 }
             }
 
+            val coreStudyCount = outlinesCount + notes.size + highlights.size + bookmarks.size
+            val showBackupNudge = activeTab != 4 && shouldShowBackupReminder(
+                lastFullBackupEpochMs = lastFullBackupEpochMs,
+                lastFullBackupItemCount = lastFullBackupItemCount,
+                backupReminderDismissedAtMs = backupReminderDismissedAtMs,
+                currentStudyItemCount = coreStudyCount
+            )
+            if (showBackupNudge) {
+                item(key = "backup_gentle_reminder_banner") {
+                    BackupGentleReminderBanner(
+                        lastFullBackupEpochMs = lastFullBackupEpochMs,
+                        lastFullBackupItemCount = lastFullBackupItemCount,
+                        currentStudyItemCount = coreStudyCount,
+                        onBackupNow = onExportFullVaultBackup,
+                        onDismissReminder = onDismissBackupReminder
+                    )
+                }
+            }
+
             when (activeTab) {
                 0 -> {
                     readingPlansAndProgressItems(
@@ -333,6 +364,14 @@ fun NotebookAndBasesScreen(
                         onSelectPlan = onSelectReadingPlan,
                         onOpenPlanDay = onOpenReadingPlanDay,
                         onTogglePlanDay = onToggleReadingPlanDay,
+                        savedPlanStartEpochDay = readingPlanStartEpochDays[activeReadingPlanId],
+                        onCatchUpPlanToday = {
+                            onRescheduleReadingPlan(activeReadingPlanId, 0)
+                            if (planDayFilter == "OVERDUE") {
+                                planDayFilter = "PENDING"
+                            }
+                        },
+                        onRequestReschedulePlan = { showReschedulePlanDialog = true },
                         onRequestResetPlan = { showResetPlanDialog = true },
                         onOpenResetCenter = { initialSel ->
                             pendingResetDialogInitialSelection = initialSel
@@ -1098,6 +1137,12 @@ fun NotebookAndBasesScreen(
                                             )
                                         }
 
+                                        BackupStatusStrip(
+                                            lastFullBackupEpochMs = lastFullBackupEpochMs,
+                                            lastFullBackupItemCount = lastFullBackupItemCount,
+                                            currentStudyItemCount = coreStudyCount
+                                        )
+
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1224,6 +1269,38 @@ fun NotebookAndBasesScreen(
                 showResetPlanDialog = false
                 pendingResetDialogInitialSelection = StudyResetSelection.progressOnly()
             }
+        )
+    }
+
+    if (showReschedulePlanDialog) {
+        val activeMeta = ReadingPlanCatalog.plans.firstOrNull { it.id == activeReadingPlanId }
+        val activeDays = readingPlanDays
+            .filter { it.planId == activeReadingPlanId }
+            .sortedBy { it.dayNumber }
+        val summary = ReadingPlanScheduleHelper.buildSummary(
+            planDays = activeDays,
+            savedStartDayIndex = readingPlanStartEpochDays[activeReadingPlanId]
+        )
+        RescheduleReadingPlanDialog(
+            planTitle = activeMeta?.title ?: "Plano de Leitura",
+            totalDays = activeDays.lastOrNull()?.dayNumber ?: activeDays.size,
+            completedDaysCount = activeDays.count { it.isCompleted },
+            summary = summary,
+            onRescheduleToday = {
+                onRescheduleReadingPlan(activeReadingPlanId, 0)
+                if (planDayFilter == "OVERDUE") {
+                    planDayFilter = "PENDING"
+                }
+                showReschedulePlanDialog = false
+            },
+            onRescheduleTomorrow = {
+                onRescheduleReadingPlan(activeReadingPlanId, 1)
+                if (planDayFilter == "OVERDUE") {
+                    planDayFilter = "PENDING"
+                }
+                showReschedulePlanDialog = false
+            },
+            onDismiss = { showReschedulePlanDialog = false }
         )
     }
 
