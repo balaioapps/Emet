@@ -88,6 +88,7 @@ import com.example.domain.TtsSleepTimerOption
 import com.example.domain.VerseImageOutputFormat
 import com.example.domain.VoiceDownloadState
 import com.example.domain.VoiceModelManager
+import com.example.widget.EmetDailyVerseWidgetProvider
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -707,7 +708,10 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
 
     // Reader controls & theme
     fun setAppTheme(theme: EmetAppTheme) {
-        viewModelScope.launch { repository.updateAppTheme(theme) }
+        viewModelScope.launch {
+            repository.updateAppTheme(theme)
+            EmetDailyVerseWidgetProvider.refreshAllWidgets(getApplication())
+        }
     }
 
     fun setLastPdfStyle(styleName: String) {
@@ -830,6 +834,7 @@ class EmetViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             repository.updateReaderLocation(bookId, chapter)
+            EmetDailyVerseWidgetProvider.refreshAllWidgets(getApplication())
             val isAt = bookId <= 39
             val updatedPrimary = when {
                 isAt && prefs.primaryTranslationId == EmetSeedCatalog.SBLGNT_ID -> EmetSeedCatalog.WLC_ID

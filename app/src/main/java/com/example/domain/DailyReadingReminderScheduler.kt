@@ -18,6 +18,7 @@ import com.example.R
 import com.example.data.local.EmetDatabase
 import com.example.data.local.EmetSeedCatalog
 import com.example.data.repository.EmetRepository
+import com.example.widget.EmetDailyVerseWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -177,6 +178,7 @@ class DailyReadingReminderReceiver : BroadcastReceiver() {
                                 minute = prefs.verseOfDayNotificationMinute
                             )
                         }
+                        EmetDailyVerseWidgetProvider.refreshAllWidgets(context)
                     }
 
                     DailyReadingReminderScheduler.ACTION_DAILY_REMINDER -> {
@@ -245,6 +247,7 @@ class DailyReadingReminderReceiver : BroadcastReceiver() {
                     }
 
                     DailyReadingReminderScheduler.ACTION_VERSE_OF_DAY_REMINDER -> {
+                        EmetDailyVerseWidgetProvider.refreshAllWidgets(context)
                         if (!prefs.verseOfDayNotificationEnabled) return@launch
                         if (!DailyReadingReminderScheduler.hasNotificationPermission(context)) return@launch
 

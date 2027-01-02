@@ -57,4 +57,13 @@
     <string name="lumina_request_again">Solicitar novamente</string>
     <string name="lumina_device_name_label">Nome deste aparelho no Lumina</string>
     <string name="cd_lumina_remote">Controle remoto Lumina Worship</string>
+
+    <string name="widget_daily_verse_label">Emet · Versículo do Dia</string>
+    <string name="widget_daily_verse_description">Versículo do Dia com termo no original e atalhos rápidos para o Devocional e Continuar Leitura.</string>
+    <string name="widget_header_verse_of_day">VERSÍCULO DO DIA</string>
+    <string name="widget_action_devotional">Devocional</string>
+    <string name="widget_action_continue_default">Continuar leitura</string>
+    <string name="widget_preview_reference">João 8:12</string>
+    <string name="widget_preview_verse">“Eu sou a luz do mundo; quem me segue não andará em trevas, mas terá a luz da vida.”</string>
+    <string name="widget_preview_original_term">φῶς (phōs) · Luz</string>
 </resources>

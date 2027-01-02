@@ -140,6 +140,7 @@ import com.example.ui.viewmodel.EmetNavTab
 import com.example.ui.viewmodel.EmetViewModel
 import com.example.ui.viewmodel.ReaderUiState
 import com.example.ui.viewmodel.ReferenceTab
+import com.example.widget.EmetDailyVerseWidgetProvider
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -159,6 +160,8 @@ fun EmetApp(
     onConsumeIncomingStudyUri: () -> Unit = {},
     incomingReminderTarget: Triple<Int, Int, Int?>? = null,
     onConsumeIncomingReminderTarget: () -> Unit = {},
+    incomingWidgetAction: String? = null,
+    onConsumeIncomingWidgetAction: () -> Unit = {},
     onThemeChanged: (isLightTheme: Boolean) -> Unit = {},
     viewModel: EmetViewModel = viewModel()
 ) {
@@ -289,6 +292,21 @@ fun EmetApp(
             viewModel.navigateToPassage(target.first, target.second, target.third)
             viewModel.selectTab(EmetNavTab.READER)
             onConsumeIncomingReminderTarget()
+        }
+    }
+
+    LaunchedEffect(incomingWidgetAction, readerState.isReady) {
+        val action = incomingWidgetAction
+        if (action != null && readerState.isReady) {
+            when (action) {
+                EmetDailyVerseWidgetProvider.WIDGET_ACTION_OPEN_DEVOTIONAL -> {
+                    viewModel.openDevotionalReader()
+                }
+                EmetDailyVerseWidgetProvider.WIDGET_ACTION_CONTINUE_READING -> {
+                    viewModel.selectTab(EmetNavTab.READER)
+                }
+            }
+            onConsumeIncomingWidgetAction()
         }
     }
 

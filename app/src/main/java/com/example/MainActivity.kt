@@ -18,16 +18,19 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.domain.DailyReadingReminderScheduler
 import com.example.ui.EmetApp
+import com.example.widget.EmetDailyVerseWidgetProvider
 
 class MainActivity : ComponentActivity() {
 
     private var incomingStudyUri by mutableStateOf<Uri?>(null)
     private var incomingReminderTarget by mutableStateOf<Triple<Int, Int, Int?>?>(null)
+    private var incomingWidgetAction by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         incomingStudyUri = extractStudyUri(intent)
         incomingReminderTarget = extractReminderTarget(intent)
+        incomingWidgetAction = extractWidgetAction(intent)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -41,6 +44,8 @@ class MainActivity : ComponentActivity() {
                 onConsumeIncomingStudyUri = { incomingStudyUri = null },
                 incomingReminderTarget = incomingReminderTarget,
                 onConsumeIncomingReminderTarget = { incomingReminderTarget = null },
+                incomingWidgetAction = incomingWidgetAction,
+                onConsumeIncomingWidgetAction = { incomingWidgetAction = null },
                 onThemeChanged = { isLightTheme ->
                     val style = if (isLightTheme) {
                         SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
@@ -94,6 +99,20 @@ class MainActivity : ComponentActivity() {
         }
         extractReminderTarget(intent)?.let { target ->
             incomingReminderTarget = target
+        }
+        extractWidgetAction(intent)?.let { widgetAction ->
+            incomingWidgetAction = widgetAction
+        }
+    }
+
+    private fun extractWidgetAction(intent: Intent?): String? {
+        if (intent == null) return null
+        val explicit = intent.getStringExtra(EmetDailyVerseWidgetProvider.EXTRA_WIDGET_ACTION)
+        if (!explicit.isNullOrBlank()) return explicit
+        return when (intent.action) {
+            EmetDailyVerseWidgetProvider.WIDGET_ACTION_OPEN_DEVOTIONAL,
+            EmetDailyVerseWidgetProvider.WIDGET_ACTION_CONTINUE_READING -> intent.action
+            else -> null
         }
     }
 

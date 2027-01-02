@@ -98,6 +98,7 @@ import com.example.domain.ImportOutcome
 import com.example.domain.ReadingPlanCatalog
 import com.example.domain.RichTextEngine
 import com.example.domain.StudyCrossLinkEngine
+import com.example.ui.components.HomeWidgetSettingsCard
 import com.example.ui.components.ResetProgressAndDataDialog
 import com.example.ui.components.ResetProgressAndDataSettingsCard
 import com.example.ui.components.StudyResetSummaryCounts
@@ -986,6 +987,13 @@ fun NotebookAndBasesScreen(
                                     dailyReminderHour = dailyReminderHour,
                                     dailyReminderMinute = dailyReminderMinute,
                                     onUpdateDailyReminder = onUpdateDailyReminder,
+                                    onShowMessage = onShowMessage
+                                )
+                            }
+
+                            // Home Screen Widget Card (Versículo do Dia + Devocional + Continuar Leitura)
+                            item(key = "home_widget_settings_card") {
+                                HomeWidgetSettingsCard(
                                     onShowMessage = onShowMessage
                                 )
                             }
